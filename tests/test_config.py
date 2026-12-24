@@ -1,23 +1,44 @@
 import dataclasses
 import logging
 import tomllib
+from pathlib import Path
 
 import pytest
 
+from winfo import config as config_module
 from winfo import paths
 from winfo.config import (
     MAX_STRIPS,
     Config,
+    ConfigFile,
     Design,
     Edge,
     GadgetId,
     Layer,
     StripConfig,
     Theme,
-    load_config,
-    save_config,
     to_toml,
 )
+
+
+@pytest.fixture(autouse=True)
+def quick_retries(monkeypatch):
+    monkeypatch.setattr(config_module, "_RETRY_S", 0)
+
+
+def load_config() -> Config:
+    return ConfigFile().load()
+
+
+def save_config(config: Config) -> None:
+    settings = ConfigFile()
+    settings.load()
+    settings.save(config)
+
+
+def copies() -> list[bytes]:
+    """What the kept copies of old settings files hold."""
+    return [p.read_bytes() for p in sorted(paths.data_dir().glob("config.kept-*.toml"))]
 
 
 def _load(text: str) -> Config:
@@ -152,7 +173,7 @@ def test_unreadable_file_gives_defaults_and_is_kept_when_saving(data):
     assert paths.config_path().read_bytes() == data
     save_config(Config(gpu="x"))
     assert load_config().gpu == "x"
-    assert (paths.data_dir() / "config.unreadable.toml").read_bytes() == data
+    assert copies() == [data]
 
 
 def test_file_with_bom_and_unknown_keys_is_read():
@@ -169,3 +190,156 @@ def test_failed_save_leaves_the_old_settings(monkeypatch):
     with pytest.raises(OSError, match="disk full"):
         save_config(Config(gpu="new"))
     assert load_config().gpu == "old"
+    assert [p.name for p in paths.data_dir().iterdir()] == ["config.toml"]
+
+
+# --- never losing what the user wrote ---------------------------------------------------------
+
+
+def lock(monkeypatch, name, times):
+    """Make ``Path.name`` fail ``times`` times, as when another program holds the file."""
+    real = getattr(Path, name)
+    left = [times]
+
+    def locked(self, *args, **kwargs):
+        if left[0] and self.name.startswith("config.toml"):
+            left[0] -= 1
+            raise PermissionError(13, "in use")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, name, locked)
+
+
+def test_file_locked_for_a_moment_is_still_read(monkeypatch):
+    save_config(Config(gpu="A"))
+    lock(monkeypatch, "read_bytes", 2)
+    assert load_config().gpu == "A"
+
+
+def test_file_locked_at_startup_is_not_wiped_by_the_next_save(monkeypatch):
+    original = b'gpu = "A"\ndrives = ["D"]\n'
+    paths.config_path().write_bytes(original)
+    settings = ConfigFile()
+    with monkeypatch.context() as m:
+        lock(m, "read_bytes", 99)
+        assert settings.load() == Config()
+        assert settings.unread
+        with pytest.raises(PermissionError):
+            settings.save(Config(gpu="B"))
+    assert paths.config_path().read_bytes() == original
+    assert settings.save(Config(gpu="B")) == Config(gpu="B", drives=("D",))
+    assert copies() == [original]
+
+
+def test_locked_file_is_picked_up_later(monkeypatch):
+    save_config(Config(gpu="A"))
+    settings = ConfigFile()
+    with monkeypatch.context() as m:
+        lock(m, "read_bytes", 99)
+        settings.load()
+        assert settings.reload() is None
+    assert settings.reload() == Config(gpu="A")
+    assert not settings.unread
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[strips]\nx = 1\n",
+        'colour = "red"\n',
+        '[[strips]]\nedge = "middle"\n',
+        "[[strips]]\ncolour = 1\n",
+        "[[strips]]\n" * (MAX_STRIPS + 1),
+    ],
+)
+def test_settings_that_were_not_understood_are_kept_once(text):
+    settings = ConfigFile()
+    paths.config_path().write_text(text, encoding="utf-8", newline="")
+    config = settings.load()
+    settings.save(dataclasses.replace(config, gpu="x"))
+    settings.save(dataclasses.replace(config, gpu="y"))
+    assert copies() == [text.encode()]
+
+
+def test_copies_never_replace_each_other():
+    for i in range(3):
+        paths.config_path().write_text(f"unknown = {i}\n", encoding="utf-8")
+        save_config(Config())
+    assert len(copies()) == 3
+
+
+def edit(old: str, new: str) -> None:
+    text = paths.config_path().read_text(encoding="utf-8")
+    assert old in text
+    paths.config_path().write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_edits_by_hand_survive_a_save():
+    settings = ConfigFile()
+    settings.save(Config())
+    edit("blur = true", "blur = false")
+    edit('gpu = ""', 'gpu = "Mine"')
+    saved = settings.save(Config(strips=(StripConfig(edge=Edge.LEFT),)))
+    assert saved == Config(gpu="Mine", strips=(StripConfig(edge=Edge.LEFT, blur=False),))
+    assert load_config() == saved
+    assert copies() == []
+
+
+def test_same_setting_changed_in_both_places_keeps_a_copy():
+    settings = ConfigFile()
+    settings.save(Config(gpu="old"))
+    edit('"old"', '"hand"')
+    assert settings.save(Config(gpu="app")).gpu == "app"
+    assert b'"hand"' in copies()[0]
+
+
+def test_strips_added_by_hand_survive_a_save():
+    settings = ConfigFile()
+    settings.save(Config())
+    with paths.config_path().open("a", encoding="utf-8") as f:
+        f.write('\n[[strips]]\nedge = "top"\n')
+    assert [s.edge for s in settings.save(Config(gpu="x")).strips] == [Edge.RIGHT, Edge.TOP]
+    with paths.config_path().open("a", encoding="utf-8") as f:
+        f.write("\n[[strips]]\n")
+    settings.save(Config(strips=(StripConfig(edge=Edge.LEFT),)))  # can't be merged one by one
+    assert len(copies()) == 1
+
+
+def test_half_finished_edit_is_not_applied_but_kept():
+    settings = ConfigFile()
+    settings.save(Config(gpu="A"))
+    paths.config_path().write_bytes(b"gpu = ")
+    assert settings.reload() is None
+    settings.save(Config(gpu="B"))
+    assert load_config().gpu == "B"
+    assert copies() == [b"gpu = "]
+
+
+def test_reload_gives_only_real_changes():
+    settings = ConfigFile()
+    settings.save(Config())
+    assert settings.reload() is None
+    edit('gpu = ""', 'gpu = "A"')
+    assert settings.reload() == Config(gpu="A")
+    assert settings.reload() is None
+    paths.config_path().unlink()
+    assert settings.reload() is None
+
+
+@pytest.mark.parametrize("text", ["[[strips]]\nopacity = " + "9" * 400, "gpu = " + "[" * 100_000])
+def test_absurd_values_do_not_stop_the_app(text):
+    assert _load(text) == Config()
+
+
+def test_replacing_the_file_is_retried(monkeypatch):
+    lock(monkeypatch, "replace", 2)
+    save_config(Config(gpu="A"))
+    assert load_config().gpu == "A"
+
+
+def test_failed_replace_leaves_no_temporary_file(monkeypatch):
+    save_config(Config(gpu="old"))
+    lock(monkeypatch, "replace", 99)
+    with pytest.raises(PermissionError):
+        save_config(Config(gpu="new"))
+    assert [p.name for p in paths.data_dir().iterdir()] == ["config.toml"]

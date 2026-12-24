@@ -1,22 +1,28 @@
 """User settings in ``config.toml``: load, check and save.
 
 Bad values never stop the app: each one falls back to its default and is logged. The file is only written by
-``save_config``, so a file with a typo stays as the user left it until they change something in settings.
+``ConfigFile.save``, so a file with a typo stays as the user left it until something changes in the app. Nothing the
+user wrote is lost then either: whatever was not understood is first copied to a file beside it.
 """
 
+import contextlib
 import dataclasses
 import json
 import logging
 import math
 import os
+import reprlib
+import time
 import tomllib
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from winfo import paths
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -59,6 +65,8 @@ class GadgetId(StrEnum):
 
 OPACITY_RANGE = (0.05, 0.9)  # the mockup's transparency slider, 10 to 95%
 MAX_STRIPS = 8
+_TRIES = 5  # another program, such as a virus scanner, may hold the file for a moment
+_RETRY_S = 0.1
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,62 +122,174 @@ _HELP = {
 }
 
 
-def load_config(path: Path | None = None) -> Config:
-    """Read the settings. A missing or unreadable file gives the defaults."""
-    path = path or paths.config_path()
+class ConfigFile:
+    """The settings file, and what it said when it was last loaded or saved."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path or paths.config_path()
+        self.unread = False  # the file is there, but could not be opened
+        self._seen: bytes | None = None
+        self._base = Config()  # what ``_seen`` means
+        self._understood = True  # whether ``_base`` holds everything the file says
+        self._kept: bytes | None = None  # content already copied, so that a save that fails again makes no new copy
+
+    def load(self) -> Config:
+        """Read the settings. A missing or unreadable file gives the defaults."""
+        try:
+            data = self._read()
+        except OSError as e:
+            log.warning("Could not open %s (%s); using defaults", self.path, e)
+            self._remember(None, Config(), understood=False)
+            self.unread = True
+            return self._base
+        if data is None:
+            self._remember(None, Config())
+            return self._base
+        try:
+            config, problems = parse_config(data)
+        except ValueError as e:
+            log.warning("Could not read %s (%s); using defaults", self.path, e)
+            config, problems = Config(), [str(e)]
+        self._remember(data, config, understood=not problems)
+        return config
+
+    def reload(self) -> Config | None:
+        """The settings after an edit by hand. ``None``: no change, or not usable now, such as halfway an edit."""
+        try:
+            data = self._read()
+            if data is None or data == self._seen:
+                return None
+            config, problems = parse_config(data)
+        except (OSError, ValueError) as e:
+            log.warning("Not applying %s: %s", self.path, e)
+            return None
+        self._remember(data, config, understood=not problems)
+        return config
+
+    def save(self, config: Config) -> Config:
+        """Replace the settings file in one step, so a crash can't leave half a file. Raises ``OSError``.
+
+        Settings the user edited by hand meanwhile are kept, except those that ``config`` changes too. Returns what
+        was saved.
+        """
+        data = self._read()  # if it can't be read it is not replaced either: this raises
+        keep_copy = not self._understood
+        if data is not None and data != self._seen:
+            try:
+                edited, problems = parse_config(data)
+            except ValueError:
+                keep_copy = True
+            else:
+                config, conflict = _merge(self._base, config, edited)
+                keep_copy = keep_copy or conflict or bool(problems)
+        if keep_copy and data is not None and data != self._kept:
+            self._keep_copy(data)
+            self._kept = data
+        text = to_toml(config).encode()
+        self._replace(text)
+        self._remember(text, config)
+        return config
+
+    def _remember(self, data: bytes | None, config: Config, *, understood: bool = True) -> None:
+        self._seen, self._base, self._understood, self.unread = data, config, understood, False
+
+    def _read(self) -> bytes | None:
+        """The file's content, or ``None`` if there is no file."""
+        try:
+            return _retry(self.path.read_bytes)
+        except FileNotFoundError:
+            return None
+
+    def _keep_copy(self, data: bytes) -> None:
+        stamp = f"{datetime.now():%Y%m%d-%H%M%S}"  # noqa: DTZ005 - local time, for the user to recognize
+        for number in range(1000):
+            copy = self.path.with_name(f"config.kept-{stamp}{f'-{number}' if number else ''}.toml")
+            try:
+                with copy.open("xb") as f:
+                    f.write(data)
+            except FileExistsError:
+                continue
+            log.warning("Parts of the old settings are not used any more; kept as %s", copy)
+            return
+        raise FileExistsError(copy)
+
+    def _replace(self, text: bytes) -> None:
+        temporary = self.path.with_name(self.path.name + ".tmp")
+        try:
+            with temporary.open("wb") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            _retry(lambda: temporary.replace(self.path))
+        except OSError:
+            with contextlib.suppress(OSError):
+                temporary.unlink(missing_ok=True)
+            raise
+
+
+def _retry[T](action: Callable[[], T]) -> T:
+    for _ in range(_TRIES - 1):
+        try:
+            return action()
+        except FileNotFoundError:
+            raise
+        except OSError:
+            time.sleep(_RETRY_S)
+    return action()
+
+
+def parse_config(data: bytes) -> tuple[Config, list[str]]:
+    """The settings in ``data``, and what in it could not be used. Raises ``ValueError`` if it is not TOML."""
     try:
-        raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
-    except FileNotFoundError:
-        return Config()
-    except (OSError, ValueError) as e:  # ValueError covers bad UTF-8 and bad TOML
-        log.warning("Could not read %s (%s); using defaults", path, e)
-        return Config()
-    values = _values(Config, raw, "")
+        raw = tomllib.loads(data.decode("utf-8-sig"))
+    except RecursionError as e:
+        raise ValueError("nested too deeply") from e
+    problems: list[str] = []
+    values = _values(Config, raw, "", problems)
     if "strips" in raw:
         tables = raw["strips"]
         if isinstance(tables, list) and tables and all(isinstance(t, dict) for t in tables):
             if len(tables) > MAX_STRIPS:
-                log.warning("Only the first %s strips are used", MAX_STRIPS)
+                problems.append(f"only the first {MAX_STRIPS} strips are used")
             values["strips"] = tuple(
-                StripConfig(**_values(StripConfig, t, f"strips[{i}].")) for i, t in enumerate(tables[:MAX_STRIPS])
+                StripConfig(**_values(StripConfig, t, f"strips[{i}].", problems))
+                for i, t in enumerate(tables[:MAX_STRIPS])
             )
         else:
-            log.warning("Ignoring strips: expected one or more [[strips]] sections")
-    return Config(**values)
+            problems.append("strips is ignored: expected one or more [[strips]] sections")
+    for problem in problems:
+        log.warning("Settings: %s", problem)
+    return Config(**values), problems
 
 
-def save_config(config: Config, path: Path | None = None) -> None:
-    """Replace the settings file in one step, so a crash can't leave half a file. Raises ``OSError``."""
-    path = path or paths.config_path()
-    _keep_unreadable(path)
-    temporary = path.with_name(path.name + ".tmp")
-    with temporary.open("w", encoding="utf-8") as f:
-        f.write(to_toml(config))
-        f.flush()
-        os.fsync(f.fileno())
-    temporary.replace(path)
+def _merge[S: (Config, StripConfig)](base: S, ours: S, edited: S) -> tuple[S, bool]:
+    """``edited``, with the settings where ``ours`` differs from ``base``. True if both changed the same one."""
+    values: dict[str, object] = {}
+    conflict = False
+    for f in dataclasses.fields(base):
+        before, our, their = (getattr(s, f.name) for s in (base, ours, edited))
+        if f.name == "strips" and len(before) == len(our) == len(their):
+            merged = [_merge(*strips) for strips in zip(before, our, their, strict=True)]
+            values[f.name] = tuple(strip for strip, _ in merged)
+            conflict = conflict or any(c for _, c in merged)
+        elif our == before:
+            values[f.name] = their
+        else:
+            values[f.name] = our
+            conflict = conflict or their not in (before, our)
+    return type(base)(**values), conflict
 
 
 def to_toml(config: Config) -> str:
-    lines = ["# winfo settings. Delete a line to go back to its default.", ""]
+    lines = [
+        "# winfo settings. Delete a line to go back to its default.",
+        "# winfo writes this file again when you change something in the app; comments you add are not kept.",
+        "",
+    ]
     lines += _lines(config, skip="strips")
     for strip in config.strips:
         lines += ["", "[[strips]]", *_lines(strip)]
     return "\n".join(lines) + "\n"
-
-
-def _keep_unreadable(path: Path) -> None:
-    """Settings that could not be read were not loaded, so saving would lose them: keep a copy."""
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return
-    try:
-        tomllib.loads(data.decode("utf-8-sig"))
-    except ValueError:
-        copy = path.with_name("config.unreadable.toml")
-        copy.write_bytes(data)
-        log.warning("The old settings could not be read; kept as %s", copy)
 
 
 def _lines(section: Config | StripConfig, skip: str = "") -> list[str]:
@@ -194,16 +314,20 @@ def _toml(value: object) -> str:
     return repr(value)
 
 
-def _values(section: type[Config | StripConfig], raw: dict[str, object], where: str) -> dict[str, object]:
-    """The accepted settings in ``raw``, converted; anything else is logged and left at its default."""
+def _values(
+    section: type[Config | StripConfig], raw: dict[str, object], where: str, problems: list[str]
+) -> dict[str, object]:
+    """The accepted settings in ``raw``, converted. Anything else is left at its default and added to ``problems``."""
+    fields = {f.name: f.default for f in dataclasses.fields(section)}
     values = {}
-    for f in dataclasses.fields(section):
-        if f.name not in raw or f.name == "strips":
-            continue
-        try:
-            values[f.name] = _convert(f.name, f.default, raw[f.name])
-        except ValueError, TypeError:
-            log.warning("Ignoring %s%s = %r: not an accepted value", where, f.name, raw[f.name])
+    for name, value in raw.items():
+        if name not in fields:
+            problems.append(f"{where}{name} is not a setting")
+        elif name != "strips":
+            try:
+                values[name] = _convert(name, fields[name], value)
+            except ValueError, TypeError, OverflowError:
+                problems.append(f"{where}{name} = {reprlib.repr(value)} is not an accepted value")
     return values
 
 
@@ -222,10 +346,7 @@ def _convert(name: str, default: object, value: object) -> object:
     if isinstance(default, float):
         if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
             raise ValueError(value)
-        limited = float(min(max(value, OPACITY_RANGE[0]), OPACITY_RANGE[1]))
-        if limited != value:
-            log.warning("Limiting %s = %r to %s", name, value, limited)
-        return limited
+        return float(min(max(value, OPACITY_RANGE[0]), OPACITY_RANGE[1]))
     if type(value) is not type(default):  # exact, so true is not taken for 1
         raise TypeError(value)
     if isinstance(value, int) and not isinstance(value, bool) and not -(2**31) <= value < 2**31:
