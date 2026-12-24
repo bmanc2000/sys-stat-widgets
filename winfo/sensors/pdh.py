@@ -7,7 +7,12 @@ matched again on every collection, so instances that start later (apps using the
 import ctypes
 import logging
 import struct
+import time
 from ctypes import wintypes
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 log = logging.getLogger(__name__)
 
@@ -17,6 +22,8 @@ _MORE_DATA = 0x800007D2
 _INVALID_DATA = (0xC0000BBA, 0xC0000BC6)  # a rate that has only been collected once
 _NO_DATA = 0x800007D5  # nothing matches the wildcard now
 _CALC_NEGATIVE = (0x800007D6, 0x800007D7, 0x800007D8)  # a counter restarted between two collections
+_TIMESTAMP_S = 1e-7  # raw processor counters carry the time of day in units of 100 ns
+_CLOCK_TOLERANCE = 0.2
 _ITEM = struct.Struct("QI4xd")  # PDH_FMT_COUNTERVALUE_ITEM_W on 64-bit: name pointer, status, value
 
 _RAW_ITEM = struct.Struct("QI12xqqI4x")  # PDH_RAW_COUNTER_ITEM_W: name pointer, status, two values, multiplier
@@ -43,13 +50,15 @@ def _load():
 class Counter:
     """One counter path in a query. Made by ``Query.add``."""
 
-    def __init__(self, pdh, handle: wintypes.HANDLE, path: str) -> None:
+    def __init__(self, pdh, handle: wintypes.HANDLE, path: str, clock: Callable[[], float] = time.monotonic) -> None:
         self._pdh = pdh
         self._handle = handle
         self._path = path
         self._buffer = ctypes.create_string_buffer(16 * 1024)
         self._failed = False
+        self._clock = clock
         self._previous: dict[str, tuple[int, int]] = {}
+        self._previous_time = 0.0
 
     def values(self) -> dict[str, float | None] | None:
         """Value per instance from the last collection, or ``None`` if there is none.
@@ -77,16 +86,23 @@ class Counter:
         Windows books idle time late, so an idle processor can seem to have been idle for longer than the time that
         passed. PDH then refuses that value, and all other processors' values too if it happens to the total. Here
         the result is simply below 0, for the caller to limit.
+
+        The counter's timestamps come from the PC's time of day. When that is corrected between two collections, the
+        time that passed is wrong and there is no result. Call this right after collecting.
         """
         rows = self._rows(lambda *args: self._pdh.PdhGetRawCounterArrayW(self._handle, *args), _RAW_ITEM)
         if rows is None:
             return None
         current = {ctypes.wstring_at(row[0]): (row[2], row[3]) for row in rows if row[1] <= 1}
         previous, self._previous = self._previous, current
+        now_s = self._clock()
+        passed, self._previous_time = now_s - self._previous_time, now_s
         result: dict[str, float | None] = {}
         for name, (idle, now) in current.items():
             idle_before, before = previous.get(name, (0, now))
-            result[name] = 100 * (1 - (idle - idle_before) / (now - before)) if now > before else None
+            stamped = (now - before) * _TIMESTAMP_S
+            plausible = stamped > 0 and abs(stamped - passed) <= _CLOCK_TOLERANCE * passed
+            result[name] = 100 * (1 - (idle - idle_before) / (now - before)) if plausible else None
         return result if any(v is not None for v in result.values()) else None
 
     def _rows(self, get, item: struct.Struct):

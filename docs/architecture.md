@@ -61,9 +61,10 @@ any Windows language.
 | Per-thread CPU | `\Processor Information(*)\% Processor Time` |
 | GPU usage | `\GPU Engine(*)\Utilization Percentage`: sum by engine across processes, then take the busiest engine per adapter |
 | Video memory used | `\GPU Adapter Memory(*)\Dedicated Usage` |
+| Main memory used by a GPU that shares it | `\GPU Adapter Memory(*)\Shared Usage` |
 | Video memory total, adapter name | DXGI adapter description, matched by LUID |
 | Drive read and write | `\LogicalDisk(*)\Disk Read Bytes/sec` and `Write` |
-| Drive space | `GetDiskFreeSpaceExW`, every 30 s |
+| Drive space | `GetDiskFreeSpaceExW`, every 30 s; removable drives every 5 s |
 | Network | `\Network Interface(*)\Bytes Received/sec` and `Sent`, for the adapters `GetIfTable2` calls physical and connected (listed again every 5 s) |
 | Memory | `GlobalMemoryStatusEx` |
 | Core types | `GetLogicalProcessorInformationEx`, efficiency class per core |
@@ -82,8 +83,13 @@ threads, 16 efficiency cores with one).
 - **More than 64 threads:** counter names are "group,number". If the first number turns out to be a memory node instead,
   the names are matched to threads by order. Tested with made-up data only; no such PC was available.
 - **Several GPUs:** the busiest is chosen on smoothed load, so a short burst does not switch the gadget. The list is read
-  again when an adapter appears, disappears or restarts.
-- **Integrated graphics:** only dedicated video memory is read, which says little on a PC whose GPU shares main memory.
+  again when an adapter appears, disappears or restarts. While a counter belongs to an adapter Windows does not list yet
+  (driver update, login), it is read again after 5, 10, 20 seconds and so on, at most 5 minutes apart.
+- **Integrated graphics (decided 2026-12-24):** a GPU with less than 1 GiB of its own memory works mostly in main memory.
+  For those, used and total are dedicated plus shared. Other GPUs show only their own memory. When loads are equal, the
+  GPU with its own memory is shown.
+- **Clock corrections:** processor counters are stamped with the time of day. If that differs by more than 20% from the time
+  that really passed, CPU load is unknown for that sample.
 - **Drives:** fixed and removable drives with readable space. Network and optical drives are left out.
 
 ## Designs
@@ -138,7 +144,13 @@ one small window per pane; tinted glass without blur for Dials only. `set_glass`
 ## Settings
 
 `%LOCALAPPDATA%\winfo\config.toml`, separate on each PC. Tests redirect it with `WINFO_HOME`. Invalid values fall back
-to defaults and are logged. Writes go to a temporary file first, then replace the original.
+to defaults and are logged. Writes go to a temporary file first, then replace the original. A locked file is retried for
+half a second.
+
+Nothing the user wrote is lost on a save. The file is read again first: settings edited by hand since then are kept,
+unless the app changes the same one. If anything in the file was not used (locked at startup, a typo, an unknown or rejected
+setting, the same setting changed twice), it is first copied to `config.kept-<time>.toml`. A file that can't be read is
+never replaced.
 
 ## Testing
 

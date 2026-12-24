@@ -18,6 +18,7 @@ COUNTERS = {
     "cpu": r"\Processor Information(*)\% Processor Time",
     "gpu_engines": r"\GPU Engine(*)\Utilization Percentage",
     "gpu_memory": r"\GPU Adapter Memory(*)\Dedicated Usage",
+    "gpu_shared": r"\GPU Adapter Memory(*)\Shared Usage",
     "disk_read": r"\LogicalDisk(*)\Disk Read Bytes/sec",
     "disk_write": r"\LogicalDisk(*)\Disk Write Bytes/sec",
     "net_received": r"\Network Interface(*)\Bytes Received/sec",
@@ -32,6 +33,7 @@ class Counters:
     cpu: Values | None = None
     gpu_engines: Values | None = None
     gpu_memory: Values | None = None
+    gpu_shared: Values | None = None
     disk_read: Values | None = None
     disk_write: Values | None = None
     net_received: Values | None = None
@@ -39,11 +41,12 @@ class Counters:
 
 
 class Source(Protocol):
-    def counters(self) -> Counters: ...
+    def counters(self) -> Counters | None: ...  # None: could not be collected this time
     def cores(self) -> tuple[Core, ...]: ...
     def gpus(self) -> tuple[GpuAdapter, ...]: ...
     def memory(self) -> Memory | None: ...
     def drive_letters(self) -> tuple[str, ...]: ...
+    def removable(self, letter: str) -> bool: ...
     def drive_space(self, letter: str) -> tuple[int, int] | None: ...
     def network_adapters(self) -> tuple[NetworkAdapter, ...]: ...
     def close(self) -> None: ...
@@ -62,9 +65,9 @@ class WindowsSource:
             return
         self._counters = {name: self._query.add(path) for name, path in COUNTERS.items()}
 
-    def counters(self) -> Counters:
+    def counters(self) -> Counters | None:
         if self._query is None or not self._query.collect():
-            return Counters()
+            return None
         values = {name: c.values() if c else None for name, c in self._counters.items() if name != "cpu"}
         cpu = self._counters["cpu"]
         return Counters(cpu=cpu.busy_percent() if cpu else None, **values)
@@ -80,6 +83,9 @@ class WindowsSource:
 
     def drive_letters(self) -> tuple[str, ...]:
         return topology.read_drive_letters()
+
+    def removable(self, letter: str) -> bool:
+        return topology.is_removable(letter)
 
     def drive_space(self, letter: str) -> tuple[int, int] | None:
         return topology.read_drive_space(letter)

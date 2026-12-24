@@ -7,6 +7,7 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from winfo.model import Drive, Gpu, Network, Reading, ThreadKey, Topology, mean
+from winfo.sensors.source import Counters
 from winfo.sensors.topology import make_luid
 
 if TYPE_CHECKING:
@@ -19,6 +20,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 DRIVE_SPACE_S = 30
+REMOVABLE_SPACE_S = 5  # a card can be changed without its drive letter changing
+GPU_RETRY_S = (5, 300)  # first and longest wait before listing the graphics cards again for one that is not listed
 NETWORK_ADAPTERS_S = 5
 # After a longer pause (strip hidden, PC asleep) a rate would be the average over the pause, not the current speed.
 MAX_GAP_S = 5
@@ -38,12 +41,15 @@ class Sampler:
         self._clock = clock
         self._last: float | None = None
         self._cores = source.cores()
-        self._topology = Topology(self._cores, source.gpus())
-        self._gpu_luids: frozenset[int] | None = None
+        self._gpu_luids: frozenset[int] | None = None  # those with counters
+        self._gpu_retry_s = GPU_RETRY_S[0]
+        self._gpus_due = 0.0
+        self._list_gpus()
         self._gpu_activity: dict[int, float] = {}
         self._letters: tuple[str, ...] = ()
         self._space: dict[str, tuple[int, int]] = {}
         self._space_due = 0.0
+        self._removable_due = 0.0
         self._adapters: tuple[NetworkAdapter, ...] = ()
         self._adapters_due = 0.0
 
@@ -58,12 +64,14 @@ class Sampler:
 
     def sample(self) -> Reading:
         now = self._clock()
-        counters = self._source.counters()
+        collected = self._source.counters()
+        counters = collected or Counters()
         rates = self._last is not None and 0 < now - self._last <= MAX_GAP_S
-        self._last = now
+        if collected is not None:
+            self._last = now
 
         threads = _thread_loads(counters.cpu if rates else None, self._topology.threads)
-        gpus = self._gpus(counters.gpu_engines if rates else None, counters.gpu_memory)
+        gpus = self._gpus(now, counters.gpu_engines if rates else None, counters)
         return Reading(
             time=now,
             cpu=mean(threads),
@@ -78,16 +86,38 @@ class Sampler:
     def close(self) -> None:
         self._source.close()
 
-    def _gpus(self, engines: Values | None, memory: Values | None) -> tuple[Gpu, ...]:
-        used = _by_luid(memory)
-        if memory is not None and used.keys() != self._gpu_luids:
-            if self._gpu_luids is not None:
-                self._topology = Topology(self._cores, self._source.gpus())
-            self._gpu_luids = frozenset(used)
+    def _list_gpus(self) -> None:
+        listed = self._source.gpus()
+        self._listed_gpus = {g.luid for g in listed}
+        self._topology = Topology(self._cores, tuple(g for g in listed if not g.software))
+
+    def _check_gpu_list(self, now: float, luids: frozenset[int]) -> None:
+        """List the graphics cards again after a change, and for as long as a counter belongs to an unlisted one.
+
+        Windows can list a card later than it counts it, such as during a driver update or at login.
+        """
+        changed = luids != (self._listed_gpus if self._gpu_luids is None else self._gpu_luids)
+        self._gpu_luids = luids
+        if changed:
+            self._gpu_retry_s = GPU_RETRY_S[0]
+        elif luids <= self._listed_gpus or now < self._gpus_due:
+            return
+        else:
+            self._gpu_retry_s = min(self._gpu_retry_s * 2, GPU_RETRY_S[1])
+        self._gpus_due = now + self._gpu_retry_s
+        self._list_gpus()
+
+    def _gpus(self, now: float, engines: Values | None, counters: Counters) -> tuple[Gpu, ...]:
+        dedicated, shared = _by_luid(counters.gpu_memory), _by_luid(counters.gpu_shared)
+        if counters.gpu_memory is not None:
+            self._check_gpu_list(now, frozenset(dedicated))
         usage = _gpu_usage(engines)
 
         def gpu(adapter: GpuAdapter) -> Gpu:
-            memory_used = used.get(adapter.luid)
+            memory_used = dedicated.get(adapter.luid)
+            if adapter.shares_memory and memory_used is not None:
+                in_main_memory = shared.get(adapter.luid)
+                memory_used = None if in_main_memory is None else memory_used + in_main_memory
             return Gpu(
                 adapter,
                 usage=None if usage is None else usage.get(adapter.luid, 0.0),
@@ -105,17 +135,29 @@ class Sampler:
         candidates = [g for g in gpus if g.adapter.name == self.pinned_gpu] or gpus
         return max(
             candidates,
-            key=lambda g: (round(self._gpu_activity[g.adapter.luid], 2), g.adapter.memory_total or 0),
+            key=lambda g: (
+                round(self._gpu_activity[g.adapter.luid], 2),
+                not g.adapter.shares_memory,
+                g.adapter.memory_total or 0,
+            ),
             default=None,
         )
 
     def _drives(self, now: float, read: Values | None, write: Values | None) -> tuple[Drive, ...]:
         letters = self._source.drive_letters()
-        if letters != self._letters or now >= self._space_due:
-            space = {letter: self._source.drive_space(letter) for letter in letters}
+        everything = letters != self._letters or now >= self._space_due
+        if everything or now >= self._removable_due:
+            space = {
+                letter: self._source.drive_space(letter)
+                if everything or self._source.removable(letter)
+                else self._space.get(letter)
+                for letter in letters
+            }
             self._space = {letter: s for letter, s in space.items() if s is not None}
             self._letters = letters
-            self._space_due = now + DRIVE_SPACE_S
+            self._removable_due = now + REMOVABLE_SPACE_S
+            if everything:
+                self._space_due = now + DRIVE_SPACE_S
         return tuple(
             Drive(letter, total, free, _rate(read, f"{letter}:"), _rate(write, f"{letter}:"))
             for letter, (total, free) in self._space.items()

@@ -69,12 +69,38 @@ def test_processor_idle_for_longer_than_the_time_passed_does_not_hide_the_others
         {"0,0": (0, 1000), "0,1": (0, 1000), "_Total": (0, 1000)},
         {"0,0": (1200, 2000), "0,1": (250, 2000), "_Total": (1100, 2000), "0,2": (5, 2000)},
     )
-    counter = pdh.Counter(raw, None, "test")
+    counter = pdh.Counter(raw, None, "test", iter((50.0, 50.0001)).__next__)
     assert counter.busy_percent() is None
     result = counter.busy_percent()
     assert result["0,0"] == pytest.approx(-20)
     assert result["0,1"] == pytest.approx(75)
     assert result["0,2"] is None  # seen for the first time
+
+
+@pytest.mark.parametrize(("stamp_seconds", "known"), [(1, True), (1.15, True), (2, False), (0.5, False), (-1, False)])
+def test_correcting_the_pc_clock_gives_no_false_load(stamp_seconds, known):
+    second = 10_000_000
+    raw = RawPdh(
+        {"0,0": (0, 50 * second)},
+        {"0,0": (second, int((50 + stamp_seconds) * second))},
+        {"0,0": (2 * second, int((51 + stamp_seconds) * second))},
+    )
+    counter = pdh.Counter(raw, None, "test", iter((7.0, 8.0, 9.0)).__next__)
+    counter.busy_percent()
+    assert (counter.busy_percent() is not None) == known
+    assert counter.busy_percent()["0,0"] == pytest.approx(0)
+
+
+@pytest.mark.parametrize(
+    ("dedicated", "shared", "total", "shares"),
+    [
+        (128 * 1024**2, 16 * 1024**3, 16 * 1024**3 + 128 * 1024**2, True),
+        (12 * 1024**3, 32 * 1024**3, 12 * 1024**3, False),
+    ],
+)
+def test_memory_of_graphics_cards_with_and_without_their_own(dedicated, shared, total, shares):
+    gpu = topology.describe_gpu(topology._AdapterDesc1(DedicatedVideoMemory=dedicated, SharedSystemMemory=shared))
+    assert (gpu.memory_total, gpu.shares_memory, gpu.software) == (total, shares, False)
 
 
 def test_unknown_counter_is_logged_not_raised(caplog):

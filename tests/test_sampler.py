@@ -3,9 +3,9 @@ import dataclasses
 import pytest
 
 from tests import fake_pcs
-from tests.fake_pcs import DEDICATED, GB, INTEGRATED, adapter_memory, core_records, counters, engine
+from tests.fake_pcs import DEDICATED, GB, INTEGRATED, SOFTWARE, adapter_memory, core_records, counters, engine
 from winfo.model import CoreKind, GpuAdapter, History, Network, Reading, Topology
-from winfo.sensors.sampler import DRIVE_SPACE_S, NETWORK_ADAPTERS_S, Sampler
+from winfo.sensors.sampler import DRIVE_SPACE_S, NETWORK_ADAPTERS_S, REMOVABLE_SPACE_S, Sampler
 from winfo.sensors.topology import NetworkAdapter
 
 
@@ -151,6 +151,22 @@ def test_rates_are_unknown_after_a_pause(clock, gap):
     assert sampler.sample().cpu is not None
 
 
+def test_failed_collection_does_not_count_as_a_sample(clock):
+    pc = fake_pcs.two_gpus()
+    good = pc.samples[0]
+    sampler = Sampler(pc, clock)
+
+    def network(counters):
+        pc.samples = [counters]
+        clock.now += 1
+        return sampler.sample().network
+
+    assert network(None) is None
+    assert network(good) is None  # still the first one
+    assert network(None) is None
+    assert network(good) is not None  # rates over the two seconds since the last good one
+
+
 def test_one_failed_reading_leaves_the_others(clock):
     pc = fake_pcs.two_gpus()
     sampler, _ = start(pc, clock)
@@ -230,6 +246,40 @@ def test_graphics_cards_are_listed_again_when_one_restarts(clock):
     assert r.gpu.usage == 0.3
 
 
+def test_graphics_card_that_windows_lists_late_is_found(clock):
+    pc = fake_pcs.two_gpus()
+    pc.gpu_list = [INTEGRATED, SOFTWARE]
+    sampler, _ = start(pc, clock)
+    assert pc.gpu_reads == 2  # the first sample already compares with the list
+    reads = []
+    for second in range(1, 61):
+        before = pc.gpu_reads
+        sampler.sample()
+        if pc.gpu_reads > before:
+            reads.append(second)
+        clock.now += 1
+    assert reads == [5, 15, 35]
+    pc.gpu_list = [INTEGRATED, DEDICATED, SOFTWARE]
+    for _ in range(40):
+        sampler.sample()
+        clock.now += 1
+    assert sampler.topology.gpus == (INTEGRATED, DEDICATED)
+    count = pc.gpu_reads
+    clock.now += 1000
+    sampler.sample()
+    assert pc.gpu_reads == count
+
+
+def test_graphics_card_sharing_main_memory_counts_both_kinds(clock):
+    pc = fake_pcs.two_gpus()
+    sampler, _ = start(pc, clock)
+    r = sampler.sample()
+    assert [g.memory_used for g in r.gpus] == [2 * GB + 1000, 5 * GB]
+    change(pc, gpu_shared=None)
+    clock.now += 1
+    assert [g.memory_used for g in sampler.sample().gpus] == [None, 5 * GB]
+
+
 # --- drives -----------------------------------------------------------------------------------
 
 
@@ -263,6 +313,19 @@ def test_drive_space_is_read_every_30_seconds(clock):
     clock.now += DRIVE_SPACE_S
     assert sampler.sample().drives[0].free == 1 * GB
     assert pc.space_reads == 2
+
+
+def test_removable_drives_are_read_more_often(clock):
+    pc = fake_pcs.four_threads_no_gpu()
+    pc.removable_letters = "E"
+    pc.space["E"] = None  # an empty card reader
+    sampler, _ = start(pc, clock)
+    pc.space |= {"C": (500 * GB, 1 * GB), "E": (64 * GB, 60 * GB)}
+    clock.now += REMOVABLE_SPACE_S
+    assert [(d.letter, d.free) for d in sampler.sample().drives] == [("C", 200 * GB), ("E", 60 * GB)]
+    pc.space["E"] = None
+    clock.now += REMOVABLE_SPACE_S
+    assert [d.letter for d in sampler.sample().drives] == ["C"]
 
 
 # --- network ----------------------------------------------------------------------------------

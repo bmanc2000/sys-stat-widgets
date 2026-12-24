@@ -77,6 +77,7 @@ def read_cores() -> tuple[Core, ...]:
 _DXGI_ERROR_NOT_FOUND = 0x887A0002
 _ADAPTER_FLAG_SOFTWARE = 2
 _MAX_ADAPTERS = 64
+_OWN_MEMORY = 1024**3  # a graphics card with less than this works mostly in main memory
 
 
 class _Guid(ctypes.Structure):
@@ -118,8 +119,20 @@ def _method(this: ctypes.c_void_p, index: int, *argtypes):
     return lambda *args: function(this, *args)
 
 
+def describe_gpu(desc: _AdapterDesc1) -> GpuAdapter:
+    shares = desc.DedicatedVideoMemory < _OWN_MEMORY
+    total = desc.DedicatedVideoMemory + (desc.SharedSystemMemory if shares else 0)
+    return GpuAdapter(
+        make_luid(desc.LuidHigh, desc.LuidLow),
+        desc.Description.strip(),
+        total or None,
+        shares_memory=shares,
+        software=bool(desc.Flags & _ADAPTER_FLAG_SOFTWARE),
+    )
+
+
 def read_gpus() -> tuple[GpuAdapter, ...]:
-    """Graphics cards, without Windows' software renderer."""
+    """Graphics cards, and Windows' software renderer."""
     try:
         dxgi = ctypes.WinDLL("dxgi")
         dxgi.CreateDXGIFactory1.argtypes = (ctypes.POINTER(_Guid), ctypes.POINTER(ctypes.c_void_p))
@@ -144,11 +157,9 @@ def read_gpus() -> tuple[GpuAdapter, ...]:
                 break
             try:
                 desc = _AdapterDesc1()
-                if not _method(adapter, 10, ctypes.POINTER(_AdapterDesc1))(desc) and not (
-                    desc.Flags & _ADAPTER_FLAG_SOFTWARE
-                ):
-                    luid = make_luid(desc.LuidHigh, desc.LuidLow)
-                    found[luid] = GpuAdapter(luid, desc.Description.strip(), desc.DedicatedVideoMemory or None)
+                if not _method(adapter, 10, ctypes.POINTER(_AdapterDesc1))(desc):
+                    gpu = describe_gpu(desc)
+                    found[gpu.luid] = gpu
             finally:
                 _method(adapter, 2)()  # Release
     finally:
@@ -209,6 +220,11 @@ def read_drive_letters() -> tuple[str, ...]:
     """Every drive letter in use, whatever its type. Cheap enough for every sample."""
     mask = _kernel32.GetLogicalDrives()
     return tuple(letter for i, letter in enumerate(string.ascii_uppercase) if mask >> i & 1)
+
+
+def is_removable(letter: str) -> bool:
+    """Memory cards and USB sticks, whose space can change without the letter doing so."""
+    return _kernel32.GetDriveTypeW(f"{letter}:\\") == _DRIVE_REMOVABLE
 
 
 def read_drive_space(letter: str) -> tuple[int, int] | None:

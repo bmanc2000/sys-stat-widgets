@@ -35,7 +35,7 @@ Each can be turned on or off. Order can be changed in settings.
 | Calendar | Current month, today highlighted | Sliver: the full month |
 | CPU | Total, and load for every thread | Load per core, performance and efficiency cores labelled |
 | Memory | Used, and a graph where the design has room | Used and free |
-| GPU | Usage and video memory | Usage and video memory in GB |
+| GPU | Usage and video memory (including main memory, for a GPU that shares it) | Usage and video memory in GB |
 | Drives | Space used per drive, and read/write speed | Free, used, read and write per drive |
 | Network | Download and upload speed, last-minute graph | Current and peak speeds |
 
@@ -73,6 +73,7 @@ Google Calendar's month view. The highlight moves at midnight and after sleep.
 | All cores alike | One group of cores, no P/E labels |
 | More than 64 threads | One mark per core instead of per thread |
 | Several GPUs | The busiest adapter by default; settings can pin one |
+| GPU without its own memory (less than 1 GB) | Used and total include the main memory it shares |
 | No GPU readings | The gadget is hidden, and settings says why |
 | More than 6 drives | The first 6; settings chooses which |
 | Drive added or removed | Appears or disappears without a restart |

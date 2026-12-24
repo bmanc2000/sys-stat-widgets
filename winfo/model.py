@@ -27,6 +27,8 @@ class GpuAdapter:
     luid: int  # identifies the adapter until the next restart
     name: str
     memory_total: int | None
+    shares_memory: bool = False  # uses main memory, which is then part of its total and of what it uses
+    software: bool = False  # Windows' own renderer, never shown
 
 
 @dataclass(frozen=True, slots=True)
