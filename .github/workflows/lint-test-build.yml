@@ -1,0 +1,41 @@
+name: Lint-Test-Build
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ["**/*.md", "docs/**", "mockups/**"]
+  pull_request:
+    paths-ignore: ["**/*.md", "docs/**", "mockups/**"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-test-build:
+    runs-on: windows-latest # the app is Windows-only
+    env:
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install uv, with its download cache keyed on the lockfile
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+
+      - name: Lint
+        run: |
+          uv run --only-group dev ruff check --no-fix .
+          uv run --only-group dev ruff format --check .
+
+      - name: Test
+        run: uv run pytest
+
+      - name: Build
+        run: uv build --wheel

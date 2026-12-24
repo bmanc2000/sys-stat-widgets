@@ -14,7 +14,7 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 
 ## Milestone 1: foundations
 
-- [ ] 1. Project skeleton: git, uv, Taskfile, ruff, pytest, CI with caching
+- [x] 1. Project skeleton: git, uv, Taskfile, ruff, pytest, CI with caching
 - [ ] 2. Test shaped glass: Sliver, Panels and Dials panes with real blur; record the choice in architecture.md
 - [ ] 3. Test that GPU counters pick up newly started apps; record the result
 - [ ] 4. Config, paths and logging

@@ -4,5 +4,6 @@ __pycache__/
 build/
 dist/
 .coverage
+.coverage.*
 .pytest_cache/
 .ruff_cache/

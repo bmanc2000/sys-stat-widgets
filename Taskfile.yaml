@@ -1,0 +1,56 @@
+version: "3"
+
+vars:
+  # A newer uv than the one on PATH can be used with: task test UV=C:/path/to/uv.exe
+  UV: '{{.UV | default "uv"}}'
+
+tasks:
+  default:
+    desc: "Available tasks"
+    cmds:
+      - task --list
+    silent: true
+
+  dependencies:
+    desc: "Create the venv and install dependencies"
+    run: once
+    cmds:
+      - "{{.UV}} sync --all-groups"
+
+  hooks:
+    desc: "Install the pre-commit hooks into this clone"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run pre-commit install"
+
+  update-dependencies:
+    desc: "Update dependencies to latest versions"
+    cmds:
+      - "{{.UV}} lock --upgrade"
+
+  lint:
+    desc: "Check lint and formatting without changing files"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run ruff check --no-fix ."
+      - "{{.UV}} run ruff format --check ."
+
+  tidy:
+    desc: "Format and fix lint"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run ruff format ."
+      - "{{.UV}} run ruff check ."
+
+  test:
+    desc: "Run tests"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run pytest"
+
+  build:
+    desc: "Lint, test, then build the wheel into dist/"
+    cmds:
+      - task: lint
+      - task: test
+      - "{{.UV}} build --wheel"
