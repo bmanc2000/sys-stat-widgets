@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>winfo gadget mockups</title>
+<meta name="claude:search" content="Interactive mockup of a Windows desktop gadget app. Compares three glass gadget designs (Sliver, Dials, Panels) for CPU cores, memory, GPU, drives, network, a round clock and a month calendar, on a simulated desktop where they can be dragged, docked to screen edges, layered and restyled. Similar to 8GadgetPack or Windows sidebar gadgets.">
+<style>
+:root{color-scheme:dark;--op:45%;--blur:20px;--tint:#0c1c26;--ink:#fff;--dim:#ffffffb8;--trk:#ffffff2b;--edge:#ffffff2e;--load:#fff;--in:#5db2ff;--out:#ffa251;--hot:#ff6a5c;--mark:#ffd27a;--onmark:#1c1503}
+.light{--tint:#f4f8f9;--ink:#0d1f29;--dim:#0d1f29c4;--trk:#0d1f2926;--edge:#ffffff80;--load:#0d1f29;--in:#0b62b8;--out:#b34700;--hot:#c4281b;--mark:#0d1f29;--onmark:#fff}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{font:14px/1.45 "Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif;color:#fff;background:#12303d;overflow:hidden;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid #ffd27a;outline-offset:1px}
+#desk{position:relative;height:100%;min-height:520px;overflow:hidden}
+#wall{position:absolute;inset:0;width:100%;height:100%}
+
+.strip{position:absolute;z-index:3;color:var(--ink);touch-action:none;user-select:none;cursor:default}
+.strip.behind{z-index:1}
+.gs{display:flex;flex-direction:column;gap:6px;width:max-content;margin:auto}
+.h .gs{flex-direction:row}
+.g{position:relative}
+.g svg{display:block;overflow:visible}
+.g text{fill:var(--ink);font-size:11px}
+.g .d{fill:var(--dim)}
+.glass,.sliver .gs,.panels .g,.dials .g,#fly,#bar{background:color-mix(in srgb,var(--tint) var(--op),transparent);-webkit-backdrop-filter:blur(var(--blur)) saturate(1.5);backdrop-filter:blur(var(--blur)) saturate(1.5);box-shadow:inset 0 0 0 1px var(--edge)}
+.sliver .gs{padding:8px 6px;gap:13px;border-radius:10px}
+.sliver.h .gs{padding:6px 10px;gap:18px}
+.panels .g{padding:8px;border-radius:8px}
+.dials .g{padding:4px;border-radius:50%}
+.dials .g[data-g=cal]{border-radius:14px}
+.cap{display:block;margin:10px auto 0;border:0;border-radius:6px;padding:5px 10px;background:#08161ecc;color:#fff;cursor:pointer;white-space:nowrap}
+.cap:hover{background:#08161e}
+
+.cal{width:var(--cw);font-size:10px;line-height:12px;text-align:center}
+.cal header{display:flex;justify-content:space-between;height:14px;line-height:14px;font-size:11px}
+.cal header button{border:0;background:none;padding:0 2px;margin:0;cursor:pointer;line-height:14px;border-radius:4px}
+.cal .nav{opacity:0;min-width:16px;font-size:13px}
+.g:hover .nav,.cal:focus-within .nav,#fly .nav{opacity:1}
+.cal header button:hover{background:var(--trk)}
+.days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.days i{font-style:normal;color:var(--dim);line-height:10px;height:10px;font-size:9px}
+.days a{color:inherit;text-decoration:none;border-radius:4px}
+.days a:hover{background:var(--trk)}
+.days .now{background:var(--mark);color:var(--onmark);font-weight:700}
+#fly .cal{--cw:210px;font-size:13px;line-height:26px}
+#fly .cal header{height:28px;font-size:14px;margin-bottom:4px}
+#fly .cal header button{line-height:26px;min-width:26px}
+#fly .days i{height:18px;line-height:18px;font-size:12px}
+
+#bar,#fly{filter:drop-shadow(0 3px 8px #04101866)}
+#bar{position:absolute;z-index:6;display:none;padding:3px;border-radius:8px;--op:80%;color:var(--ink)}
+#bar.on{display:flex}#bar.v{flex-direction:column}
+#bar button{width:26px;height:26px;border:0;border-radius:5px;background:none;padding:5px;cursor:pointer}
+#bar button:hover{background:var(--trk)}#bar #grip{cursor:grab}
+#bar svg{display:block;width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round}
+#fly{position:absolute;z-index:7;display:none;padding:12px 14px;border-radius:10px;color:var(--ink);--op:82%;font-size:13px}
+#fly b{display:block;font-weight:600;margin-bottom:6px}
+#fly table{border-collapse:collapse}#fly td,#fly th{padding:2px 0 2px 16px;text-align:right;font-weight:400;white-space:nowrap}
+#fly th{color:var(--dim)}#fly td:first-child,#fly th:first-child{text-align:left;padding-left:0}
+.cores{display:grid;grid-template-columns:repeat(3,auto);gap:2px 18px}.cores span{display:flex;justify-content:space-between;gap:10px}
+.cores em{font-style:normal;color:var(--dim)}
+#guide{position:absolute;z-index:8;display:none;background:var(--mark);border-radius:3px}
+
+#win{position:absolute;z-index:2;width:430px;left:7%;top:9%;max-height:calc(91% - 12px);display:flex;flex-direction:column;background:#f6f8f8;color:#14252e;border-radius:9px;box-shadow:0 24px 60px #04101877,0 0 0 1px #0410182e;color-scheme:light;overflow:hidden}
+#win.max{border-radius:0}
+#title{display:flex;align-items:center;height:36px;flex:none;padding-left:14px;cursor:grab;touch-action:none;background:#e6ecec;user-select:none}
+#title span{flex:1}#title button{width:46px;height:36px;border:0;background:none;cursor:pointer}#title button:hover{background:#cfd9da}
+#body{padding:18px 20px 20px;overflow:auto;max-width:560px;width:100%}
+h1{font:600 26px/1.15 "Segoe UI Variable Display","Segoe UI",Inter,sans-serif;margin:0 0 6px}
+#body p{margin:0 0 14px;color:#40535c}
+fieldset{border:0;margin:0 0 14px;padding:0}legend{padding:0;margin-bottom:6px;font-weight:600}
+.pick{display:grid;grid-template-columns:62px 1fr 48px;align-items:center;gap:10px;width:100%;border:0;border-radius:6px;background:none;padding:6px 8px;text-align:left;cursor:pointer}
+div.pick{cursor:default;color:#40535c}
+button.pick:hover{background:#e4ebec}.pick[aria-pressed=true]{background:#12303d;color:#fff}
+.pick u{display:block;height:10px;border-radius:0 4px 4px 0;background:#2f7f96}div.pick u{background:#a9b8bc}.pick[aria-pressed=true] u{background:#ffd27a}
+.pick span:last-child{text-align:right}
+.seg{display:flex;flex-wrap:wrap;gap:4px}
+.seg button{flex:1 0 auto;min-height:32px;border:1px solid #b9c6c9;border-radius:6px;background:#fff;padding:4px 10px;cursor:pointer}
+.seg button:hover{border-color:#12303d}.seg button[aria-pressed=true]{background:#12303d;border-color:#12303d;color:#fff}
+.seg+.seg{margin-top:4px}
+label{display:inline-flex;align-items:center;gap:6px;margin:0 12px 4px 0;min-height:26px}
+input{accent-color:#12303d}input[type=range]{width:150px}
+@media(max-width:900px){#win{left:12px;width:min(430px,calc(100% - 400px))}}
+@media(max-width:560px){#win{width:calc(100% - 24px);left:12px;top:auto;bottom:12px;max-height:46%}}
+</style></head><body>
+<div id="desk">
+<svg id="wall" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#174a63"/><stop offset=".45" stop-color="#6ba2a8"/><stop offset=".72" stop-color="#f3cd93"/></linearGradient><linearGradient id="lake" x2="0" y2="1"><stop stop-color="#e2b47c"/><stop offset="1" stop-color="#1d5265"/></linearGradient></defs>
+<path fill="url(#sky)" d="M0 0h1600v700H0z"/><circle cx="1290" cy="330" r="92" fill="#fff0c9"/>
+<path fill="#86adb0" d="M0 500 140 410l120 60 190-170 130 110 90-50 200 150 170-110 150 90 130-160 170 140 110-60v390H0z"/>
+<path fill="#4f8391" d="M0 560 170 470l150 80 160-120 210 140 180-60 190 80 210-190 150 130 180-90v350H0z"/>
+<path fill="#f7dcae" d="M1270 400 1200 463l38-10 24 22 18-26 34 20 18-13z" opacity=".75"/>
+<path fill="#28586a" d="M0 610c200-70 330-10 520 0s300-60 520-20 360 20 560-50v220H0z"/>
+<path fill="url(#lake)" d="M0 680h1600v220H0z"/><path fill="#fff0c9" opacity=".6" d="M1215 700h150l-20 9h-110zM1190 728h210l-40 9h-130zM1235 762h130l-26 9h-84z"/>
+<path fill="#153a49" d="M0 700c260-24 420 10 640 6l-120 24c-200 12-330 0-520 10zM1600 690c-90 0-150 8-240 16l110 14h130z"/>
+<path id="pines" fill="#0a222d"/></svg>
+<section id="win" aria-label="Mockup settings"><div id="title"><span>winfo mockups</span><button id="max" aria-label="Maximize or restore window">☐</button></div>
+<div id="body"><h1>Three ways to replace your gadgets</h1><p>Hover a gadget for detail. Drag the strip to any edge of the screen, or let it float. Bars show how much width each design takes.</p>
+<fieldset id="picks"></fieldset>
+<fieldset><legend>Dock to</legend><div class="seg" id="host"></div><div class="seg" id="side"></div></fieldset>
+<fieldset><legend>Layer</legend><div class="seg" id="layer"></div></fieldset>
+<fieldset><legend>Glass</legend><div class="seg" id="tone"></div><label style="margin-top:6px">Transparency <input type="range" id="op" min="10" max="95" value="38"></label><label><input type="checkbox" id="blur" checked>Blur</label></fieldset>
+<fieldset><legend>Gadgets</legend><div id="which"></div><label><input type="checkbox" id="secs">Second hand on clock</label></fieldset>
+<p style="margin:0">Readings are simulated. Core layout, memory and drive sizes match your PC.</p></div></section>
+<div id="guide"></div><div id="fly"></div>
+<div id="bar" role="toolbar" aria-label="Gadget strip"><button id="grip" title="Drag to move" aria-label="Drag to move"><svg viewBox="0 0 16 16"><path d="M5 3v0M5 8v0M5 13v0M11 3v0M11 8v0M11 13v0" stroke-width="2.4"/></svg></button><button id="cyc"><svg viewBox="0 0 16 16"><path d="M8 2 2 5.5 8 9l6-3.500zM2 9.500 8 13l6-3.500"/></svg></button><button id="gear" title="Settings" aria-label="Settings"><svg viewBox="0 0 16 16"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><circle cx="10" cy="5" r="1.800"/><circle cx="6" cy="11" r="1.800"/></svg></button></div>
+</div>
+<script>{
+const $=i=>document.getElementById(i),desk=$('desk'),win=$('win'),bar=$('bar'),fly=$('fly'),guide=$('guide');
+const D={sliver:['Sliver',64],dials:['Dials',104],panels:['Panels',136]};
+const NAMES={clock:'Clock',cal:'Calendar',cpu:'CPU',mem:'Memory',gpu:'GPU',disk:'Drives',net:'Network'};
+const st={design:'all',last:'sliver',host:'screen',side:'right',layer:'top',tone:'dark',x:0,y:0,off:{},month:0};
+
+/* ---------- simulated readings ---------- */
+const N=60,clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v)),walk=(v,s,m)=>clamp(v+(Math.random()-.5)*s+(m-v)*.12);
+const core=Array.from({length:32},(_,i)=>i<16?.35:.12),his={cpu:[],mem:[],gpu:[],rd:[],wr:[],dn:[],up:[]};
+let mem=.41,gpu=.22,vram=.31,dn=.4,up=.2;
+const drv=[['C',999,661],['D',2000,1757],['E',500,466],['F',1000,311]].map(a=>({n:a[0],size:a[1],free:a[2],used:1-a[2]/a[1],r:0,w:0}));
+const push=(k,v)=>{his[k].push(v);if(his[k].length>N)his[k].shift()},last=k=>his[k][his[k].length-1];
+function step(){
+ core.forEach((v,i)=>core[i]=walk(v,i<16?.34:.18,i%16==3?.93:i<16?.34:.1));
+ mem=walk(mem,.012,.41);gpu=walk(gpu,.16,.27);vram=walk(vram,.02,.31);dn=walk(dn,.3,.5);up=walk(up,.2,.25);
+ drv.forEach((d,i)=>{const b=Math.random()<[.8,.25,.05,.4][i];d.r=b?Math.random()**3*420:0;d.w=b?Math.random()**3*180:0});
+ push('cpu',core.reduce((a,b)=>a+b)/32);push('mem',mem);push('gpu',gpu);
+ push('rd',drv.reduce((a,d)=>a+d.r,0));push('wr',drv.reduce((a,d)=>a+d.w,0));push('dn',10**(dn*3)-1);push('up',10**(up*3)-1)}
+for(let i=0;i<N;i++)step();
+
+/* ---------- drawing helpers ---------- */
+const pc=v=>Math.round(v*100)+'%',n0=v=>v<9.95&&v>=.05?v.toFixed(1):String(Math.round(v)),col=(v,c='load')=>'var(--'+(v>.9?'hot':c)+')';
+const T=(x,y,s,o='')=>'<text x="'+x+'" y="'+y+'" '+o+'>'+s+'</text>',E='text-anchor="end"',M='text-anchor="middle"';
+const R=(x,y,w,h,f,o=1,r=1)=>'<rect x="'+x+'" y="'+y+'" width="'+Math.max(0,w)+'" height="'+Math.max(0,h)+'" rx="'+r+'" fill="'+f+'" opacity="'+o+'"/>';
+const B=(x,y,w,h,p,c)=>R(x,y,w,h,'var(--trk)',1,h/2)+R(x,y,Math.max(h,w*p),h,c||col(p),1,h/2);
+const head=(w,l,v)=>T(0,10,l,'class="d"')+T(w,10,v,E+' font-weight="600"');
+function area(a,x,y,w,h,max,c,down){const s=down?1:-1,pt=a.map((v,i)=>(x+i*w/(N-1)).toFixed(1)+' '+(y+s*clamp(v/max)*h).toFixed(1));
+ return '<path d="M'+x+' '+y+'L'+pt.join('L')+'L'+(x+w)+' '+y+'z" fill="'+c+'" opacity=".28"/><path d="M'+pt.join('L')+'" fill="none" stroke="'+c+'" stroke-width="1.500" stroke-linejoin="round"/>'}
+function flow(a,b,x,y,w,h){const m=Math.max(20,...his[a],...his[b]);return area(his[a],x,y-.5,w,h,m,'var(--in)')+area(his[b],x,y+.5,w,h,m,'var(--out)',1)}
+const pol=(c,r,a)=>{a=(a-90)*Math.PI/180;return (c+r*Math.cos(a)).toFixed(2)+' '+(c+r*Math.sin(a)).toFixed(2)};
+const arc=(c,r,a,b,f,w,o=1)=>b-a<.5?'':'<path d="M'+pol(c,r,a)+'A'+r+' '+r+' 0 '+(b-a>180?1:0)+' 1 '+pol(c,r,Math.min(b,a+359.9))+'" fill="none" stroke="'+f+'" stroke-width="'+w+'" stroke-linecap="round" opacity="'+o+'"/>';
+const ring=(c,r,p,w,k)=>arc(c,r,0,359.9,'var(--trk)',w)+arc(c,r,0,360*p,k||col(p),w);
+function clock(c,r){const d=new Date(),m=d.getMinutes(),h=d.getHours()%12+m/60;let s='';
+ for(let i=0;i<12;i++)s+='<path d="M'+pol(c,r-1,i*30)+'L'+pol(c,r-(i%3?r*.1:r*.2),i*30)+'" stroke="var(--ink)" stroke-width="'+(i%3?1:2)+'" opacity="'+(i%3?.6:1)+'"/>';
+ const hand=(a,l,w,k)=>'<path d="M'+pol(c,l*-.16,a)+'L'+pol(c,l,a)+'" stroke="'+k+'" stroke-width="'+w+'" stroke-linecap="round"/>';
+ return '<circle cx="'+c+'" cy="'+c+'" r="'+r+'" fill="none" stroke="var(--edge)"/>'+s+hand(h*30,r*.5,r*.085,'var(--ink)')+hand(m*6,r*.78,r*.055,'var(--ink)')+($('secs').checked?hand(d.getSeconds()*6,r*.84,1.2,'var(--mark)'):'')+'<circle cx="'+c+'" cy="'+c+'" r="'+r*.06+'" fill="var(--mark)"/>'}
+const tot=()=>last('cpu'),mb=v=>n0(v);
+
+/* ---------- calendar ---------- */
+const url=(d,v)=>'https://calendar.google.com/calendar/r/'+v+'/'+d.getFullYear()+'/'+(d.getMonth()+1)+'/'+d.getDate();
+const shown=()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth()+st.month,1)};
+function calHTML(w,big){const f=shown(),now=new Date().toDateString(),y=f.getFullYear(),m=f.getMonth(),n=new Date(y,m+1,0).getDate();
+ let s='<div class="cal" style="'+(w?'--cw:'+w+'px':'')+'"><header>'+(big?'<button class="nav" data-m="-12" aria-label="Back a year">«</button>':'')+'<button class="nav" data-m="-1" aria-label="Previous month">‹</button><button data-m="0" title="Back to today">'+f.toLocaleDateString('en-US',{month:big?'long':'short',year:'numeric'})+'</button><button class="nav" data-m="1" aria-label="Next month">›</button>'+(big?'<button class="nav" data-m="12" aria-label="Ahead a year">»</button>':'')+'</header><div class="days">'+[...'SMTWTFS'].map(c=>'<i>'+c+'</i>').join('');
+ for(let i=0;i<42;i++){const k=i-f.getDay()+1,d=new Date(y,m,k);s+=k<1||k>n?'<span>&nbsp;</span>':'<a draggable="false" target="_blank" rel="noopener" href="'+url(d,'day')+'" title="Open in Google Calendar"'+(d.toDateString()==now?' class="now" aria-current="date"':'')+'>'+k+'</a>'}
+ return s+'</div></div>'}
+function dots(x,y,p){const d=new Date(),f=new Date(d.getFullYear(),d.getMonth(),1).getDay(),n=new Date(d.getFullYear(),d.getMonth()+1,0).getDate();let s='';
+ for(let k=1;k<=n;k++){const i=k+f-1,t=k==d.getDate(),z=t?6.5:3.5;s+=R(x+(i%7)*p+p/2-z/2,y+(i/7|0)*p+p/2-z/2,z,z,t?'var(--mark)':'var(--ink)',t?1:k<d.getDate()?.38:.8,z/2)}return s}
+
+/* ---------- designs: each gadget returns [width, height, svg] ---------- */
+const cell=(x,y,w,h,v)=>R(x,y,w,h,'var(--trk)',1,1.5)+R(x,y,w,h,col(v),v>.9?1:.05+.9*v,1.5);
+const G={
+sliver:{
+ clock:()=>[52,52,clock(26,25)],
+ cal:v=>{const d=new Date(),a=T(0,22,d.getDate(),'style="font-size:26px;font-weight:600;letter-spacing:-1px"');const w=d.toLocaleDateString('en-US',{weekday:'short'}),mo=d.toLocaleDateString('en-US',{month:'short'});
+  return v?[52,76,a+T(52,10,mo,E+' class="d"')+T(52,22,w,E)+dots(0,31,7.4)]:[92,52,a+T(0,36,w)+T(0,49,mo,'class="d"')+dots(38,3,7.7)]},
+ cpu:v=>{let s='',W=v?52:94;s=head(W,'CPU',pc(tot()));core.forEach((c,i)=>{const e=i>15,j=i%16,x=j%4,y=j>>2;
+   s+=v?cell(x*13.2+(x>1?.6:-.6)+.6,e?76+y*9:17+y*14,11.4,e?7:12,c):cell(e?58+x*9.2:x*13.6,16+y*9.2,e?7.4:11.6,7.4,c)});return [W,v?111:52,s]},
+ mem:v=>[v?52:64,v?22:52,head(v?52:64,v?'Mem':'Memory',pc(mem))+(v?B(0,16,52,5,mem):area(his.mem,0,50,64,32,1,'var(--load)'))],
+ gpu:v=>[v?52:64,v?31:52,head(v?52:64,'GPU',pc(gpu))+(v?B(0,16,52,5,gpu)+B(0,25,52,3,vram):area(his.gpu,0,42,64,26,1,'var(--load)')+B(0,48,64,3,vram))],
+ disk:v=>{let s=head(v?52:118,'Disk',mb(last('rd')+last('wr'))+(v?'':' MB/s'));drv.forEach((d,i)=>{const x=i*(v?14:13);s+=R(x,17,9,v?30:22,'var(--trk)',1,2)+R(x,17+(v?30:22)*(1-d.used),9,(v?30:22)*d.used,col(d.used),.9,2)+T(x+4.5,v?58:51,d.n,M+' class="d" style="font-size:10px"')});
+  return v?[52,86,s+flow('rd','wr',0,74,52,11)]:[118,52,s+flow('rd','wr',62,34,56,16)]},
+ net:v=>{const a='<tspan fill="var(--in)">↓</tspan> ',b='<tspan fill="var(--out)">↑</tspan> ';return v?[52,70,T(0,10,'Mbps','class="d"')+flow('dn','up',0,29,52,13)+T(0,56,a+n0(last('dn')))+T(0,69,b+n0(last('up')))]:[118,52,T(0,10,'Net','class="d"')+T(0,30,a+n0(last('dn')))+T(0,46,b+n0(last('up')))+flow('dn','up',46,28,72,20)]}
+},
+dials:(()=>{const c=48,mid=(a,b)=>T(c,51,a,M+' style="font-size:19px;font-weight:600"')+T(c,65,b,M+' class="d"');return{
+ clock:()=>[96,96,clock(c,46)],cal:()=>0,
+ cpu:()=>{let s='';core.forEach((v,i)=>{const e=i>15,a=(i+.5)*11.25,r=31,q=e?41:46,L=(q-r);s+='<path d="M'+pol(c,r,a)+'L'+pol(c,q,a)+'" stroke="var(--trk)" stroke-width="4"/><path d="M'+pol(c,r,a)+'L'+pol(c,r+Math.max(1,L*v),a)+'" stroke="'+col(v)+'" stroke-width="4"/>'});return [96,96,s+mid(pc(tot()),'CPU')]},
+ mem:()=>[96,96,ring(c,43,mem,6)+mid(pc(mem),'Memory')],
+ gpu:()=>[96,96,ring(c,43,gpu,6)+ring(c,35,vram,3)+mid(pc(gpu),'GPU')],
+ disk:()=>{let s='';drv.forEach((d,i)=>{const a=i*90+9;s+=arc(c,43,a,a+72,'var(--trk)',6)+arc(c,43,a,a+72*d.used,col(d.used),6);const p=pol(c,32,i*90+45).split(' ');s+=T(p[0],+p[1]+4,d.n,M+' class="d"')});return [96,96,s+T(c,46,'<tspan fill="var(--in)">R</tspan> '+mb(last('rd')),M+' font-weight="600"')+T(c,60,'<tspan fill="var(--out)">W</tspan> '+mb(last('wr')),M+' font-weight="600"')]},
+ net:()=>{const l=v=>clamp(Math.log10(v+1)/3),a=l(last('dn')),b=l(last('up'));return [96,96,arc(c,43,186,354,'var(--trk)',6)+arc(c,43,186,186+168*a,'var(--in)',6)+arc(c,43,6,174,'var(--trk)',6)+arc(c,43,174-168*b,174,'var(--out)',6)+T(c,39,'<tspan fill="var(--in)">↓</tspan> '+n0(last('dn')),M+' font-weight="600"')+T(c,54,'<tspan fill="var(--out)">↑</tspan> '+n0(last('up')),M+' font-weight="600"')+T(c,68,'Mbps',M+' class="d"')]}
+}})(),
+panels:{
+ clock:v=>v?[120,92,'<g transform="translate(15)">'+clock(45,45)+'</g>']:[96,96,clock(48,47)],cal:()=>0,
+ cpu:v=>{const H=v?92:96;let s=head(120,'CPU',pc(tot()));core.forEach((c,i)=>{const x=i*3.65+(i>15?3.2:0);s+=R(x,17,2.6,38,'var(--trk)')+R(x,17+38*(1-c),2.6,38*c,col(c))});return [120,H,s+area(his.cpu,0,H,120,30,1,'var(--load)')]},
+ mem:v=>[120,v?46:96,head(120,'Memory',(mem*64).toFixed(1)+' of 64 GB')+area(his.mem,0,v?46:96,120,v?30:74,1,'var(--load)')],
+ gpu:v=>{const H=v?58:96;return [120,H,head(120,'GPU',pc(gpu))+area(his.gpu,0,H-15,120,H-32,1,'var(--load)')+T(0,H,'VRAM','class="d" style="font-size:10px"')+B(34,H-6,86,4,vram)]},
+ disk:()=>{let s='';drv.forEach((d,i)=>{const y=i*25;s+=T(0,y+10,d.n,'font-weight="600"')+B(14,y+4,64,5,d.used)+T(120,y+10,(d.free>999?(d.free/1000).toFixed(1)+' TB':d.free+' GB'),E+' class="d" style="font-size:10px"')+T(14,y+21,'<tspan fill="var(--in)">R</tspan> '+mb(d.r),'style="font-size:10px"')+T(64,y+21,'<tspan fill="var(--out)">W</tspan> '+mb(d.w),'style="font-size:10px"')});return [120,96,s]},
+ net:v=>{const H=v?64:96;return [120,H,T(0,10,'<tspan fill="var(--in)">↓</tspan> '+n0(last('dn')),'font-weight="600"')+T(48,10,'<tspan fill="var(--out)">↑</tspan> '+n0(last('up')),'font-weight="600"')+T(120,10,'Mbps',E+' class="d"')+flow('dn','up',0,16+(H-16)/2,120,(H-18)/2)]}
+}};
+
+/* ---------- strips ---------- */
+let strips=[];
+const vert=()=>st.design=='all'||st.host=='float'||st.side=='left'||st.side=='right';
+function draw(el,d,k){const v=vert();
+ if(k=='cal'&&d!='sliver'){el.innerHTML=calHTML(d=='dials'?96:120);return}
+ const g=G[d][k](v),svg='<svg width="'+g[0]+'" height="'+g[1]+'" role="img" aria-label="'+NAMES[k]+'">'+g[2]+'</svg>';
+ el.innerHTML=k=='cal'?'<a draggable="false" target="_blank" rel="noopener" aria-label="Open Google Calendar" href="'+url(new Date(),'month')+'">'+svg+'</a>':svg}
+function paint(cal){strips.forEach(s=>s.querySelectorAll('.g').forEach(e=>{if(cal||e.dataset.g!='cal')draw(e,s.dataset.d,e.dataset.g)}))}
+function build(){strips.forEach(s=>s.remove());hideFly();bar.classList.remove('on');
+ strips=(st.design=='all'?Object.keys(D):[st.design]).map(d=>{const s=document.createElement('div');s.className='strip '+d+(vert()?'':' h');s.dataset.d=d;
+  s.innerHTML='<div class="gs">'+Object.keys(NAMES).filter(k=>!st.off[k]).map(k=>'<section class="g" data-g="'+k+'"></section>').join('')+'</div>'+(st.design=='all'?'<button class="cap" data-pick="'+d+'">Try '+D[d][0]+'</button>':'');
+  desk.append(s);return s});
+ paint(1);place();sync()}
+const W=()=>desk.clientWidth,H=()=>desk.clientHeight;
+function wr(){return{x:win.offsetLeft,y:win.offsetTop,w:win.offsetWidth,h:win.offsetHeight}}
+function place(){
+ const all=st.design=='all',v=vert();let x=W()-16;
+ strips.slice().reverse().forEach(s=>{const gs=s.firstChild;gs.style.zoom=1;const L=v?gs.offsetHeight:gs.offsetWidth,room=all&&W()<=560?H()*.54-70:(v?H():W())-(all?64:16);const z=Math.min(1,room/L);gs.style.zoom=z;
+  const w=s.offsetWidth,h=s.offsetHeight;s.classList.toggle('behind',st.layer=='behind'&&!all);let X,Y;
+  if(all){x-=w;X=x;Y=12;x-=22}
+  else{const p=st.side;
+   if(st.host=='float'){X=st.x;Y=st.y}
+   else if(p=='left'||p=='right'){X=p=='left'?0:W()-w;Y=(H()-h)/2}
+   else{Y=p=='top'?0:H()-h;X=(W()-w)/2}
+   X=clamp(X,0,Math.max(0,W()-w));Y=clamp(Y,0,Math.max(0,H()-h))}
+  s.style.left=X+'px';s.style.top=Y+'px'});
+ if(win.classList.contains('max')){const r={left:0,top:0,right:0,bottom:0};if(st.layer=='reserve'&&st.host=='screen'&&!all)r[st.side]=v?strips[0].offsetWidth:strips[0].offsetHeight;
+  Object.assign(win.style,{left:r.left+'px',top:r.top+'px',width:W()-r.left-r.right+'px',height:H()-r.top-r.bottom+'px',maxHeight:'none',bottom:'auto'})}}
+let keep='';
+$('max').onclick=()=>{if(win.classList.toggle('max')){keep=win.style.cssText;if(st.design=='all'){st.design=st.last;build()}}else win.style.cssText=keep;place()};
+
+/* ---------- hover toolbar and flyout ---------- */
+let over=0,ft=0,bt=0;
+const LN={top:'On top of windows',behind:'Behind windows',reserve:'Reserve screen space'};
+function showBar(s){clearTimeout(bt);const v=vert();bar.className='on'+(v?' v':'')+(st.tone=='light'?' light':'');const b=bar.getBoundingClientRect(),x=s.offsetLeft,y=s.offsetTop,w=s.offsetWidth,h=s.offsetHeight;
+ let X,Y;if(v){X=x-b.width-2;if(X<0)X=x+w+2;Y=y+4}else{Y=y-b.height-2;if(Y<0)Y=y+h+2;X=x+4}bar.style.left=X+'px';bar.style.top=Y+'px';$('cyc').title=$('cyc').ariaLabel='Layer: '+LN[st.layer]}
+function flyHTML(k){const tb=(h,r)=>'<table><tr>'+h.map(x=>'<th>'+x+'</th>').join('')+'</tr>'+r.map(a=>'<tr>'+a.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</table>',mx=a=>n0(Math.max(...his[a]));
+ return {clock:()=>'<b>'+new Date().toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})+'</b>'+new Date().toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'}),
+ cal:()=>calHTML(0,1),
+ cpu:()=>'<b>CPU '+pc(tot())+'</b><div class="cores">'+Array.from({length:8},(_,r)=>'<span><em>P'+(r+1)+'</em>'+pc((core[r*2]+core[r*2+1])/2)+'</span><span><em>E'+(r+1)+'</em>'+pc(core[16+r])+'</span><span><em>E'+(r+9)+'</em>'+pc(core[24+r])+'</span>').join('')+'</div>',
+ mem:()=>'<b>Memory '+pc(mem)+'</b>'+(mem*64).toFixed(1)+' GB used, '+((1-mem)*64).toFixed(1)+' GB free',
+ gpu:()=>'<b>GPU '+pc(gpu)+'</b>'+(vram*12).toFixed(1)+' of 12 GB video memory',
+ disk:()=>'<b>Drives</b>'+tb(['','Free','Used','Read MB/s','Write MB/s'],drv.map(d=>[d.n,d.free+' GB',pc(d.used),mb(d.r),mb(d.w)])),
+ net:()=>'<b>Network, last minute</b>'+tb(['Mbps','Now','Peak'],[['Download',n0(last('dn')),mx('dn')],['Upload',n0(last('up')),mx('up')]])}[k]()}
+function showFly(s,g){clearTimeout(ft);const k=g.dataset.g;if(k=='cal'&&s.dataset.d!='sliver'){hideFly();return}over={s,g};fly.className=st.tone=='light'?'light':'';fly.innerHTML=flyHTML(k);fly.style.display='block';
+ const a=g.getBoundingClientRect(),d=desk.getBoundingClientRect(),w=fly.offsetWidth,h=fly.offsetHeight,sr=s.getBoundingClientRect(),off=st.design!='all'&&(vert()?a.top-sr.top:a.left-sr.left)<96?42:12;let X,Y;
+ if(vert()){X=a.left-d.left-w-off;if(X<4)X=a.right-d.left+off;Y=a.top-d.top}else{Y=a.top-d.top-h-off;if(Y<4)Y=a.bottom-d.top+off;X=a.left-d.left}
+ fly.style.left=clamp(X,4,Math.max(4,W()-w-4))+'px';fly.style.top=clamp(Y,4,Math.max(4,H()-h-4))+'px'}
+function hideFly(){fly.style.display='none';over=0}
+const later=()=>{clearTimeout(ft);ft=setTimeout(hideFly,260);clearTimeout(bt);bt=setTimeout(()=>bar.classList.remove('on'),420)};
+desk.addEventListener('pointerover',e=>{if(drag)return;const s=e.target.closest('.strip'),g=e.target.closest('.g');
+ if(s){if(st.design!='all')showBar(s);g?over.g!=g&&showFly(s,g):0;if(g)clearTimeout(ft)}
+ else if(e.target.closest('#bar')){clearTimeout(bt)}else if(e.target.closest('#fly')){clearTimeout(ft)}else if(over||bar.classList.contains('on'))later()});
+desk.addEventListener('focusin',e=>{const s=e.target.closest('.strip');if(s&&st.design!='all')showBar(s)});
+desk.addEventListener('pointerleave',later);
+desk.addEventListener('wheel',e=>{const c=e.target.closest('.cal,[data-g=cal]');if(c){e.preventDefault();turn(e.deltaY>0?1:-1)}},{passive:false});
+function turn(n){st.month=n?st.month+n:0;paint(1);if(over&&over.g.dataset.g=='cal')fly.innerHTML=calHTML(0,1)}
+
+/* ---------- drag and dock ---------- */
+let drag=0,moved=0;
+desk.addEventListener('pointerdown',e=>{moved=0;if(e.button)return;const t=e.target.closest('#title');if(t&&!e.target.closest('button')&&!win.classList.contains('max')){const o=wr();drag={win:1,dx:e.clientX-o.x,dy:e.clientY-o.y,x:e.clientX,y:e.clientY};return}
+ const s=e.target.closest('.strip')||(e.target.closest('#grip')&&strips[0]);if(s&&st.design!='all')drag={s,dx:e.clientX-s.offsetLeft,dy:e.clientY-s.offsetTop,x:e.clientX,y:e.clientY}});
+function zone(x,y){const c=[['screen','left',x],['screen','right',W()-x],['screen','top',y],['screen','bottom',H()-y]].filter(a=>a[2]<44);
+ return c.sort((a,b)=>a[2]-b[2])[0]}
+addEventListener('pointermove',e=>{if(!drag)return;if(!moved&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return;
+ if(!moved){moved=1;hideFly();bar.classList.remove('on')}
+ const d=desk.getBoundingClientRect();if(drag.win){Object.assign(win.style,{left:clamp(e.clientX-drag.dx,-200,W()-80)+'px',top:clamp(e.clientY-drag.dy,0,H()-36)+'px',bottom:'auto'});place();return}
+ drag.s.style.left=e.clientX-drag.dx+'px';drag.s.style.top=e.clientY-drag.dy+'px';const z=drag.z=zone(e.clientX-d.left,e.clientY-d.top);guide.style.display=z?'block':'none';
+ if(z){const o={x:0,y:0,w:W(),h:H()},v=z[1]=='left'||z[1]=='right';Object.assign(guide.style,{left:(z[1]=='right'?o.x+o.w-5:o.x)+'px',top:(z[1]=='bottom'?o.y+o.h-5:o.y)+'px',width:v?'5px':o.w+'px',height:v?o.h+'px':'5px'})}});
+function drop(){if(!drag)return;const d=drag;drag=0;guide.style.display='none';if(!moved||d.win)return;
+ if(d.z){st.host=d.z[0];st.side=d.z[1]}else{st.host='float';st.x=d.s.offsetLeft;st.y=d.s.offsetTop}build()}
+addEventListener('pointerup',drop);addEventListener('pointercancel',drop);
+desk.addEventListener('click',e=>{if(moved&&e.target.closest('.strip')){e.preventDefault();moved=0;return}
+ const m=e.target.closest('[data-m]'),p=e.target.closest('[data-pick]');if(m)turn(+m.dataset.m);if(p)pick(p.dataset.pick)},true);
+
+/* ---------- settings ---------- */
+function pick(d){st.design=d;if(d!='all')st.last=d;if(d=='all'&&win.classList.contains('max'))$('max').click();try{history.replaceState(null,'','#'+d)}catch(e){}st.design=d;build()}
+$('picks').innerHTML='<legend>Design</legend><button class="pick" data-pick="all" style="grid-template-columns:1fr">Compare all three</button>'+Object.entries(D).map(([k,a])=>'<button class="pick" data-pick="'+k+'"><span>'+a[0]+'</span><u style="width:'+a[1]/1.73+'%"></u><span>'+a[1]+' px</span></button>').join('')+'<div class="pick"><span>Today</span><u></u><span>173 px</span></div>';
+const seg=(id,key,o)=>{$(id).innerHTML=Object.entries(o).map(([v,l])=>'<button data-v="'+v+'">'+l+'</button>').join('');$(id).onclick=e=>{const b=e.target.closest('button');if(!b)return;st[key]=b.dataset.v;if(key=='tone'){skin();sync();return}
+ if(key=='side'&&st.host=='float')st.host='screen';if(st.design=='all')st.design=st.last;if(key=='host'&&st.host=='float'){st.x=W()*.6;st.y=12}
+ build()}};
+seg('host','host',{screen:'Screen edge',float:'Float free'});seg('side','side',{left:'Left',right:'Right',top:'Top',bottom:'Bottom'});seg('layer','layer',{top:'On top',behind:'Behind windows',reserve:'Reserve space'});seg('tone','tone',{dark:'Dark',light:'Light'});
+function sync(){for(const k of['host','side','layer','tone'])$(k).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',st[k]==b.dataset.v&&!(k=='side'&&st.host=='float')&&!(st.design=='all'&&k!='tone')));$('picks').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.pick==st.design));strips.forEach(s=>s.classList.toggle('light',st.tone=='light'))}
+function skin(){const r=document.documentElement.style;r.setProperty('--op',100-$('op').value+'%');r.setProperty('--blur',$('blur').checked?'20px':'0px')}
+$('op').oninput=$('blur').onchange=skin;$('secs').onchange=()=>paint();
+$('which').innerHTML=Object.entries(NAMES).map(([k,n])=>'<label><input type="checkbox" data-k="'+k+'" checked>'+n+'</label>').join('');
+$('which').onchange=e=>{st.off[e.target.dataset.k]=!e.target.checked;build()};
+$('cyc').onclick=()=>{const o=Object.keys(LN);st.layer=o[(o.indexOf(st.layer)+1)%3];place();sync();showBar(strips[0])};
+$('gear').onclick=()=>{if(win.classList.contains('max'))$('max').click();$('picks').querySelector('[aria-pressed=true]').focus()};
+
+/* foreground pines */
+{let p='M0 900V800',x=0,i=0;while(x<1600){const h=[70,110,54,92,130,64][i++%6]*(x>520&&x<1180?.35:1),w=h*.42;p+='L'+x+' 850L'+(x+w*.3)+' '+(850-h*.45)+'l'+w*.08+' 0L'+(x+w*.5)+' '+(850-h)+'L'+(x+w*.65)+' '+(850-h*.45)+'l'+w*.08+' 0L'+(x+w)+' 850';x+=w*.8}$('pines').setAttribute('d',p+'L1600 850V900z')}
+let day=new Date().toDateString();
+setInterval(()=>{if(drag&&moved)return;step();const t=new Date().toDateString();paint(t!=day);day=t;if(over&&over.g.dataset.g!='cal')fly.innerHTML=flyHTML(over.g.dataset.g)},1000);
+addEventListener('resize',place);
+const h0=location.hash.slice(1);if(D[h0]){st.design=st.last=h0}
+skin();build();
+}</script></body></html>

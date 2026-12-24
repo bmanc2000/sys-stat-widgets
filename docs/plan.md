@@ -1,0 +1,62 @@
+# winfo: implementation plan
+
+Status: approved 2026-12-24. Read [spec.md](spec.md) and [architecture.md](architecture.md) first.
+
+**How it runs:** an orchestrator agent hands each milestone to an implementation agent, then to a separate review agent.
+Findings are fixed or declined with a reason. A step is checked off only when its tests pass, and a milestone only after review.
+
+## Design
+
+- [x] Interactive mockup of Sliver, Dials and Panels
+- [x] All three designs chosen as options
+- [x] Counter probe: readings available without admin rights
+- [x] Spec, architecture and plan approved
+
+## Milestone 1: foundations
+
+- [ ] 1. Project skeleton: git, uv, Taskfile, ruff, pytest, CI with caching
+- [ ] 2. Test shaped glass: Sliver, Panels and Dials panes with real blur; record the choice in architecture.md
+- [ ] 3. Test that GPU counters pick up newly started apps; record the result
+- [ ] 4. Config, paths and logging
+- [ ] 5. Topology and sampler, with recorded data for other PC shapes
+- [ ] Review 1
+
+## Milestone 2: a usable strip
+
+- [ ] 6. Placement geometry for all edges and displays
+- [ ] 7. Strip window with Sliver and all seven gadgets
+- [ ] 8. Drag, edge highlight, docking and floating
+- [ ] 9. Hover toolbar and flyouts
+- [ ] 10. Calendar navigation and Google Calendar links
+- [ ] 11. Tray icon, single instance and quit
+- [ ] Review 2
+
+## Milestone 3: all designs and layers
+
+- [ ] 12. Panels
+- [ ] 13. Dials
+- [ ] 14. Top and bottom layouts for all three designs
+- [ ] 15. On top, behind windows and reserve space
+- [ ] 16. Settings window
+- [ ] Review 3
+
+## Milestone 4: every PC
+
+- [ ] 17. Display unplugged and returned, mixed scaling, short displays
+- [ ] 18. Full screen, lock, sleep and Explorer restart
+- [ ] 19. Performance check against the spec
+- [ ] 20. Start at login, install script, README
+- [ ] 21. Manual test checklist run on a second PC
+- [ ] Review 4
+
+## Milestone 5: measure, then decide on Rust
+
+- [ ] 22. Install on this PC with `uv tool install`
+- [ ] 23. Compare each design on screen with the mockup and fix differences
+- [ ] 24. Measure CPU and memory of the installed app for each design, next to the current gadgets
+- [ ] 25. Write up the results and what a Rust version would change, for the user to decide
+
+## Decisions
+
+- One strip per PC. Settings store strips as a list, so more can be added later.
+- The mockup is the visual reference. Differences from it are defects unless recorded here.
