@@ -76,8 +76,9 @@ threads, 16 efficiency cores with one).
   on the 3D engine) and was gone after it ended, without adding the counter again.
 - **Unknown values:** rates need two samples, so the first sample has none. After a pause of more than 5 seconds they are
   also unknown once, because they would be the average over the pause.
-- **Idle threads:** Windows books idle time late, which can make a thread's load negative, and PDH then calls the value
-  invalid. The sampler shows such a thread as 0, as long as some other thread has a valid value.
+- **Idle threads:** Windows books idle time late, which can make a load negative. PDH calls such a value invalid, and
+  refuses every thread's value if it happens to the total (14 of 100 samples at 0.1 s, 2 of 60 at 0.3 s, 0 of 150 at 1 s
+  on this PC; likelier on an idle one). So CPU load is worked out from the counter's raw idle time, and limited to 0-100%.
 - **More than 64 threads:** counter names are "group,number". If the first number turns out to be a memory node instead,
   the names are matched to threads by order. Tested with made-up data only; no such PC was available.
 - **Several GPUs:** the busiest is chosen on smoothed load, so a short burst does not switch the gadget. The list is read
@@ -102,12 +103,27 @@ Adding a design or gadget means adding one drawing function per design, with no 
 ## Window and glass
 
 The strip is one frameless Qt tool window. The toolbar and flyout are separate windows, so they never change its size.
-`claude-usage`'s blur fills a window's whole rectangle, which suits Sliver. Panels has gaps between panes and Dials has
-round panes, so the window must be cut to shape with `SetWindowRgn`.
+`claude-usage`'s blur fills a window's whole rectangle. Panels has gaps between panes and Dials has round panes, so the
+window must be cut to shape.
 
-**This is the main technical risk.** Region edges are not smoothed, so round panes may look jagged. Plan step 2 tests it
-before anything depends on it. Options, in order: draw a smooth ring over the cut edge; one small window per pane; tinted
-glass without blur for Dials only.
+**Provisional choice (plan step 2, not finished): one window cut to shape.** `winfo/win32/blur.py` turns on
+`ACCENT_ENABLE_BLURBEHIND` and cuts the window with `SetWindowRgn`. A region cannot be smooth, so it keeps every pixel a
+pane touches and leaves the smooth edge to antialiased painting. With blur off there is no region: painting alone gives
+smooth panes and clear gaps.
+
+| Question | Answer | Evidence |
+|---|---|---|
+| Does Windows accept blur and a region together? | Yes | Both calls succeed on real Qt windows |
+| Do clicks in the gaps reach what is behind? | Yes, with one window, with a window per pane and without blur | `WindowFromPoint` in the gaps, at 100% and 150% |
+| Does the blur stop at the region, leaving gaps clear? | **Not seen yet** | |
+| Do Dials' circles look jagged? | **Not seen yet.** Simulated, steps show faintly and only where the background contrasts strongly | A drawing that assumes blur stops at the region |
+
+The desktop session was disconnected when this was tested, and Windows draws nothing then, so there are no photographs.
+To finish the step, on a connected and unlocked desktop run `uv run python scripts/glass_check.py docs/images` and look at
+the result. It shows this method beside one window per pane and no blur. If the choice fails, the options are, in order:
+one small window per pane; tinted glass without blur for Dials only. `set_glass` takes shapes, so callers stay the same.
+
+`DwmEnableBlurBehindWindow` accepts a region too, but its effect was not seen either. It is not used.
 
 ## Docking and displays
 
