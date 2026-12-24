@@ -11,8 +11,20 @@ tasks:
       - task --list
     silent: true
 
+  uv-version:
+    internal: true
+    run: once
+    silent: true
+    preconditions:
+      # Keep in step with required-version in pyproject.toml, which uv this old does not check itself.
+      - sh: |
+          version=$({{.UV}} --version) && version=${version#uv } && rest=${version#*.} &&
+          { [ "${version%%.*}" -gt 0 ] || [ "${rest%%.*}" -ge 9 ]; }
+        msg: "winfo needs uv 0.9 or newer. Run: uv self update"
+
   dependencies:
     desc: "Create the venv and install dependencies"
+    deps: [uv-version]
     run: once
     cmds:
       - "{{.UV}} sync --all-groups"
@@ -25,6 +37,7 @@ tasks:
 
   update-dependencies:
     desc: "Update dependencies to latest versions"
+    deps: [uv-version]
     cmds:
       - "{{.UV}} lock --upgrade"
 

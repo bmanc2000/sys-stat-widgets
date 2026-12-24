@@ -20,6 +20,7 @@ jobs:
     runs-on: windows-latest # the app is Windows-only
     env:
       QT_QPA_PLATFORM: offscreen
+      UV_LOCKED: "1" # fail if uv.lock does not match pyproject.toml, rather than resolving again
     steps:
       - uses: actions/checkout@v7
 
@@ -28,6 +29,7 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
+          cache-python: true
 
       - name: Lint
         run: |

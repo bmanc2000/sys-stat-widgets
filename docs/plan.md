@@ -19,7 +19,7 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 - [x] 3. Test that GPU counters pick up newly started apps; record the result
 - [x] 4. Config, paths and logging
 - [x] 5. Topology and sampler, with recorded data for other PC shapes
-- [ ] Review 1
+- [x] Review 1 (no blockers; 12 findings, fixed at the start of milestone 2)
 
 ## Milestone 2: a usable strip
 
