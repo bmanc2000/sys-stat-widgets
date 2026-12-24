@@ -46,6 +46,37 @@ def test_two_samples_give_rates():
     assert "C" in [d.letter for d in r.drives]
 
 
+class RawPdh:
+    """Stands in for pdh.dll: raw idle time and timestamp per processor."""
+
+    def __init__(self, *samples):
+        self.samples = list(samples)
+
+    def PdhGetRawCounterArrayW(self, _handle, size, count, buffer):
+        rows = self.samples.pop(0)
+        self.names = [pdh.ctypes.create_unicode_buffer(name) for name in rows]
+        data = b"".join(
+            pdh._RAW_ITEM.pack(pdh.ctypes.addressof(name), 0, *values, 0)
+            for name, values in zip(self.names, rows.values(), strict=True)
+        )
+        buffer[: len(data)] = data
+        count.value = len(rows)
+        return 0
+
+
+def test_processor_idle_for_longer_than_the_time_passed_does_not_hide_the_others():
+    raw = RawPdh(
+        {"0,0": (0, 1000), "0,1": (0, 1000), "_Total": (0, 1000)},
+        {"0,0": (1200, 2000), "0,1": (250, 2000), "_Total": (1100, 2000), "0,2": (5, 2000)},
+    )
+    counter = pdh.Counter(raw, None, "test")
+    assert counter.busy_percent() is None
+    result = counter.busy_percent()
+    assert result["0,0"] == pytest.approx(-20)
+    assert result["0,1"] == pytest.approx(75)
+    assert result["0,2"] is None  # seen for the first time
+
+
 def test_unknown_counter_is_logged_not_raised(caplog):
     query = pdh.Query()
     try:

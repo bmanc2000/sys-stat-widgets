@@ -149,7 +149,7 @@ def _thread_loads(cpu: Values | None, threads: tuple[ThreadKey, ...]) -> tuple[f
     def load(key: ThreadKey) -> float | None:
         if key not in found:
             return None
-        # Windows books idle time late, which can make an idle thread's load negative. PDH calls that invalid.
+        # An idle thread's load can be below 0, see pdh.Counter.busy_percent.
         return _fraction((found[key] or 0.0) / 100)
 
     return tuple(load(key) for key in threads)

@@ -65,7 +65,9 @@ class WindowsSource:
     def counters(self) -> Counters:
         if self._query is None or not self._query.collect():
             return Counters()
-        return Counters(**{name: c.values() if c else None for name, c in self._counters.items()})
+        values = {name: c.values() if c else None for name, c in self._counters.items() if name != "cpu"}
+        cpu = self._counters["cpu"]
+        return Counters(cpu=cpu.busy_percent() if cpu else None, **values)
 
     def cores(self) -> tuple[Core, ...]:
         return topology.read_cores()

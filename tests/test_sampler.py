@@ -107,7 +107,7 @@ def test_unusable_core_data_gives_no_cores(data):
     assert fake_pcs.FakePc(core_data=data).cores() == ()
 
 
-def test_idle_thread_that_windows_calls_invalid_is_zero(clock):
+def test_thread_loads_are_limited_and_an_invalid_one_is_zero(clock):
     pc = fake_pcs.four_threads_no_gpu()
     sampler, _ = start(pc, clock)
     change(pc, cpu={"0,0": None, "0,1": 104.0, "0,2": -2.0, "0,3": 50.0})

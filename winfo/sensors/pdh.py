@@ -19,6 +19,8 @@ _NO_DATA = 0x800007D5  # nothing matches the wildcard now
 _CALC_NEGATIVE = (0x800007D6, 0x800007D7, 0x800007D8)  # a counter restarted between two collections
 _ITEM = struct.Struct("QI4xd")  # PDH_FMT_COUNTERVALUE_ITEM_W on 64-bit: name pointer, status, value
 
+_RAW_ITEM = struct.Struct("QI12xqqI4x")  # PDH_RAW_COUNTER_ITEM_W: name pointer, status, two values, multiplier
+
 
 def _load():
     pdh = ctypes.WinDLL("pdh")
@@ -29,6 +31,7 @@ def _load():
         ("PdhAddEnglishCounterW", wintypes.HANDLE, wintypes.LPCWSTR, ctypes.c_size_t, handle_p),
         ("PdhCollectQueryData", wintypes.HANDLE),
         ("PdhGetFormattedCounterArrayW", wintypes.HANDLE, wintypes.DWORD, dword_p, dword_p, ctypes.c_void_p),
+        ("PdhGetRawCounterArrayW", wintypes.HANDLE, dword_p, dword_p, ctypes.c_void_p),
         ("PdhCloseQuery", wintypes.HANDLE),
     ):
         function = getattr(pdh, name)
@@ -46,6 +49,7 @@ class Counter:
         self._path = path
         self._buffer = ctypes.create_string_buffer(16 * 1024)
         self._failed = False
+        self._previous: dict[str, tuple[int, int]] = {}
 
     def values(self) -> dict[str, float | None] | None:
         """Value per instance from the last collection, or ``None`` if there is none.
@@ -53,32 +57,53 @@ class Counter:
         An instance whose own value is not valid, such as a rate seen for the first time, is listed with ``None``.
         Two instances with the same name are added together.
         """
-        while True:
-            size = wintypes.DWORD(len(self._buffer))
-            count = wintypes.DWORD()
-            status = self._pdh.PdhGetFormattedCounterArrayW(
-                self._handle, _FMT_DOUBLE | _FMT_NOCAP100, size, count, self._buffer
-            )
-            if status != _MORE_DATA:
-                break
-            # Some room to spare: the number of GPU instances changes all the time.
-            self._buffer = ctypes.create_string_buffer(max(size.value, len(self._buffer)) * 3 // 2)
-        if status:
-            expected = status in (*_INVALID_DATA, _NO_DATA, *_CALC_NEGATIVE)
-            if not expected and not self._failed:
-                log.warning("Reading %s failed (0x%08X)", self._path, status)
-            self._failed = not expected
-            return None
-        self._failed = False
         result: dict[str, float | None] = {}
+        get = self._pdh.PdhGetFormattedCounterArrayW
+        rows = self._rows(lambda *args: get(self._handle, _FMT_DOUBLE | _FMT_NOCAP100, *args), _ITEM)
+        if rows is None:
+            return None
         read_name = ctypes.wstring_at
-        for pointer, item_status, value in _ITEM.iter_unpack(memoryview(self._buffer)[: count.value * _ITEM.size]):
+        for pointer, status, value in rows:
             name = read_name(pointer)
-            if item_status <= 1:  # valid data, or new data
+            if status <= 1:  # valid data, or new data
                 result[name] = (result.get(name) or 0.0) + value
             else:
                 result.setdefault(name, None)
         return result
+
+    def busy_percent(self) -> dict[str, float | None] | None:
+        """Like ``values``, for a counter that stores idle time, such as ``% Processor Time``.
+
+        Windows books idle time late, so an idle processor can seem to have been idle for longer than the time that
+        passed. PDH then refuses that value, and all other processors' values too if it happens to the total. Here
+        the result is simply below 0, for the caller to limit.
+        """
+        rows = self._rows(lambda *args: self._pdh.PdhGetRawCounterArrayW(self._handle, *args), _RAW_ITEM)
+        if rows is None:
+            return None
+        current = {ctypes.wstring_at(row[0]): (row[2], row[3]) for row in rows if row[1] <= 1}
+        previous, self._previous = self._previous, current
+        result: dict[str, float | None] = {}
+        for name, (idle, now) in current.items():
+            idle_before, before = previous.get(name, (0, now))
+            result[name] = 100 * (1 - (idle - idle_before) / (now - before)) if now > before else None
+        return result if any(v is not None for v in result.values()) else None
+
+    def _rows(self, get, item: struct.Struct):
+        """The array ``get`` fills in, unpacked, or ``None`` if it has no data."""
+        while True:
+            size = wintypes.DWORD(len(self._buffer))
+            count = wintypes.DWORD()
+            status = get(size, count, self._buffer)
+            if status != _MORE_DATA:
+                break
+            # Some room to spare: the number of GPU instances changes all the time.
+            self._buffer = ctypes.create_string_buffer(max(size.value, len(self._buffer)) * 3 // 2)
+        expected = status in (0, *_INVALID_DATA, _NO_DATA, *_CALC_NEGATIVE)
+        if not expected and not self._failed:
+            log.warning("Reading %s failed (0x%08X)", self._path, status)
+        self._failed = not expected
+        return None if status else item.iter_unpack(memoryview(self._buffer)[: count.value * item.size])
 
 
 class Query:
