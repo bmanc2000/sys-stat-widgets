@@ -1,0 +1,24 @@
+"""Where winfo keeps its files. ``WINFO_HOME`` overrides the folder (used by tests)."""
+
+import os
+from pathlib import Path
+
+
+def data_dir() -> Path:
+    """The data directory, created if missing."""
+    override = os.environ.get("WINFO_HOME")
+    if override:
+        d = Path(override)
+    else:
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+        d = Path(base) / "winfo"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def config_path() -> Path:
+    return data_dir() / "config.toml"
+
+
+def log_path() -> Path:
+    return data_dir() / "winfo.log"
