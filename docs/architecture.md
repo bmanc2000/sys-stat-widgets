@@ -22,7 +22,8 @@ winfo/
   paths.py  log.py  autostart.py  startup_error.py
   sensors/
     pdh.py          ctypes wrapper for Windows performance counters
-    topology.py     cores and their types, drives, adapters
+    topology.py     cores and their types, drives, adapters, memory
+    source.py       everything the sampler asks Windows for, behind one interface tests can replace
     sampler.py      one sample per tick -> Reading
   placement.py      pure geometry: edges, snapping, scaling, fallback display
   win32/
@@ -46,8 +47,9 @@ Everything outside `ui/`, `service.py` and `cli_tools/` is Qt-free, so it can be
 
 `QTimer` (1 s) -> `Sampler.sample()` -> `Reading` -> `History` -> the strip repaints only gadgets whose drawn values changed.
 
-Sampling runs on the UI thread at first: a probe on the current PC took about 3 ms per sample for all counters. If any
-PC exceeds 10 ms, sampling moves to a worker thread. The sampler's interface does not change.
+Sampling runs on the UI thread at first. Measured on the current PC (32 threads, about 1000 GPU Engine instances), 40
+full samples one second apart: 3.3 ms on average, 4.6 ms at most, and 1.6 ms of processor time each. Opening the query
+takes about 120 ms once. If any PC exceeds 10 ms, sampling moves to a worker thread. The sampler's interface does not change.
 
 ## Readings
 
@@ -62,12 +64,26 @@ any Windows language.
 | Video memory total, adapter name | DXGI adapter description, matched by LUID |
 | Drive read and write | `\LogicalDisk(*)\Disk Read Bytes/sec` and `Write` |
 | Drive space | `GetDiskFreeSpaceExW`, every 30 s |
-| Network | `\Network Interface(*)\Bytes Received/sec` and `Sent` |
+| Network | `\Network Interface(*)\Bytes Received/sec` and `Sent`, for the adapters `GetIfTable2` calls physical and connected (listed again every 5 s) |
 | Memory | `GlobalMemoryStatusEx` |
 | Core types | `GetLogicalProcessorInformationEx`, efficiency class per core |
 
-Checked on the current PC without admin rights: every PDH counter above except `Bytes Sent`, and the core types (8 performance cores with
-two threads, 16 efficiency cores with one). The DXGI, memory and drive-space calls are not checked yet.
+Checked on the current PC without admin rights: every row above, including the core types (8 performance cores with two
+threads, 16 efficiency cores with one).
+
+- **Newly started apps:** a wildcard counter is matched again on every collection. A process that began using the GPU
+  after the query was opened showed up in `GPU Engine(*)` at the next one-second samples (14 new instances, with its load
+  on the 3D engine) and was gone after it ended, without adding the counter again.
+- **Unknown values:** rates need two samples, so the first sample has none. After a pause of more than 5 seconds they are
+  also unknown once, because they would be the average over the pause.
+- **Idle threads:** Windows books idle time late, which can make a thread's load negative, and PDH then calls the value
+  invalid. The sampler shows such a thread as 0, as long as some other thread has a valid value.
+- **More than 64 threads:** counter names are "group,number". If the first number turns out to be a memory node instead,
+  the names are matched to threads by order. Tested with made-up data only; no such PC was available.
+- **Several GPUs:** the busiest is chosen on smoothed load, so a short burst does not switch the gadget. The list is read
+  again when an adapter appears, disappears or restarts.
+- **Integrated graphics:** only dedicated video memory is read, which says little on a PC whose GPU shares main memory.
+- **Drives:** fixed and removable drives with readable space. Network and optical drives are left out.
 
 ## Designs
 
