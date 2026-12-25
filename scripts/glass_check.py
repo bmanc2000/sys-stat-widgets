@@ -223,18 +223,17 @@ def check_old_blur(app: QApplication) -> bool:
             w.close()
 
 
-def check_strip(app: QApplication, design: Design, theme: Theme, target: Path) -> bool:
+def check_strip(app: QApplication, service: SamplerService, design: Design, theme: Theme, target: Path) -> bool:
     backdrop = show_backdrop(app, 460, 800)
     area = Rect(backdrop.x(), backdrop.y(), backdrop.width(), backdrop.height())
     controller = StripController(lambda: (Display("backdrop", area, area, True),))
     controller.set_config(StripConfig(design=design, theme=theme))
-    service = SamplerService(Sampler(WindowsSource()))
     service.updated.connect(controller.show_view)
     strip = controller.strip
     try:
-        service.start()
+        wait(app, 1.2)  # for the next readings
         controller.set_visible(True)
-        wait(app, 3)
+        wait(app, 1)
         start = QPointF(strip.pos()) + QPointF(30, 300)
         strip.press(start)
         for i in range(1, 40):
@@ -253,7 +252,7 @@ def check_strip(app: QApplication, design: Design, theme: Theme, target: Path) -
         ok &= report("no window of ours took the focus", user32.GetForegroundWindow() not in ours)
         return photograph(backdrop, (strip, bar, fly), target) and ok
     finally:
-        service.close()
+        service.updated.disconnect(controller.show_view)
         controller.close()
         backdrop.close()
 
@@ -268,11 +267,16 @@ def main() -> int:
         ok &= check_panes(app, percent / 100, folder / f"glass-{percent}.png")
     print("Old blur")
     ok &= check_old_blur(app)
+    print("Collecting readings for a minute, so that the graphs are full")
+    service = SamplerService(Sampler(WindowsSource()))
+    service.start()
+    wait(app, 61)
     for design in Design:
         print(f"Strip, {design}")
-        ok &= check_strip(app, design, Theme.DARK, folder / f"strip-{design}.png")
+        ok &= check_strip(app, service, design, Theme.DARK, folder / f"strip-{design}.png")
     print("Strip, light")
-    ok &= check_strip(app, Design.SLIVER, Theme.LIGHT, folder / "strip-light.png")
+    ok &= check_strip(app, service, Design.SLIVER, Theme.LIGHT, folder / "strip-light.png")
+    service.close()
     print("All good" if ok else "SOMETHING FAILED")
     return 0 if ok else 1
 
