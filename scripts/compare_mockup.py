@@ -25,12 +25,13 @@ from winfo.config import Design, Edge, GadgetId, StripConfig, Theme
 from winfo.model import Core, CoreKind, Drive, Gpu, GpuAdapter, History, Memory, Network, Reading, Topology
 from winfo.placement import Display, Rect
 from winfo.ui.controller import StripController
+from winfo.ui.designs.base import Browsing
 from winfo.view import View
 
 CHROME = Path("C:/Program Files/Google/Chrome/Application/chrome.exe")
 ROOT = Path(__file__).parent.parent
 OUT = ROOT / "build" / "compare"
-WIDTH, HEIGHT = 900, 640
+WIDTH, HEIGHT = 1000, 800
 NOW = datetime(2026, 12, 24, 15, 7, 36)  # noqa: DTZ001 - local time, as on the clock
 GB, MB = 1024**3, 1024**2
 FLYOUT_NAMES = {GadgetId.CALENDAR: "cal", GadgetId.MEMORY: "mem", GadgetId.DRIVES: "disk", GadgetId.NETWORK: "net"}
@@ -131,7 +132,9 @@ def mockup_page(raw: dict, design: Design, side: Edge, theme: Theme, flyout: Gad
     swap("design:'all',last:'sliver'", f"design:'{design}',last:'{design}'")
     swap("side:'right'", f"side:'{side}'")
     swap("tone:'dark'", f"tone:'{theme}'")
-    if flyout:
+    if flyout is GadgetId.CALENDAR and design is not Design.SLIVER:
+        swap("</style></head>", ".strip .nav{opacity:1!important}</style></head>")  # used in the strip itself
+    elif flyout:
         name = FLYOUT_NAMES.get(flyout, str(flyout))
         swap(
             "skin();build();\n}",
@@ -181,7 +184,10 @@ def app_picture(
     controller.set_config(StripConfig(design=design, edge=side, theme=theme, blur=False))
     controller.show_view(view)
     windows = [controller.strip]
-    if flyout:
+    if flyout and controller.strip.answers_clicks(flyout):
+        controller.strip.browsing = Browsing(hovered=True)
+        controller.show_view(view)
+    elif flyout:
         # Placed as on hover, but never shown.
         for window in (controller.toolbar, controller.flyout):
             window.show = lambda: None
@@ -230,13 +236,15 @@ def main() -> int:
     view = view_of(raw)
     OUT.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=OUT))
-    cases = [(side, theme, None) for side in (Edge.RIGHT, Edge.BOTTOM) for theme in Theme]
-    cases += [(Edge.RIGHT, Theme.DARK, gadget) for gadget in GadgetId]
-    cases += [(Edge.RIGHT, Theme.LIGHT, GadgetId.CALENDAR), (Edge.BOTTOM, Theme.DARK, GadgetId.CALENDAR)]
+    plain = [(side, theme, None) for side in (Edge.RIGHT, Edge.BOTTOM) for theme in Theme]
+    flyouts = [(Edge.RIGHT, Theme.DARK, gadget) for gadget in GadgetId]
+    flyouts += [(Edge.RIGHT, Theme.LIGHT, GadgetId.CALENDAR), (Edge.BOTTOM, Theme.DARK, GadgetId.CALENDAR)]
     try:
         for design in options.designs:
             background = photograph(mockup_page(raw, design, Edge.RIGHT, Theme.DARK, None, hidden=True), folder, scale)
-            for side, theme, flyout in cases:
+            # The flyouts are the same in every design.
+            hovered = [(Edge.RIGHT, Theme.DARK, GadgetId.CALENDAR)]
+            for side, theme, flyout in plain + (flyouts if design is Design.SLIVER else hovered):
                 theirs = photograph(mockup_page(raw, design, side, theme, flyout, hidden=False), folder, scale)
                 ours, used = app_picture(background, view, design, side, theme, flyout, scale)
                 part = used.adjusted(-40, -40, 40, 40) & ours.rect()
