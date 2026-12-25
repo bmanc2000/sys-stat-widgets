@@ -18,6 +18,9 @@ gadgets (`sidebar.exe`: clock, calendar, CPU, drives and network) were measured 
 - Limits in the spec: 0.5% of the PC and 150 MB.
 - Blur is drawn by Windows itself (`dwm.exe`). An earlier comparison put the strip's share at about 0.8% of one core,
   varying by 0.46. The same share for the old gadgets was not measured.
+- After milestone 6 (corners, graphs, calendars, frosted settings) the installed copy was measured again, Sliver closed, 60
+  seconds: 0.015% of the PC, 0.47% of one core, 81 MB in use. The other designs were not measured again as installed: the
+  display went to rest during the run and winfo paused. Costs with a pop-up open are in architecture.md.
 - Installed size: 215 MB, nearly all Python packages for Qt.
 
 ## What Rust would change
