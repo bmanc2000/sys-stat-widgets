@@ -50,6 +50,9 @@ class Topology:
 class Memory:
     used: int
     total: int
+    free: int | None = None  # holds nothing at all; the rest of what is not used is a cache
+    committed: int | None = None  # promised to programs, in main memory or the page file
+    commit_limit: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +60,7 @@ class Gpu:
     adapter: GpuAdapter
     usage: float | None
     memory_used: int | None
+    engines: tuple[tuple[str, float], ...] = ()  # load of the busiest engine of each kind, such as "3D"
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,12 +70,17 @@ class Drive:
     free: int
     read: float | None
     write: float | None
+    busy: float | None = None  # part of the time
 
 
 @dataclass(frozen=True, slots=True)
 class Network:
     down: float
     up: float
+    adapters: tuple[str, ...] | None = None  # the kind of each, such as "Ethernet"
+    link: int | None = None  # bits per second, if there is one adapter
+    peak: tuple[float, float] | None = None  # down and up, since winfo started
+    total: tuple[int, int] | None = None  # bytes down and up, since winfo started
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +93,9 @@ class Reading:
     gpus: tuple[Gpu, ...] = ()
     drives: tuple[Drive, ...] = ()
     network: Network | None = None
+    clock: float | None = None  # of the processor, in Hz, averaged over its cores
+    processes: int | None = None
+    up_time: float | None = None  # seconds since Windows started
 
     def core_loads(self, topology: Topology) -> tuple[float | None, ...]:
         """Load of each core: the average of its threads."""

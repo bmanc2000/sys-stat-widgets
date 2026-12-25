@@ -7,13 +7,15 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
 from winfo import placement
-from winfo.config import Edge, GadgetId, Layer, StripConfig
+from winfo.config import Design, Edge, GadgetId, Layer, StripConfig
 from winfo.month import Month
 from winfo.placement import Rect
 from winfo.ui import graphs, theme, toolbar
 from winfo.ui.displays import current_displays
 from winfo.ui.flyout import Flyout
+from winfo.ui.program_lists import add_programs
 from winfo.ui.strip import Strip
+from winfo.ui.tables import draw_details
 from winfo.ui.toolbar import Toolbar
 from winfo.view import details
 
@@ -25,7 +27,7 @@ if TYPE_CHECKING:
 
     from winfo.events import Column, Kind
     from winfo.placement import Display
-    from winfo.ui.designs.base import Drawing, Spot
+    from winfo.ui.designs.base import Drawing, OpenIn, Spot
     from winfo.view import View
     from winfo.win32.appbar import AppBar
 
@@ -40,12 +42,15 @@ class Calendar(Protocol):
 
     def open(self, day: date, whole_month: bool = False, kind: Kind | None = None) -> None: ...
     def want(self, first: date, after: date, opened: bool = False) -> tuple[Column, ...]: ...
+    def follow(self, today: date) -> tuple[Column, ...]: ...
     def rest(self) -> None: ...
     def look(self) -> None: ...
 
 
 class StripController(QObject):
     config_changed = Signal(object)  # a StripConfig the user made with the mouse
+    pin_toggled = Signal(str)  # the name of a program
+    processes_wanted = Signal(bool)  # whether a list of processes can be seen here
     settings_requested = Signal()
 
     def __init__(
@@ -61,6 +66,7 @@ class StripController(QObject):
         self._config: StripConfig | None = None
         self._view: View | None = None
         self._gadget: GadgetId | None = None  # the one the flyout is about
+        self._processes_wanted = False
         self.strip = Strip(displays, appbar)
         self.toolbar = Toolbar()
         self.flyout = Flyout()
@@ -71,6 +77,8 @@ class StripController(QObject):
         self.strip.left.connect(self._left)
         self.strip.clicked.connect(self._gadget_clicked)
         self.strip.day_clicked.connect(self._open_day)
+        self.strip.event_clicked.connect(self._open_event)
+        self.strip.pin_toggled.connect(self.pin_toggled)
         self.strip.month_turned.connect(self._month_turned_in_strip)
         self.strip.wheel_turned.connect(self._wheel_turned)
         self.strip.drag_started.connect(self._drag_started)
@@ -86,7 +94,8 @@ class StripController(QObject):
         self.flyout.entered.connect(self._flyout_timer.stop)
         self.flyout.left.connect(self._left)
         self.flyout.day_clicked.connect(self._open_day)
-        self.flyout.event_clicked.connect(lambda e: self._calendar.open(e.day, kind=e.kind))
+        self.flyout.event_clicked.connect(self._open_event)
+        self.flyout.pin_toggled.connect(self.pin_toggled)
         self.flyout.month_turned.connect(self._month_turned_in_flyout)
         self.flyout.minutes_chosen.connect(self._choose_minutes)
 
@@ -145,9 +154,29 @@ class StripController(QObject):
         self.toolbar.set_vertical(self.strip.vertical)
         self.toolbar.set_layer(config.effective_layer)
         self.flyout.set_appearance(config.theme, theme.FLYOUT_OPACITY, config.blur)
+        if self._view is not None and config.design is Design.WIDE:
+            self.show_view(self._view)
+        self._ask_for_processes()
+
+    def _complete(self, view: View) -> View:
+        """With what only this strip shows."""
+        config = self._config
+        if config is None or config.design is not Design.WIDE:
+            return view
+        calendars = self._calendar.follow(view.now.date()) if GadgetId.CALENDAR in config.shown else ()
+        return replace(view, minutes=config.graph_minutes, calendars=calendars)
+
+    def _ask_for_processes(self) -> None:
+        """Reading them costs more than all other readings, so only while somebody can see them."""
+        config = self._config
+        in_strip = config is not None and config.design is Design.WIDE and GadgetId.CPU in config.shown
+        wanted = (in_strip and self.strip.isVisible()) or self._gadget in (GadgetId.CPU, GadgetId.MEMORY)
+        if wanted != self._processes_wanted:
+            self._processes_wanted = wanted
+            self.processes_wanted.emit(wanted)
 
     def show_view(self, view: View) -> None:
-        self._view = view
+        self._view = view = self._complete(view)
         self.strip.show_view(view)
         if self.flyout.isVisible() and self._gadget is not None:
             self._fill_flyout()
@@ -162,11 +191,13 @@ class StripController(QObject):
         else:
             self.hide_extras()
             self.strip.hide()
+        self._ask_for_processes()
 
     def close(self) -> None:
         self.hide_extras()
         for window in (self.strip.guide, self.toolbar, self.flyout, self.strip):
             window.close()
+        self._ask_for_processes()  # not any more
 
     # --- toolbar and flyout -------------------------------------------------------------------
 
@@ -202,6 +233,7 @@ class StripController(QObject):
         self._fill_flyout(opened=True)
         self._place_flyout()
         self.flyout.show()
+        self._ask_for_processes()
 
     def _place_flyout(self) -> None:
         """Beside its gadget. Also after its size changed, so that it never grows over the strip."""
@@ -224,6 +256,8 @@ class StripController(QObject):
             self._show_months(self.flyout.month or Month.of(today), opened)
         elif self._gadget in graphs.GADGETS:
             self.flyout.show_graphs(self._draw_graphs)
+        elif self._gadget is GadgetId.MEMORY and self._view.programs is not None and self._view.programs.count:
+            self.flyout.show_graphs(self._draw_memory)
         else:
             self.flyout.show_details(details(self._gadget, self._view))
 
@@ -250,7 +284,17 @@ class StripController(QObject):
             self._place_flyout()
 
     def _draw_graphs(self, under_pointer: Spot | None) -> Drawing:
-        return graphs.draw_graphs(self._gadget, self._view, self._config.graph_minutes, self.flyout.room, under_pointer)
+        view, minutes, room = self._view, self._config.graph_minutes, self.flyout.room
+        drawing = graphs.draw_graphs(self._gadget, view, minutes, room, under_pointer)
+        # Wide has the list in the strip itself.
+        if self._gadget is GadgetId.CPU and view.programs is not None and self._config.design is not Design.WIDE:
+            drawing = add_programs(drawing, view.programs, room[1], minutes, under_pointer)
+        return drawing
+
+    def _draw_memory(self, under_pointer: Spot | None) -> Drawing:
+        words = draw_details(details(GadgetId.MEMORY, self._view))
+        room, minutes = self.flyout.room[1], self._config.graph_minutes
+        return add_programs(words, self._view.programs, room, minutes, under_pointer, by_memory=True)
 
     def _choose_minutes(self, minutes: int) -> None:
         config = replace(self._config, graph_minutes=minutes)
@@ -264,6 +308,7 @@ class StripController(QObject):
         self.flyout.hide()
         self.flyout.clear()
         self._calendar.rest()
+        self._ask_for_processes()
 
     def hide_extras(self) -> None:
         self._toolbar_timer.stop()
@@ -307,6 +352,9 @@ class StripController(QObject):
 
     def _open_day(self, day: date) -> None:
         self._calendar.open(day)
+
+    def _open_event(self, event: OpenIn) -> None:
+        self._calendar.open(event.day, kind=event.kind)
 
     def _gadget_clicked(self, gadget: GadgetId) -> None:
         if gadget is GadgetId.CALENDAR and self._view is not None:

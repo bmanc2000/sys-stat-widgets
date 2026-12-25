@@ -9,7 +9,7 @@ from tests import fake_pcs
 from winfo import autostart, startup_error
 from winfo.cli_tools import app as app_module
 from winfo.cli_tools import launcher
-from winfo.config import Design, Edge, Layer
+from winfo.config import Design, Edge, Layer, StripConfig
 from winfo.service import Settings
 from winfo.ui.tray import Tray, make_icon
 
@@ -240,3 +240,18 @@ def test_start_at_login_from_tray_and_settings(app, monkeypatch):
     monkeypatch.setattr(autostart, "enable", lambda *_: None)  # PowerShell did nothing
     box.click()
     assert not box.isChecked()  # shows how it is
+
+
+def test_pinning_in_the_strip_is_saved(app):
+    app.set_shown(True)
+    watched = app.service._watchers
+    assert watched == set()
+    app.settings.change_strip(StripConfig(design=Design.WIDE))
+    assert watched == {app.controller}
+    app.controller.pin_toggled.emit("blender")
+    assert app.settings.config.pinned_processes == ("blender",)
+    assert [p.name for p in app.controller._view.programs.pinned] == ["blender"]
+    app.set_shown(False)
+    assert watched == set()
+    app.close()
+    assert Settings().config.pinned_processes == ("blender",)

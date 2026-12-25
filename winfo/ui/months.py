@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from winfo.events import Column, Kind, State
 from winfo.ui import theme as themes
-from winfo.ui.designs.base import Box, Circle, Drawing, OpenIn, Shape, Spot, Text, baseline
+from winfo.ui.designs.base import Box, Circle, Drawing, OpenIn, Shape, Spot, Text, baseline, shortened
 from winfo.ui.tables import LEFT, LINE, SIZE, TOP
 
 if TYPE_CHECKING:
@@ -37,7 +37,7 @@ _EVENT, _MORE = LINE + 4, _SMALL_LINE + 4
 _OVER = 6  # how far the mark of a row under the pointer goes beyond its text
 
 NAMES = {Kind.GOOGLE: "Google Calendar", Kind.OUTLOOK: "Outlook"}
-_NOTES = {
+NOTES = {
     State.READY: "No events",
     State.READING: "Reading events\N{HORIZONTAL ELLIPSIS}",
     State.CLOSED: "Open Outlook to see events",
@@ -233,26 +233,11 @@ def _draw_column(
         y += _MORE
     elif not found:
         if column.covers(day):
-            note = _NOTES[State.READY]
+            note = NOTES[State.READY]
         elif column.events is not None and column.events.cut(day):
             note = "Too many events to read them all"
         else:  # other months than those that were read last are being read now
-            note = _NOTES[State.READING if column.state is State.READY else column.state]
+            note = NOTES[State.READING if column.state is State.READY else column.state]
         page.add(Text(x, baseline(y, LINE, SIZE), note, "dim", SIZE))
         y += LINE
     return y
-
-
-def shortened(text: str, room: float, size: int) -> str:
-    """On one line, and cut with an ellipsis where it is too long."""
-    text = " ".join(text[:300].split())
-    if themes.text_width(text, size) <= room:
-        return text
-    low, high = 0, len(text)
-    while low < high:
-        middle = (low + high + 1) // 2
-        if themes.text_width(text[:middle].rstrip() + "…", size) <= room:
-            low = middle
-        else:
-            high = middle - 1
-    return text[:low].rstrip() + "…"

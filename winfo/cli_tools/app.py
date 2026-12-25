@@ -218,6 +218,8 @@ class App(QObject):
         self.link.changed.connect(self._inform_settings_window)
         self.controller.config_changed.connect(self.settings.change_strip)
         self.controller.settings_requested.connect(self.open_settings)
+        self.controller.pin_toggled.connect(self._toggle_pin)
+        self.controller.processes_wanted.connect(lambda on: self.service.watch_processes(self.controller, on))
         self.controller.strip.desktop_event.connect(self._desktop_event)
         self.controller.strip.pointed_at.connect(self._user_seen)
         self.controller.watch_displays()
@@ -246,6 +248,11 @@ class App(QObject):
         if self.settings_window is not None:
             self.settings_window.set_config(config)
             self._inform_settings_window()
+
+    def _toggle_pin(self, name: str) -> None:
+        from winfo.processes import toggle_pin
+
+        self.settings.change(toggle_pin(self.settings.config, name))
 
     def set_shown(self, shown: bool) -> None:
         """Show or hide the strip, as the user asks."""

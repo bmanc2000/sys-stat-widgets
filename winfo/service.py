@@ -16,6 +16,8 @@ from winfo.config import CalendarApp, Config, ConfigFile, retry
 from winfo.events import Column, Events, Kind, State, ago
 from winfo.history import Trace
 from winfo.model import History, Reading
+from winfo.month import Month
+from winfo.processes import ProcessWatch
 from winfo.view import View
 from winfo.win32.localtime import local_now
 
@@ -44,7 +46,11 @@ class SamplerService(QObject):
     updated = Signal(object)
 
     def __init__(
-        self, sampler: Sampler, now: Callable[[], datetime] = local_now, parent: QObject | None = None
+        self,
+        sampler: Sampler,
+        now: Callable[[], datetime] = local_now,
+        parent: QObject | None = None,
+        processes: ProcessWatch | None = None,
     ) -> None:
         super().__init__(parent)
         self._sampler = sampler
@@ -52,6 +58,8 @@ class SamplerService(QObject):
         self._config = Config()
         self._history = History()
         self._trace = Trace()
+        self._processes = processes or ProcessWatch()
+        self._watchers: set[object] = set()  # those who show processes now
         self._failed = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -61,6 +69,16 @@ class SamplerService(QObject):
         self._config = config
         self._sampler.pinned_gpu = config.gpu
         self._sampler.pinned_network = config.network
+        if self._processes.choose(config.top_processes, config.pinned_processes) and self.running:
+            self.updated.emit(self._view())  # at once, as an answer to a click
+
+    def watch_processes(self, who: object, on: bool) -> None:
+        """Processes are read only while somebody shows them."""
+        if on:
+            self._watchers.add(who)
+            self._processes.sample()  # the first loads are known at the second one
+        else:
+            self._watchers.discard(who)
 
     @property
     def network_adapters(self) -> tuple[NetworkAdapter, ...]:
@@ -87,15 +105,19 @@ class SamplerService(QObject):
         reading = self._sample()
         self._history = self._history.add(reading)
         self._trace.add(reading, self._sampler.topology)
-        self.updated.emit(
-            View(
-                now=self._now(),
-                topology=self._sampler.topology,
-                history=self._history,
-                drive_letters=self._config.drives,
-                second_hand=self._config.strips[0].second_hand,
-                trace=self._trace,
-            )
+        if self._watchers:
+            self._processes.sample()
+        self.updated.emit(self._view())
+
+    def _view(self) -> View:
+        return View(
+            now=self._now(),
+            topology=self._sampler.topology,
+            history=self._history,
+            drive_letters=self._config.drives,
+            second_hand=self._config.strips[0].second_hand,
+            trace=self._trace,
+            programs=self._processes.programs(),
         )
 
     def _sample(self) -> Reading:
@@ -158,6 +180,10 @@ class Feed(QObject):
         self._failures = 0
         self._asked_at = -math.inf
         self._not_before = -math.inf  # the source asked to be left alone until then
+        # For a strip that lists the next events. The pop-up may be looking at other months than these.
+        self._followed: tuple[date, date] | None = None
+        self._near: Events | None = None
+        self._near_asked_at, self._near_updated = -math.inf, None
         # A moment after the pop-up opens or turns, as the pointer may only pass by and the wheel turn on.
         self._start_timer = QTimer(self)
         self._start_timer.setSingleShot(True)
@@ -170,29 +196,39 @@ class Feed(QObject):
         if self._due(opened) and not self._reading and not self._start_timer.isActive():
             self._start_timer.start()
 
-    def _due(self, opened: bool) -> bool:
+    def follow(self, first: date, after: date, now: datetime) -> Column:
+        """The events of the coming days, kept up to date. While the pop-up is open it decides what is read."""
+        self._followed = first, after
+        busy = self._looked_at or self._reading or self._start_timer.isActive()
+        if not busy and self._due(opened=False, near=True):
+            self._wanted = self._followed
+            self._start_timer.start()
+        return Column(self.kind, self.state, self._near, self._late(self._near, self._near_updated, now))
+
+    def _due(self, opened: bool, near: bool = False) -> bool:
         if self.state.final:
             return False
         since = time.monotonic() - self._asked_at
         if time.monotonic() < self._not_before:
             return False
+        have = self._near if near else self._events
+        fits = have is not None and (have.first, have.after) == (self._followed if near else self._wanted)
         if self._failures:
-            if self._events is not None and self._events.as_of and not self._has_wanted():
+            if self._events is not None and self._events.as_of and not fits:
                 return True  # the source has the other months in memory
             pause = min(self._pace.after_failing * 2 ** (self._failures - 1), self._pace.at_most)
             return since > (min(pause, self._pace.on_opening) if opened else pause)
-        if self._events is None or not self._has_wanted():
+        if not fits:
             return True
+        if near:
+            return time.monotonic() - self._near_asked_at > self._pace.again
         return since > (self._pace.on_opening if opened else self._pace.again)
-
-    def _has_wanted(self) -> bool:
-        return (self._events.first, self._events.after) == self._wanted
 
     def ask_again(self) -> None:
         """What is known is out of date, such as after other calendars were chosen. So is an answer on its way."""
         self._question += 1
         self._asked_at, self._failures = -math.inf, 0
-        self._events = None
+        self._events = self._near = None
         self.state = State.FAILED if time.monotonic() < self._not_before else State.READING
         self.changed.emit()
 
@@ -202,14 +238,16 @@ class Feed(QObject):
         self._start_timer.stop()
 
     def column(self, now: datetime) -> Column:
-        late = ""
+        return Column(self.kind, self.state, self._events, self._late(self._events, self.updated, now))
+
+    def _late(self, events: Events | None, updated: datetime | None, now: datetime) -> str:
         if self.state is State.SIGN_IN:
-            late = "Sign in again"
-        elif self.state is State.GONE and self._events is not None:
-            late = "Link no longer works"
-        elif self._failures and self._events is not None and self.updated is not None:
-            late = f"Offline, updated {ago(self.updated, now)}"
-        return Column(self.kind, self.state, self._events, late)
+            return "Sign in again"
+        if self.state is State.GONE and events is not None:
+            return "Link no longer works"
+        if self._failures and events is not None and updated is not None:
+            return f"Offline, updated {ago(updated, now)}"
+        return ""
 
     def _start(self) -> None:
         if self._source is None or self._wanted is None or self._reading:
@@ -241,20 +279,25 @@ class Feed(QObject):
         self.state = events.state
         if events.state is State.READY:
             self._failures = 0
-            self._events, self.updated = events, events.as_of or local_now()
+            self._keep(events, events.as_of or local_now())
         else:
             if events.as_of:
-                self._events, self.updated = events, events.as_of
+                self._keep(events, events.as_of)
             self._failures = min(self._failures + 1, 20)
             if events.state.final:
-                self._events = None
+                self._events = self._near = None
         self.changed.emit()  # whoever looks at other months by now asks for those
+
+    def _keep(self, events: Events, read_at: datetime) -> None:
+        self._events, self.updated = events, read_at
+        if (events.first, events.after) == self._followed:
+            self._near, self._near_asked_at, self._near_updated = events, self._asked_at, read_at
 
     def close(self) -> None:
         self._start_timer.stop()
         if self._source is not None:
             self._source.close()
-        self._source = self._events = None
+        self._source = self._events = self._near = None
 
 
 class CalendarService(QObject):
@@ -345,6 +388,14 @@ class CalendarService(QObject):
             feed.want(first, after, opened)
         now = local_now()
         return tuple(feed.column(now) for feed in feeds)
+
+    def follow(self, today: date) -> tuple[Column, ...]:
+        """The events of the coming days, for a strip that lists the next ones. Called again and again.
+
+        These are the months the pop-up opens with, so that both can use the same answer.
+        """
+        months, now = Month.of(today).around(), local_now()
+        return tuple(self.feeds[kind].follow(*months, now) for kind in Kind if kind in self.feeds)
 
     def rest(self) -> None:
         """Nobody looks at the months any more."""

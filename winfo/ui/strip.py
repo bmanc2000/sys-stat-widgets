@@ -12,7 +12,7 @@ from winfo.config import Edge, GadgetId, Layer, StripConfig
 from winfo.month import Month
 from winfo.placement import Rect
 from winfo.ui.designs import get_design
-from winfo.ui.designs.base import Browsing, Drawing, Layout, paint
+from winfo.ui.designs.base import Browsing, Drawing, Layout, OpenIn, Pin, paint
 from winfo.ui.displays import current_displays
 from winfo.ui.flyout import wheel_steps
 from winfo.ui.glass import GlassWindow
@@ -52,6 +52,8 @@ class Strip(GlassWindow):
     left = Signal()
     clicked = Signal(object)  # a GadgetId
     day_clicked = Signal(object)  # a date, in a calendar that is used in the strip itself
+    event_clicked = Signal(object)  # an OpenIn
+    pin_toggled = Signal(str)  # the name of a program
     wheel_turned = Signal(object, int)  # a GadgetId and the steps towards the user
     month_turned = Signal(object)  # the Month now shown in the strip's own calendar, by the user
     drag_started = Signal()
@@ -168,9 +170,10 @@ class Strip(GlassWindow):
     def _point_at(self, position: QPointF | None) -> None:
         """Show the arrows, and mark what a click would do."""
         gadget = None if position is None else self.gadget_at(position)
-        hovered = gadget is not None and self.answers_clicks(gadget)
+        in_use = gadget is not None and self.answers_clicks(gadget)
+        hovered = in_use and gadget is GadgetId.CALENDAR
         spot = None
-        if hovered:
+        if in_use:
             place = next(p for p in self.layout_.places if p.gadget is gadget)
             x = position.x() / self.scale - place.x - place.inset
             y = position.y() / self.scale - place.y - place.inset
@@ -484,9 +487,9 @@ class Strip(GlassWindow):
             return
         self._point_at(e.position())
         if spot := self.browsing.under_pointer:
-            if isinstance(spot.action, date):
+            if isinstance(spot.action, date | OpenIn | Pin):
                 if not self._second_click:  # a double-click opens one page; on an arrow it turns two months
-                    self.day_clicked.emit(spot.action)
+                    self._act(spot.action)
             else:
                 self._turn_by_hand(spot.action)
                 self._point_at(e.position())  # there may be something else now
@@ -495,12 +498,18 @@ class Strip(GlassWindow):
             if gadget is not None and not self.answers_clicks(gadget):
                 self.clicked.emit(gadget)
 
+    def _act(self, action: date | OpenIn | Pin) -> None:
+        if isinstance(action, Pin):
+            self.pin_toggled.emit(action.name)
+        else:
+            (self.event_clicked if isinstance(action, OpenIn) else self.day_clicked).emit(action)
+
     @override
     def wheelEvent(self, e: QWheelEvent) -> None:
         steps, self._turned = wheel_steps(self._turned, e)
         gadget = self.gadget_at(e.position())
         if steps and gadget is not None:
-            if self.answers_clicks(gadget):
+            if gadget is GadgetId.CALENDAR and self.answers_clicks(gadget):
                 self._turn_by_hand(steps)
                 self._point_at(e.position())
             else:

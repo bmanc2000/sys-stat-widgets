@@ -3,7 +3,7 @@
 import pytest
 from PySide6.QtCore import QPoint, QPointF
 
-from tests.test_ui import MAIN, Desk, picture
+from tests.test_ui import MAIN, Desk, picture, room_for
 from winfo.config import Align, Design, Edge, Layer
 from winfo.placement import Display, Rect
 from winfo.ui import toolbar
@@ -278,7 +278,7 @@ def test_strip_lies_in_the_space_it_reserves(desk, windows, edge, place):
     ],
 )
 def test_outline_shows_exactly_where_the_strip_lands(desk, layer, design, way, edge, align):
-    desk.start(layer=layer, design=design)
+    desk.start(layer=layer, design=design, hidden=room_for(design))
     desk.strip.press(QPointF(desk.strip.pos() + QPoint(30, 30)))
     for point in way:
         desk.strip.drag(QPointF(*point))

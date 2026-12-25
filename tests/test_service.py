@@ -7,6 +7,8 @@ import pytest
 from tests import fake_pcs
 from winfo import paths
 from winfo.config import Config, Edge, StripConfig
+from winfo.processes import ProcessWatch
+from winfo.sensors.processes import Process
 from winfo.sensors.sampler import Sampler
 from winfo.service import SamplerService, Settings, _until_next_second
 from winfo.win32.localtime import local_now
@@ -205,3 +207,36 @@ def test_failed_sample_keeps_the_drives_listed(service, monkeypatch):
         service._tick()
         (drive,) = views[-1].reading.drives
         assert (drive.letter, drive.read, drive.write) == ("C", None, None)
+
+
+def test_processes_are_read_only_while_somebody_shows_them(qtbot):
+    asked = []
+    clock = [100.0]
+
+    def read():
+        asked.append(clock[0])
+        return [Process(1, 1, int(clock[0] * 10**7), 2**20, "a"), Process(2, 1, 0, 2**20, "b")]
+
+    s = SamplerService(Sampler(fake_pcs.two_gpus()), processes=ProcessWatch(read, lambda: clock[0], threads=2))
+    views = []
+    s.updated.connect(views.append)
+    s.set_config(Config(top_processes=5))
+    s.start()
+    assert asked == []
+    s.watch_processes("left", True)
+    s.watch_processes("right", True)
+    assert asked == [100.0]
+    s.watch_processes("left", False)
+    clock[0] = 102.0
+    s._tick()
+    assert asked == [100.0, 102.0]
+    assert next((p.name, p.cpu) for p in views[-1].programs.top) == ("a", 0.5)
+    count = len(views)
+    s.set_config(Config(top_processes=5, pinned_processes=("b",)))  # a click is answered at once
+    assert len(views) == count + 1
+    assert views[-1].programs.pinned[0].name == "b"
+    s.watch_processes("right", False)
+    clock[0] = 104.0
+    s._tick()
+    assert len(asked) == 2
+    s.close()

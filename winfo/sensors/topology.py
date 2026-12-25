@@ -249,12 +249,20 @@ _HARDWARE_INTERFACE = 0x01
 _FILTER_INTERFACE = 0x02
 _CONNECTOR_PRESENT = 0x04
 _IF_OPER_STATUS_UP = 1
+_BLUETOOTH = 10  # a physical medium; such an adapter says it is Ethernet
+_KINDS = {6: "Ethernet", 71: "Wi-Fi", 243: "Mobile", 244: "Mobile"}
+_NO_SPEED = (0, 2**64 - 1)
+_RECEIVED, _SENT = 0, 9  # places in ``Counters``
 
 
 @dataclass(frozen=True, slots=True)
 class NetworkAdapter:
     name: str
     connected: bool
+    kind: str = "Other"  # Ethernet, Wi-Fi and so on: never the name of a network
+    link: int | None = None  # bits per second
+    received: int | None = None  # bytes, since the adapter started
+    sent: int | None = None
 
 
 class _IfRow2(ctypes.Structure):
@@ -290,6 +298,13 @@ class _IfTable2(ctypes.Structure):
     _fields_ = (("NumEntries", wintypes.ULONG), ("Table", _IfRow2 * 1))
 
 
+def describe_adapter(row: _IfRow2) -> NetworkAdapter:
+    kind = "Bluetooth" if row.PhysicalMediumType == _BLUETOOTH else _KINDS.get(row.Type, "Other")
+    link = None if row.ReceiveLinkSpeed in _NO_SPEED else row.ReceiveLinkSpeed
+    connected = row.OperStatus == _IF_OPER_STATUS_UP
+    return NetworkAdapter(row.Description, connected, kind, link, row.Counters[_RECEIVED], row.Counters[_SENT])
+
+
 def read_network_adapters() -> tuple[NetworkAdapter, ...]:
     """Physical adapters. VPNs, virtual switches and filter layers repeat a physical adapter's traffic."""
     try:
@@ -311,7 +326,7 @@ def read_network_adapters() -> tuple[NetworkAdapter, ...]:
         rows = (_IfRow2 * table.contents.NumEntries).from_address(first)
         needed = _HARDWARE_INTERFACE | _CONNECTOR_PRESENT
         return tuple(
-            NetworkAdapter(row.Description, row.OperStatus == _IF_OPER_STATUS_UP)
+            describe_adapter(row)
             for row in rows
             if row.InterfaceAndOperStatusFlags & (needed | _FILTER_INTERFACE) == needed
         )

@@ -65,6 +65,11 @@ class Desk:
         self.strip.drag(QPointF(end))
 
 
+def room_for(design):
+    """Gadgets to hide so that the strip does not fill its edge: Wide is long."""
+    return tuple(GadgetId)[2:] if design is Design.WIDE else ()
+
+
 @pytest.fixture
 def desk(qtbot):
     d = Desk()
@@ -335,7 +340,7 @@ def test_dropping_near_the_middle_goes_exactly_there(desk):
 @pytest.mark.parametrize("edge", [Edge.LEFT, Edge.RIGHT, Edge.TOP, Edge.BOTTOM])
 def test_docked_strip_slides_along_its_edge(desk, edge, design):
     desk.displays = [Display("main", Rect(0, 0, 1600, 1100), Rect(0, 0, 1600, 1060), primary=True), SECOND]
-    desk.start(edge=edge, design=design)
+    desk.start(edge=edge, design=design, hidden=room_for(design))
     before = desk.strip.geometry()
     along = QPoint(0, -90) if desk.strip.vertical else QPoint(-90, 0)
     grab = QPoint(30, 30)
