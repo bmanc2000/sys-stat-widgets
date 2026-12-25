@@ -75,11 +75,13 @@ class Facts:
     left_out: tuple[GadgetId, ...] = ()  # for lack of room
     empty: tuple[GadgetId, ...] = ()  # this PC has nothing to show in them
     blur_missing: bool = False
+    starts_at_login: bool = False
 
 
 class SettingsWindow(QWidget):
     changed = Signal(object)  # a Config
     file_requested = Signal()
+    start_at_login_toggled = Signal(bool)
 
     def __init__(self, float_place: Callable[[], tuple[str, int, int]]) -> None:
         """``float_place`` gives the display and position for a strip that is undocked here."""
@@ -109,6 +111,10 @@ class SettingsWindow(QWidget):
             column.addWidget(label)
             column.addWidget(section)
             column.addSpacing(8)
+        self.start_at_login = QCheckBox("Start winfo at login")
+        self.start_at_login.toggled.connect(self.start_at_login_toggled)
+        column.addWidget(self.start_at_login)
+        column.addSpacing(8)
         self.file_button = QPushButton("Edit settings file")
         self.file_button.clicked.connect(self.file_requested)
         column.addWidget(self.file_button, 0, Qt.AlignmentFlag.AlignLeft)
@@ -142,6 +148,8 @@ class SettingsWindow(QWidget):
         if facts != self._facts:
             self._facts = facts
             self._fill()
+        with QSignalBlocker(self.start_at_login):  # even if nothing changed: turning it on may have failed
+            self.start_at_login.setChecked(facts.starts_at_login)
 
     # --- sections -----------------------------------------------------------------------------
 

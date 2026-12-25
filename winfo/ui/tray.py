@@ -13,10 +13,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
-def make_icon() -> QIcon:
-    """A small strip with three bars; drawn here so no image files are needed."""
+def make_icon(sizes: tuple[int, ...] = (16, 24, 32, 48, 64)) -> QIcon:
+    """A small strip with three bars. scripts/make_icon.py makes winfo.ico, for shortcuts, from it."""
     icon = QIcon()
-    for size in (16, 24, 32, 48, 64):
+    for size in sizes:
         pixmap = QPixmap(size, size)
         pixmap.fill(Qt.GlobalColor.transparent)
         p = QPainter(pixmap)
@@ -39,17 +39,26 @@ class Tray(QSystemTrayIcon):
     toggle_requested = Signal()
     on_top_toggled = Signal(bool)
     settings_requested = Signal()
+    start_at_login_toggled = Signal(bool)
     quit_requested = Signal()
 
-    def __init__(self, shown: Callable[[], bool], on_top: Callable[[], bool], parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        shown: Callable[[], bool],
+        on_top: Callable[[], bool],
+        starts_at_login: Callable[[], bool],
+        parent: QObject | None = None,
+    ) -> None:
         super().__init__(make_icon(), parent)
-        self._shown, self._on_top = shown, on_top
+        self._shown, self._on_top, self._starts_at_login = shown, on_top, starts_at_login
         self.setToolTip("winfo")
         self.menu = QMenu()  # kept here: the tray icon does not own its menu
         self.show_action = self._add("Hide", self.toggle_requested.emit)
         self.on_top_action = self._add("On top of windows", self.on_top_toggled.emit)
         self.on_top_action.setCheckable(True)
         self.settings_action = self._add("Settings", self.settings_requested.emit)
+        self.login_action = self._add("Start at login", self.start_at_login_toggled.emit)
+        self.login_action.setCheckable(True)
         self.menu.addSeparator()
         self.quit_action = self._add("Quit", self.quit_requested.emit)
         self.menu.aboutToShow.connect(self.sync)
@@ -65,6 +74,7 @@ class Tray(QSystemTrayIcon):
     def sync(self) -> None:
         self.show_action.setText("Hide" if self._shown() else "Show")
         self.on_top_action.setChecked(self._on_top())
+        self.login_action.setChecked(self._starts_at_login())
 
     def _activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
         if reason == QSystemTrayIcon.ActivationReason.Trigger:

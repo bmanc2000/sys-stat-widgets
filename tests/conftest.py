@@ -11,9 +11,12 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 @pytest.fixture(autouse=True)
 def winfo_home(tmp_path, monkeypatch):
-    """Keep every test away from the real settings and log."""
+    """Keep every test away from the real settings, log and Startup folder."""
     home = tmp_path / "winfo-home"
     monkeypatch.setenv("WINFO_HOME", str(home))
+    startup = tmp_path / "Startup"
+    startup.mkdir()
+    monkeypatch.setenv("WINFO_STARTUP_DIR", str(startup))
     return home
 
 

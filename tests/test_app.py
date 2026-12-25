@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtWidgets import QSystemTrayIcon
 
 from tests import fake_pcs
-from winfo import startup_error
+from winfo import autostart, startup_error
 from winfo.cli_tools import app as app_module
 from winfo.cli_tools import launcher
 from winfo.config import Design, Edge, Layer
@@ -100,7 +100,7 @@ def test_quit(app, qtbot):
 
 def test_icon_has_every_size(qapp):
     assert len(make_icon().availableSizes()) == 5
-    assert Tray(lambda: True, lambda: True).toolTip() == "winfo"
+    assert Tray(lambda: True, lambda: True, lambda: True).toolTip() == "winfo"
 
 
 def test_second_launch_asks_the_first_to_show(qapp, qtbot):
@@ -185,3 +185,26 @@ def test_launcher_says_so_when_qt_does_not_load(monkeypatch, root_logger):
 
 def test_long_errors_are_shortened():
     assert len(startup_error.startup_message(ValueError("x" * 5000))) < 700
+
+
+def test_start_at_login_from_tray_and_settings(app, monkeypatch):
+    calls = []
+
+    def enable(target, _arguments=""):
+        calls.append(target)
+        (autostart.startup_dir() / autostart.SHORTCUT_NAME).touch()
+
+    monkeypatch.setattr(autostart, "enable", enable)
+    app.open_settings()
+    box = app.settings_window.start_at_login
+    assert not box.isChecked()
+    assert not app.tray.login_action.isChecked()
+    app.tray.login_action.trigger()
+    assert box.isChecked()
+    assert len(calls) == 1
+    box.click()
+    assert not autostart.is_enabled()
+    assert not app.tray.login_action.isChecked()
+    monkeypatch.setattr(autostart, "enable", lambda *_: None)  # PowerShell did nothing
+    box.click()
+    assert not box.isChecked()  # shows how it is

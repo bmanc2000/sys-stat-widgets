@@ -16,7 +16,7 @@ from PySide6.QtCore import QCoreApplication, QLockFile, QObject, Qt, QTimer, Sig
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from winfo import paths
+from winfo import autostart, paths
 from winfo.config import Layer
 from winfo.log import configure_logging
 from winfo.startup_error import TITLE, startup_message, win32_message_box
@@ -173,7 +173,7 @@ class App(QObject):
         self.controller = StripController(appbar=self.appbar, parent=self)
         self.shown = False
         self.settings_window: SettingsWindow | None = None  # made when it is first opened
-        self.tray = Tray(lambda: self.shown, self._on_top)
+        self.tray = Tray(lambda: self.shown, self._on_top, autostart.is_enabled)
 
         self.settings.changed.connect(self._apply)
         self.service.updated.connect(self.controller.show_view)
@@ -187,10 +187,16 @@ class App(QObject):
         self.tray.toggle_requested.connect(lambda: self.set_shown(not self.shown))
         self.tray.on_top_toggled.connect(self.controller.set_on_top)
         self.tray.settings_requested.connect(self.open_settings)
+        self.tray.start_at_login_toggled.connect(self._set_start_at_login)
         self._apply(self.settings.config)
 
     def _on_top(self) -> bool:
         return self.settings.config.strips[0].effective_layer is not Layer.BEHIND
+
+    def _set_start_at_login(self, on: bool) -> None:
+        autostart.set_enabled(on)
+        self.tray.sync()  # which show what came of it
+        self._inform_settings_window()
 
     def _apply(self, config) -> None:
         self.service.set_config(config)
@@ -259,6 +265,7 @@ class App(QObject):
             window.setWindowIcon(make_icon())
             window.changed.connect(self.settings.change)
             window.file_requested.connect(self.open_settings_file)
+            window.start_at_login_toggled.connect(self._set_start_at_login)
             window.set_config(self.settings.config)
         window = self.settings_window
         window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
@@ -289,6 +296,7 @@ class App(QObject):
                 left_out=strip.left_out,
                 empty=tuple(g for g, nothing in empty.items() if nothing),
                 blur_missing=strip.backing.missing,
+                starts_at_login=autostart.is_enabled(),
             )
         )
 
