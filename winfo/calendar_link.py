@@ -168,7 +168,9 @@ def _proxy_for(host: str) -> SplitResult | None:
 def _first_that_answers(addresses: list[str], port: int, timeout: float) -> socket.socket:
     for address in addresses[:-1]:
         with contextlib.suppress(OSError):
-            return socket.create_connection((address, port), timeout / 2)
+            sock = socket.create_connection((address, port), timeout / 2)
+            sock.settimeout(timeout)  # half of it was only for connecting
+            return sock
     return socket.create_connection((addresses[-1], port), timeout)
 
 
@@ -176,28 +178,58 @@ def _connect(host: str, port: int, timeout: float) -> HTTPSConnection:
     """To a public address only, so that a link can't make winfo ask something in the user's own network."""
     import http.client
 
-    class ToAddress(http.client.HTTPSConnection):
+    class Connection(http.client.HTTPSConnection):
         """Connects to the address that was checked, rather than looking the name up a second time."""
 
         def connect(self) -> None:
-            sock = _first_that_answers(found, port, timeout)
-            try:
-                self.sock = self._context.wrap_socket(sock, server_hostname=host)
-            except BaseException:
-                sock.close()
-                raise
+            if found:
+                self.sock = _first_that_answers(found, port, timeout)
+            else:  # by the proxy, which looks up the name
+                http.client.HTTPConnection.connect(self)
+            # In two steps, so that ``_Deadline`` finds the socket when a server is slow in agreeing on a key.
+            self.sock = self._context.wrap_socket(self.sock, server_hostname=host, do_handshake_on_connect=False)
+            self.sock.do_handshake()
+
+    found: list[str] = []
 
     with contextlib.suppress(ValueError):
         if not _is_public(host):
             raise LinkError(_NOT_A_CALENDAR)
     if proxy := _proxy_for(host):
-        connection = http.client.HTTPSConnection(proxy.hostname or "", proxy.port or 80, timeout=timeout)
+        connection = Connection(proxy.hostname or "", proxy.port or 80, timeout=timeout)
         connection.set_tunnel(host, port)
         return connection
     found = [entry[4][0] for entry in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)]
     if not all(map(_is_public, found)):
         raise LinkError(_NOT_A_CALENDAR)
-    return ToAddress(host, port, timeout=timeout)
+    return Connection(host, port, timeout=timeout)
+
+
+class _Deadline:
+    """Ends a request that takes too long in all. The time limit of a socket begins again with every byte."""
+
+    def __init__(self, connection: HTTPSConnection, seconds: float) -> None:
+        self._connection = connection
+        self._sock: socket.socket | None = None
+        self._timer = threading.Timer(seconds, self._end)
+        self._timer.daemon = True
+
+    def __enter__(self) -> _Deadline:
+        self._timer.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._timer.cancel()
+
+    def answer(self) -> HTTPResponse:
+        self._sock = self._connection.sock  # the connection forgets it when the answer is its last
+        return self._connection.getresponse()
+
+    def _end(self) -> None:
+        sock = self._sock or self._connection.sock
+        if sock is not None:
+            with contextlib.suppress(OSError):
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)  # past TLS, which another thread is using
 
 
 def fetch(address: str, known: _Answer | None = None, stop: threading.Event | None = None) -> _Answer | None:
@@ -216,11 +248,11 @@ def fetch(address: str, known: _Answer | None = None, stop: threading.Event | No
             if parts.scheme != "https" or not parts.hostname:
                 raise LinkError(_NOT_A_CALENDAR)
             connection = _connect(parts.hostname, parts.port or 443, min(_ANSWER_S, left))
-            with contextlib.closing(connection):
+            with contextlib.closing(connection), _Deadline(connection, left) as deadline:
                 connection.request(
                     "GET", urlunsplit(("", "", parts.path or "/", parts.query, "")), headers=_headers(known)
                 )
-                answer = connection.getresponse()
+                answer = deadline.answer()
                 if answer.status not in (301, 302, 303, 307, 308):
                     return _read(answer, until, stop)
                 address = _redirected(address, answer.headers.get("Location", ""))
@@ -273,7 +305,7 @@ def _read(answer: HTTPResponse, until: float, stop: threading.Event) -> _Answer 
         if stop.is_set() or time.monotonic() > until:
             raise LinkError(_UNREACHABLE)
         parts.append(part)
-    if answer.length:  # it ended before all of it had come
+    if answer.length or time.monotonic() > until:  # it ended before all of it had come
         raise LinkError(_UNREACHABLE)
     return _Answer(b"".join(parts), answer.headers.get("ETag", ""), answer.headers.get("Last-Modified", ""))
 
@@ -291,6 +323,7 @@ class LinkEvents:
         self._calendar: IcsCalendar | None = None
         self._known: _Answer | None = None  # without its body
         self._digest = b""
+        self._left_out = 0  # as the log has it
         self._next = 0.0  # when to ask again
         self._gone = False
         self.updated: datetime | None = None  # when the calendar was last found to be as it is here
@@ -342,6 +375,9 @@ class LinkEvents:
         if self._calendar is None:
             return Events(state if self.problem else State.FAILED, first, after)
         items, until = self._calendar.between(first, after)
+        if self._calendar.left_out != self._left_out:
+            self._left_out = self._calendar.left_out
+            log.info("%d events of the calendar link repeat too often to be worked out", self._left_out)
         return Events(state, first, after, items, until, as_of=self.updated)
 
     def close(self) -> None:

@@ -1,5 +1,6 @@
 """The link to a published calendar, against a pretend Outlook on this PC. No request leaves it."""
 
+import contextlib
 import http.client
 import logging
 import socket
@@ -469,3 +470,78 @@ def test_event_opens_outlook_where_there_is_no_classic_one(outlook, opened):
     assert s.opens is Opens.GOOGLE
     assert [url.split("/")[2] for url in opened] == ["outlook.office.com", "calendar.google.com"]
     s.close()
+
+
+# --- servers that take their time -------------------------------------------------------------
+
+
+@pytest.fixture
+def dripping():
+    """A server that sends the beginning it is given, and then a byte now and then. Gives its port and the beginning."""
+    server = socket.create_server(("127.0.0.1", 0))
+    begins_with = [b""]
+    done = threading.Event()
+
+    def serve():
+        with contextlib.suppress(OSError):
+            while True:
+                sock, _ = server.accept()
+                threading.Thread(target=drip, args=(sock,), daemon=True).start()
+
+    def drip(sock):
+        with contextlib.suppress(OSError), sock:
+            sock.sendall(begins_with[0])
+            while not done.wait(0.05):
+                sock.sendall(b"x")
+
+    threading.Thread(target=serve, daemon=True).start()
+    yield server.getsockname()[1], begins_with
+    done.set()
+    server.close()
+
+
+@pytest.mark.parametrize(
+    "begins_with",
+    [b"HTTP/1.1 200 OK\r\nX-Slow: ", b"HTTP/1.1 200 OK\r\nContent-Length: 99999\r\n\r\n", b"HTTP/1.1 200 OK\r\n\r\n"],
+)
+def test_a_server_that_never_ends_its_answer(dripping, monkeypatch, begins_with):
+    port, beginning = dripping
+    beginning[0] = begins_with
+    monkeypatch.setattr(
+        calendar_link,
+        "_connect",
+        lambda _h, _p, timeout: http.client.HTTPConnection("127.0.0.1", port, timeout=timeout),
+    )
+    monkeypatch.setattr(calendar_link, "_WHOLE_S", 0.5)
+    began = time.monotonic()
+    with pytest.raises(LinkError, match="can't be reached"):
+        fetch(FILE)
+    assert time.monotonic() - began < 5
+
+
+@pytest.mark.parametrize("by_proxy", [False, True])
+def test_a_server_that_never_agrees_on_a_key(dripping, monkeypatch, by_proxy):
+    port, beginning = dripping
+    beginning[0] = (b"HTTP/1.1 200 OK\r\n\r\n" if by_proxy else b"") + b"\x16\x03\x03\x40\x00"
+    proxy = calendar_link.urlsplit(f"http://127.0.0.1:{port}") if by_proxy else None
+    monkeypatch.setattr(calendar_link, "_proxy_for", lambda _host: proxy)
+    monkeypatch.setattr(calendar_link, "_is_public", lambda _address: True)
+    monkeypatch.setattr(calendar_link, "_WHOLE_S", 0.5)
+    began = time.monotonic()
+    with pytest.raises(LinkError, match="can't be reached"):
+        fetch(f"https://127.0.0.1:{port}/calendar.ics")
+    assert time.monotonic() - began < 5
+
+
+def test_the_whole_time_limit_counts_after_connecting(dripping):
+    port, _ = dripping
+    with calendar_link._first_that_answers(["127.0.0.1", "127.0.0.2"], port, 4.0) as sock:
+        assert sock.gettimeout() == 4.0
+
+
+def test_what_is_left_out_is_logged_once(outlook, monkeypatch, caplog):
+    outlook.body = outlook.body.replace(b"20261224", b"16011224").replace(b"FREQ=MONTHLY", b"FREQ=DAILY;COUNT=400000")
+    source = LinkEvents(FILE)
+    for days in (MONTHS, LATER, MONTHS):
+        assert source.read(*days).count == 0
+    assert caplog.text.count("1 events of the calendar link repeat too often") == 1

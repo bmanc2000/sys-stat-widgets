@@ -5,7 +5,8 @@ Python reads the time zone once at the start, so ``datetime.now`` would stay wro
 
 import ctypes
 from ctypes import wintypes
-from datetime import date, datetime
+from datetime import UTC, date, datetime, tzinfo
+from datetime import time as day_time
 
 
 class _SystemTime(ctypes.Structure):
@@ -15,7 +16,8 @@ class _SystemTime(ctypes.Structure):
     )
 
 
-_get_local_time = ctypes.WinDLL("kernel32").GetLocalTime
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # once: loading it takes longer than converting a time
+_get_local_time = _kernel32.GetLocalTime
 _get_local_time.argtypes = (ctypes.POINTER(_SystemTime),)
 _get_local_time.restype = None
 
@@ -40,6 +42,21 @@ class Zone(ctypes.Structure):
         ("KeyName", wintypes.WCHAR * 128),
         ("DynamicDaylightTimeDisabled", wintypes.BOOLEAN),
     )
+
+
+_get_zone = _kernel32.GetDynamicTimeZoneInformation
+_get_zone.argtypes, _get_zone.restype = (ctypes.POINTER(Zone),), wintypes.DWORD
+_to_local, _to_system = _kernel32.SystemTimeToTzSpecificLocalTimeEx, _kernel32.TzSpecificLocalTimeToSystemTimeEx
+for _function in (_to_local, _to_system):
+    _function.argtypes = (ctypes.c_void_p, ctypes.POINTER(_SystemTime), ctypes.POINTER(_SystemTime))
+    _function.restype = wintypes.BOOL
+
+
+def current_zone() -> bytes:
+    """Something that is different after the PC's time zone or its rules have changed."""
+    zone = Zone()
+    _get_zone(zone)
+    return bytes(zone)
 
 
 def find_zone(name: str) -> Zone | None:
@@ -72,19 +89,26 @@ def _name_in_windows(name: str) -> str:
 
 def from_utc(moment: datetime, zone: Zone | None = None) -> datetime:
     """A moment in UTC as local time, by the rules of that year. Without a zone, that of this PC."""
-    return _convert(moment, "SystemTimeToTzSpecificLocalTimeEx", zone)
+    return _convert(_to_local, moment, zone)
 
 
 def to_utc(moment: datetime, zone: Zone | None = None) -> datetime:
     """The other way round. A local time that is skipped in spring counts as the one an hour later."""
-    return _convert(moment, "TzSpecificLocalTimeToSystemTimeEx", zone)
+    return _convert(_to_system, moment, zone)
 
 
-def _convert(moment: datetime, name: str, zone: Zone | None) -> datetime:
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    function = getattr(kernel32, name)
-    function.argtypes = (ctypes.c_void_p, ctypes.POINTER(_SystemTime), ctypes.POINTER(_SystemTime))
-    function.restype = wintypes.BOOL
+def in_zone(moment: datetime, tz: tzinfo | None = None) -> datetime:
+    """A moment that has a time zone, as the time in ``tz``, or without one as this PC's local time now."""
+    return from_utc(moment.astimezone(UTC).replace(tzinfo=None)) if tz is None else moment.astimezone(tz)
+
+
+def midnight(day: date, tz: tzinfo | None = None) -> datetime:
+    """When a day starts in ``tz``, or without one on this PC, in UTC."""
+    starts = datetime.combine(day, day_time(), tz)
+    return to_utc(starts).replace(tzinfo=UTC) if tz is None else starts.astimezone(UTC)
+
+
+def _convert(function, moment: datetime, zone: Zone | None) -> datetime:
     given = _SystemTime(
         moment.year, moment.month, 0, moment.day, moment.hour, moment.minute, moment.second, moment.microsecond // 1000
     )
@@ -99,13 +123,12 @@ def short_midnight(day: date) -> str:
 
     Outlook reads dates in a filter that way.
     """
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     moment = _SystemTime(Year=day.year, Month=day.month, Day=day.day)
     text = ctypes.create_unicode_buffer(100)
     parts = []
     common = (wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(_SystemTime), wintypes.LPCWSTR, wintypes.LPWSTR)
     for name, flag, rest in (("GetDateFormatEx", 1, (None,)), ("GetTimeFormatEx", 2, ())):  # short date; no seconds
-        function = getattr(kernel32, name)
+        function = getattr(_kernel32, name)
         function.argtypes = (*common, ctypes.c_int, *((wintypes.LPCWSTR,) if rest else ()))
         function.restype = ctypes.c_int
         if not function(None, flag, moment, None, text, len(text), *rest):

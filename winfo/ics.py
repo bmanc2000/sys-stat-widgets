@@ -23,6 +23,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 MOST_EVENTS = 5000  # in the months that are looked at
+# How much is worked out of what repeats, in steps of some microseconds: an ordinary calendar needs a few thousand.
+_MOST_STEPS, _MOST_FOR_ONE = 200_000, 40_000
+_STEPS_A_YEAR = 20  # that take as long as going through all days of one
 _LONGEST_TEXT = 1000
 _DAY = timedelta(days=1)
 _NOT_READABLE = (ValueError, OverflowError, OSError, KeyError, IndexError)
@@ -46,6 +49,41 @@ _WEEKDAYS = {name: i for i, name in enumerate(("MO", "TU", "WE", "TH", "FR", "SA
 
 class NotACalendarError(Exception):
     pass
+
+
+class _TooMuchError(ValueError):
+    """Something repeats so often that working it out would take too long."""
+
+
+class _Work:
+    """Working out the events of one calendar: how much more of it there may be, and the times converted so far."""
+
+    def __init__(self) -> None:
+        self._left, self._left_for_one = _MOST_STEPS, _MOST_FOR_ONE
+        self._local: dict[datetime, datetime] = {}
+        self._utc: dict[tuple[int, datetime], datetime] = {}
+
+    def next(self) -> None:
+        """Another event, so that one alone can't use up everything."""
+        self._left_for_one = _MOST_FOR_ONE
+
+    def step(self, count: int = 1) -> None:
+        self._left -= count
+        self._left_for_one -= count
+        if self._left < 0 or self._left_for_one < 0:
+            raise _TooMuchError
+
+    def local(self, moment: datetime) -> datetime:
+        """In the time zone of this PC."""
+        if moment not in self._local:
+            self._local[moment] = localtime.from_utc(moment)
+        return self._local[moment]
+
+    def utc(self, zone: Zone, wall: datetime) -> datetime:
+        key = id(zone), wall
+        if key not in self._utc:
+            self._utc[key] = zone.to_utc(wall)
+        return self._utc[key]
 
 
 # --- time zones -------------------------------------------------------------------------------
@@ -120,14 +158,17 @@ class Rule:
     by_position: tuple[int, ...] = ()
     week_start: int = 0
 
-    def starts(self, start: datetime, low: datetime, high: datetime) -> Iterator[datetime]:
+    def starts(self, start: datetime, low: datetime, high: datetime, work: _Work | None = None) -> Iterator[datetime]:
         """In order, up to and including ``high``. Some before ``low`` can be among them."""
+        work = work or _Work()
+        steps = _STEPS_A_YEAR if self.every == "YEARLY" else 1
         if self.until is not None:
             high = min(high, self.until)
         # Without a count the part before what is looked at can be skipped.
         n = 0 if self.count is not None or low <= start else max(self._periods(start.date(), low.date()) - 1, 0)
         found = 0
         while (first := self._first_day(start.date(), n)) <= high.date():
+            work.step(steps)
             days = sorted(self._days(first, start.date()))
             if self.by_position:
                 chosen = {p - 1 if p > 0 else len(days) + p for p in self.by_position}
@@ -141,6 +182,11 @@ class Rule:
                     return
                 yield at
             n += 1
+
+    def steps_before(self, start: datetime, first: datetime) -> int:
+        """With a count, what comes before has to be counted too."""
+        periods = max(self._periods(start.date(), first.date()), 0)
+        return 1 + periods * (_STEPS_A_YEAR if self.every == "YEARLY" else 1)
 
     def _periods(self, start: date, day: date) -> int:
         """How many lie between two days."""
@@ -279,36 +325,48 @@ class _Item:
     left_out: set[datetime] = field(default_factory=set)  # moments, in UTC
     days_left_out: set[date] = field(default_factory=set)
 
-    def between(self, first: datetime, after: datetime) -> Iterator[CalendarEvent]:
-        if self.rule is None and not self.more:
+    @property
+    def repeats(self) -> bool:
+        return self.rule is not None or bool(self.more)
+
+    def cost(self, first: datetime) -> int:
+        """About how much work there is before the days that are looked at."""
+        rule = self.rule
+        return int(self.repeats) if rule is None or rule.count is None else rule.steps_before(self.start, first)
+
+    def between(self, first: datetime, after: datetime, work: _Work) -> Iterator[CalendarEvent]:
+        if not self.repeats:
             if self.start - 2 * _DAY < after and self.end + 2 * _DAY > first:
-                yield from self._shown(self.start, first, after)
+                yield from self._shown(self.start, first, after, work)
             return
+        work.next()
+        work.step(1 + len(self.more) // 10)
         # Two days more on both sides, for what lies between two time zones.
         low, high = first - max(self.end - self.start, timedelta()) - 2 * _DAY, after + 2 * _DAY
         starts = {self.start, *self.more}
         if self.rule is not None:
-            starts.update(self.rule.starts(self.start, low, high))
+            starts.update(self.rule.starts(self.start, low, high, work))
         for start in sorted(starts):
             if low <= start <= high:
-                yield from self._shown(start, first, after)
+                work.step()
+                yield from self._shown(start, first, after, work)
 
-    def _shown(self, wall: datetime, first: datetime, after: datetime) -> Iterator[CalendarEvent]:
+    def _shown(self, wall: datetime, first: datetime, after: datetime, work: _Work) -> Iterator[CalendarEvent]:
         length = self.end - self.start
         if self.zone is None:
             if wall.date() in self.days_left_out:
                 return
             start, end = wall, wall + length
         else:
-            moment = self.zone.to_utc(wall)
+            moment = work.utc(self.zone, wall)
             if moment in self.left_out or wall.date() in self.days_left_out:
                 return
-            start = localtime.from_utc(moment)
+            start = work.local(moment)
             if self.end_zone is self.zone:  # it ends at the same time of day, also when the clocks change
-                last = self.zone.to_utc(wall + length)
+                last = work.utc(self.zone, wall + length)
             else:
-                last = moment + (self.end_zone.to_utc(self.end) - self.zone.to_utc(self.start))
-            end = max(localtime.from_utc(last), start)
+                last = moment + (work.utc(self.end_zone, self.end) - work.utc(self.zone, self.start))
+            end = max(work.local(last), start)
         if start < after and (end > first or start >= first):
             yield CalendarEvent(self.title, start, end, self.zone is None)
 
@@ -317,6 +375,8 @@ class IcsCalendar:
     def __init__(self, name: str, items: list[_Item], skipped: int, busy_only: bool) -> None:
         self.name, self.skipped, self.busy_only = name, skipped, busy_only
         self._items = items
+        self.left_out = 0  # events that repeat too often to be worked out, in the days asked for last
+        self._known: tuple[object, tuple[tuple[CalendarEvent, ...], datetime | None]] | None = None
 
     def __repr__(self) -> str:
         return f"IcsCalendar({len(self._items)} events, {self.skipped} skipped)"
@@ -325,14 +385,27 @@ class IcsCalendar:
         return len(self._items)
 
     def between(self, first: date, after: date) -> tuple[tuple[CalendarEvent, ...], datetime | None]:
-        """The events of these days, and if there are too many from when on some are missing."""
+        """The events of these days, and if there are too many from when on some are missing.
+
+        The last answer is kept, as the same days are asked for again and again.
+        """
+        asked = first, after, localtime.current_zone()
+        if self._known is None or self._known[0] != asked:
+            self._known = asked, self._between(first, after)
+        return self._known[1]
+
+    def _between(self, first: date, after: date) -> tuple[tuple[CalendarEvent, ...], datetime | None]:
         begins, ends = datetime.combine(first, time()), datetime.combine(after, time())
         found: list[CalendarEvent] = []
-        for item in self._items:
+        work, left_out = _Work(), 0
+        for item in sorted(self._items, key=lambda item: item.cost(begins)):  # so that the least is left out
             try:
-                found += item.between(begins, ends)
+                found += list(item.between(begins, ends, work))
+            except _TooMuchError:
+                left_out += 1
             except _NOT_READABLE:  # such as a time no calendar has
                 continue
+        self.left_out = left_out
         if len(found) <= MOST_EVENTS:
             return tuple(found), None
         found.sort(key=lambda e: e.start)
@@ -349,9 +422,11 @@ def parse(data: bytes) -> IcsCalendar:
     """Raises ``NotACalendarError``."""
     calendar, zones, events = _components(_text(data))
     defined = {}
+    work = _Work()
     for lines in zones:
+        work.next()
         try:
-            defined[_plain(lines, "TZID")] = _defined_zone(lines)
+            defined[_plain(lines, "TZID")] = _defined_zone(lines, work)
         except _NOT_READABLE:
             continue
     return _Reader(defined).calendar(_plain(calendar, "X-WR-CALNAME") or _plain(calendar, "NAME"), events)
@@ -425,7 +500,7 @@ def _day_of(at: datetime, kind: str) -> date:
     return (localtime.from_utc(at) if kind == "utc" and at.time() != time() else at).date()
 
 
-def _defined_zone(lines: _Lines) -> _Defined:
+def _defined_zone(lines: _Lines, work: _Work) -> _Defined:
     changes = []
     for part in lines["PARTS"]:
         before, after = _offset(_plain(part, "TZOFFSETFROM")), _offset(_plain(part, "TZOFFSETTO"))
@@ -433,7 +508,7 @@ def _defined_zone(lines: _Lines) -> _Defined:
         starts = {start}
         if "RRULE" in part:
             rule = read_rule(_plain(part, "RRULE"), start, _Fixed(before))
-            starts.update(rule.starts(start, datetime(1970, 1, 1), datetime(2100, 1, 1)))  # noqa: DTZ001
+            starts.update(rule.starts(start, datetime(1970, 1, 1), datetime(2100, 1, 1), work))  # noqa: DTZ001
         for line in part["RDATE"]:
             starts.update(_moment(text.partition("/")[0])[0] for text in line.rpartition(":")[2].split(","))
         changes += [(at, before, after) for at in starts]

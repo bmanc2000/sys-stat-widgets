@@ -1,6 +1,7 @@
 """Reading calendars, with made-up files. The rules for what repeats are compared with python-dateutil."""
 
 import random
+import time
 from datetime import date, datetime, timedelta
 
 import pytest
@@ -357,3 +358,42 @@ def test_thousands_of_events_are_quick():
 
 def test_rule_that_nothing_fits_ends():
     assert starts(event("DTSTART:20260701T000000Z", "RRULE:FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30")) == [at(6, 30, 20)]
+
+
+# --- how long it takes ------------------------------------------------------------------------
+
+
+def test_events_are_worked_out_once(monkeypatch):
+    calendar = parse(file(NEW_YORK, event("DTSTART:20260701T130000Z", "RRULE:FREQ=DAILY")).encode())
+    asked = []
+    from_utc = localtime.from_utc
+    monkeypatch.setattr(localtime, "from_utc", lambda *a: asked.append(1) or from_utc(*a))
+    first = calendar.between(*YEAR)
+    count = len(asked)
+    assert calendar.between(*YEAR) is first
+    assert len(asked) == count > 100
+    monkeypatch.setattr(localtime, "current_zone", lambda: b"another place")
+    assert calendar.between(*YEAR) == first
+    assert len(asked) == 2 * count
+    assert calendar.between(date(2027, 1, 1), date(2027, 2, 1))[0][0].start.year == 2027
+
+
+def test_kernel32_is_loaded_once(monkeypatch):
+    monkeypatch.setattr(localtime.ctypes, "WinDLL", lambda *_a, **_k: pytest.fail("loaded again"))
+    assert localtime.from_utc(localtime.to_utc(at(7, 1, 9))) == at(7, 1, 9)
+
+
+@pytest.mark.parametrize(
+    ("rule", "left_out"),
+    [("FREQ=DAILY;COUNT=400000", 300), ("FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30;COUNT=5", 277)],
+)
+def test_what_repeats_too_often_takes_nothing_from_the_others(rule, left_out):
+    began = time.perf_counter()
+    endless = [event(f"DTSTART;{ZONE}:16010101T090000", f"RRULE:{rule}", uid=f"x{i}") for i in range(300)]
+    usual = event("DTSTART:20260701T130000Z", uid="usual", title="Usual")
+    weekly = event("DTSTART:20260701T140000Z", "RRULE:FREQ=WEEKLY;COUNT=2", uid="weekly", title="Weekly")
+    calendar = parse(file(NEW_YORK, *endless, weekly, usual).encode())
+    found, until = calendar.between(date(2026, 7, 1), date(2026, 8, 1))
+    assert [e.title for e in sorted(found, key=lambda e: e.start)] == ["Usual", "Weekly", "Weekly"]
+    assert (until, calendar.left_out) == (None, left_out)
+    assert time.perf_counter() - began < 10
