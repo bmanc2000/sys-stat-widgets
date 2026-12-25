@@ -3,7 +3,9 @@
 from dataclasses import replace
 
 import pytest
-from PySide6.QtCore import QModelIndex, Qt
+from PySide6.QtCore import QModelIndex, QPoint, QPointF, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QScrollArea
 
 from winfo.config import Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.placement import Display, Rect
@@ -147,6 +149,8 @@ def test_missing_gadgets_are_explained(window):
     window.set_facts(replace(FACTS, left_out=(GadgetId.DRIVES, GadgetId.NETWORK), empty=(GadgetId.GPU,)))
     text = window.gadget_note.text()
     assert "no room along this edge: Drives, Network." in text
+    window.set_config(Config(strips=(StripConfig(edge=Edge.FLOAT),)))
+    assert "no room on this display: Drives, Network." in window.gadget_note.text()
     assert "no graphics card" in text
 
 
@@ -170,7 +174,55 @@ def test_drives(window):
     assert not boxes["E"].isEnabled()
     boxes["C"].click()
     boxes["D"].click()
-    assert window.saved[-1].drives == ()  # the usual ones, so that new drives show up
+    assert window.saved[-1].drives == ("C", "D", "E")
+    assert not window.usual_drives.isChecked()
+    window.usual_drives.click()
+    assert window.saved[-1].drives == ()  # so that new drives show up
+    assert window.usual_drives.isChecked()
+    window.usual_drives.click()
+    assert window.saved[-1].drives == ("C", "D", "E")
+
+
+def test_drives_written_by_hand_are_kept(window):
+    window.set_config(Config(drives=tuple("EXYZWVUC")))  # its own order, more than six, most of them not connected
+    boxes = window._drive_boxes
+    assert all(boxes[d].isChecked() == (d != "D") for d in "CDEUVWXYZ")
+    boxes["D"].click()
+    assert window.saved[-1].drives == tuple("EXYZWVUCD")
+    boxes["C"].click()
+    assert window.saved[-1].drives == tuple("EXYZWVUD")
+
+
+def test_choosing_all_connected_drives_does_not_bring_back_others(window):
+    window.set_config(Config(drives=("C", "D")))  # not F, which is not connected now
+    window._drive_boxes["E"].click()
+    assert window.saved[-1].drives == ("C", "D", "E")
+
+
+def wheel_on(window, widget):
+    at = QPointF(widget.mapTo(window, widget.rect().center()))
+    QTest.wheelEvent(window.windowHandle(), at, QPoint(0, -120))
+    QApplication.processEvents()
+
+
+def test_wheel_scrolls_the_page_and_changes_nothing(window, monkeypatch):
+    window.resize(window.width(), 300)
+    window.show()
+    bar = window.findChild(QScrollArea).verticalScrollBar()
+    monkeypatch.setattr(type(window.display), "hasFocus", lambda _self: False)
+    monkeypatch.setattr(type(window.transparency), "hasFocus", lambda _self: False)
+    for widget in (window.display, window.gpu, window.network, window.transparency):
+        assert not widget.focusPolicy() & Qt.FocusPolicy.WheelFocus & ~Qt.FocusPolicy.StrongFocus
+        window.findChild(QScrollArea).ensureWidgetVisible(widget)
+        bar.setValue(min(bar.value(), bar.maximum() - 60))
+        before = bar.value()
+        wheel_on(window, widget)
+        assert bar.value() > before
+    assert window.saved == []
+    monkeypatch.setattr(type(window.transparency), "hasFocus", lambda _self: True)
+    window.findChild(QScrollArea).ensureWidgetVisible(window.transparency)
+    wheel_on(window, window.transparency)
+    assert window.saved
 
 
 def test_no_more_than_six_drives(window):

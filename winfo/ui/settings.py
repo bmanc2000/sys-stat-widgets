@@ -35,6 +35,8 @@ from winfo.view import MAX_DRIVES
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
+    from PySide6.QtGui import QWheelEvent
+
     from winfo.placement import Display
 
 GADGET_NAMES = {
@@ -173,7 +175,7 @@ class SettingsWindow(QWidget):
         return section
 
     def _place_section(self) -> QWidget:
-        self.display = QComboBox()
+        self.display = _ComboBox()
         self.display.setAccessibleName("Display")
         self.display.activated.connect(lambda _: self._change(display=self.display.currentData()))
         self.edge = _Choices(_EDGE_NAMES)
@@ -191,7 +193,7 @@ class SettingsWindow(QWidget):
     def _glass_section(self) -> QWidget:
         self.theme = _Choices(_THEME_NAMES)
         self.theme.chosen.connect(lambda theme: self._change(theme=theme))
-        self.transparency = QSlider(Qt.Orientation.Horizontal)
+        self.transparency = _Slider(Qt.Orientation.Horizontal)
         self.transparency.setAccessibleName("Transparency")
         self.transparency.setRange(*(round(100 - 100 * v) for v in reversed(OPACITY_RANGE)))
         self.transparency.setPageStep(5)
@@ -252,19 +254,21 @@ class SettingsWindow(QWidget):
         form = QFormLayout(section)
         form.setContentsMargins(0, 0, 0, 0)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        self.gpu, self.network = QComboBox(), QComboBox()
+        self.gpu, self.network = _ComboBox(), _ComboBox()
         for box in (self.gpu, self.network, self.display):  # long names must not make the window wide
             box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             box.setMinimumContentsLength(20)
         self.gpu.activated.connect(lambda _: self._change_config(gpu=self.gpu.currentData()))
         self.network.activated.connect(lambda _: self._change_config(network=self.network.currentData()))
-        drives = QWidget()
-        self._drive_grid = QGridLayout(drives)
+        self.usual_drives = QCheckBox("The first six, also those added later")
+        self.usual_drives.clicked.connect(self._usual_drives_clicked)
+        boxes = QWidget()
+        self._drive_grid = QGridLayout(boxes)
         self._drive_grid.setContentsMargins(0, 0, 0, 0)
         self._drive_grid.setColumnStretch(_DRIVES_PER_ROW, 1)
         form.addRow("GPU", self.gpu)
         form.addRow("Network", self.network)
-        form.addRow("Drives", drives)
+        form.addRow("Drives", _stacked(self.usual_drives, boxes))
         return section
 
     # --- what the user does -------------------------------------------------------------------
@@ -317,15 +321,21 @@ class SettingsWindow(QWidget):
         self.down.setEnabled(0 <= row < self.gadgets.count() - 1)
 
     def _drive_toggled(self, letter: str, on: bool) -> None:
-        shown = [d for d in self._shown_drives() if d != letter]
+        before = self._chosen_drives()
+        chosen = [d for d in before if d != letter]
         if on:
-            shown = [d for d in self._drive_boxes if d in shown or d == letter]
-        # The usual ones are saved as such, so that a drive added later shows up by itself.
-        usual = self._facts.drives[:MAX_DRIVES]
-        self._change_config(drives=() if set(shown) == set(usual) else tuple(shown))
+            chosen.append(letter)
+            if list(before) == sorted(before):  # otherwise the order was written by hand
+                chosen.sort()
+        self._change_config(drives=tuple(chosen))
 
-    def _shown_drives(self) -> tuple[str, ...]:
-        return self._config.drives[:MAX_DRIVES] or self._facts.drives[:MAX_DRIVES]
+    def _usual_drives_clicked(self, on: bool) -> None:
+        self._change_config(drives=() if on else self._chosen_drives())
+        self._fill()  # without any drive to choose nothing has changed
+
+    def _chosen_drives(self) -> tuple[str, ...]:
+        """In the settings there may be more than six: those not connected leave room for others."""
+        return self._config.drives or self._facts.drives[:MAX_DRIVES]
 
     # --- showing the settings -----------------------------------------------------------------
 
@@ -383,7 +393,8 @@ class SettingsWindow(QWidget):
         notes = [_NOTHING_TO_SHOW[g] for g in facts.empty if g in strip.shown and g in _NOTHING_TO_SHOW]
         if facts.left_out:
             names = ", ".join(GADGET_NAMES[g] for g in facts.left_out)
-            notes.append(f"Left out because there is no room along this edge: {names}.")
+            where = "on this display" if strip.edge is Edge.FLOAT else "along this edge"
+            notes.append(f"Left out because there is no room {where}: {names}.")
         self.gadget_note.setText("\n".join(notes))
         self.gadget_note.setVisible(bool(notes))
         self._sync_move_buttons()
@@ -400,17 +411,49 @@ class SettingsWindow(QWidget):
                 box.toggled.connect(lambda on, d=letter: self._drive_toggled(d, on))
                 self._drive_grid.addWidget(box, *divmod(n, _DRIVES_PER_ROW))
                 self._drive_boxes[letter] = box
-        shown = self._shown_drives()
+        self.usual_drives.setChecked(not self._config.drives)
+        chosen = self._chosen_drives()
+        shown = sum(d in self._facts.drives for d in chosen)
         for letter, box in self._drive_boxes.items():
             with QSignalBlocker(box):
-                box.setChecked(letter in shown)
+                box.setChecked(letter in chosen)
             # The last one can't be turned off; that is what turning off the gadget is for.
-            box.setEnabled(len(shown) > 1 if letter in shown else len(shown) < MAX_DRIVES)
+            box.setEnabled(len(chosen) > 1 if letter in chosen else shown < MAX_DRIVES)
             connected = letter in self._facts.drives
             box.setToolTip("" if connected else "Not connected now")
 
 
 # --- parts ------------------------------------------------------------------------------------
+
+
+class _ComboBox(QComboBox):
+    """Leaves the wheel to the page, unless the user is working with it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # not by the wheel
+
+    @override
+    def wheelEvent(self, e: QWheelEvent) -> None:
+        if self.hasFocus():
+            super().wheelEvent(e)
+        else:
+            e.ignore()
+
+
+class _Slider(QSlider):
+    """The same."""
+
+    def __init__(self, orientation: Qt.Orientation) -> None:
+        super().__init__(orientation)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    @override
+    def wheelEvent(self, e: QWheelEvent) -> None:
+        if self.hasFocus():
+            super().wheelEvent(e)
+        else:
+            e.ignore()
 
 
 class _Choices(QWidget):
