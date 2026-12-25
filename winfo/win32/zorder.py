@@ -57,7 +57,8 @@ def place_below(hwnd: int, other: int) -> bool:
 # --- full-screen apps -------------------------------------------------------------------------
 
 _GWL_STYLE, _GWL_EXSTYLE = -16, -20
-_WS_CAPTION, _WS_THICKFRAME = 0x00C00000, 0x00040000
+_WS_CAPTION, _WS_THICKFRAME, _WS_MAXIMIZE = 0x00C00000, 0x00040000, 0x01000000
+_SHAPE = _WS_CAPTION | _WS_THICKFRAME | _WS_MAXIMIZE  # the styles that say what kind of window it is
 _EX_TOPMOST, _EX_TRANSPARENT, _EX_TOOL, _EX_LAYERED, _EX_NO_ACTIVATE = 0x8, 0x20, 0x80, 0x80000, 0x08000000
 _DWMWA_CLOAKED = 14
 _MONITOR_DEFAULT_TO_NEAREST = 2
@@ -82,6 +83,20 @@ class TopWindow(NamedTuple):
     style: int
     extended: int
     window_class: str
+    hwnd: int = 0
+
+
+class FullScreen(NamedTuple):
+    """A window taken to be full screen, and what about it would have to change for it to be another matter."""
+
+    window_class: str
+    hwnd: int
+    rect: tuple[int, int, int, int]
+    shape: int
+
+    @classmethod
+    def of(cls, w: TopWindow) -> FullScreen:
+        return cls(w.window_class or "?", w.hwnd, w.rect, w.style & _SHAPE)
 
 
 class _MonitorInfo(ctypes.Structure):
@@ -93,7 +108,9 @@ class _MonitorInfo(ctypes.Structure):
     )
 
 
-def is_full_screen(windows: Iterable[TopWindow], monitor: tuple[int, int, int, int]) -> TopWindow | None:
+def is_full_screen(
+    windows: Iterable[TopWindow], monitor: tuple[int, int, int, int], *, taskbar: bool = True
+) -> TopWindow | None:
     """The full-screen window on a display, given all windows from front to back.
 
     The frontmost ordinary window on the display decides, whether or not it has the focus: a video goes on in full
@@ -110,11 +127,15 @@ def is_full_screen(windows: Iterable[TopWindow], monitor: tuple[int, int, int, i
             continue
         if w.extended & _EX_TOPMOST and w.extended & _EX_LAYERED:
             continue
-        if w.rect == monitor:
-            return w
-        covers = l <= left and t <= top and r >= right and b >= bottom
         # A maximized window reaches past the edges with its frame, and covers the display if the taskbar hides itself.
         framed = w.style & (_WS_CAPTION | _WS_THICKFRAME)
+        if w.rect == monitor:
+            # One that draws its own title bar can be exactly this large when maximized. Without a taskbar to cover,
+            # a window with a title bar is not told apart from that either.
+            maximized = framed and w.style & _WS_MAXIMIZE
+            captioned = w.style & _WS_CAPTION == _WS_CAPTION
+            return None if maximized or (captioned and not taskbar) else w
+        covers = l <= left and t <= top and r >= right and b >= bottom
         if covers and not framed:
             return w
         if w.extended & _EX_TOPMOST and not covers:
@@ -123,21 +144,37 @@ def is_full_screen(windows: Iterable[TopWindow], monitor: tuple[int, int, int, i
     return None
 
 
-def full_screen_beside(hwnd: int) -> str:
-    """The class of the full-screen window on the display that ``hwnd`` is on, or "" if there is none. Never raises."""
+def full_screen_beside(hwnd: int) -> FullScreen | None:
+    """The full-screen window on the display that ``hwnd`` is on, if there is one. Never raises."""
     if not hwnd:
-        return ""
+        return None
     try:
         user32, dwmapi = _load_full_screen()
         info = _MonitorInfo(cbSize=ctypes.sizeof(_MonitorInfo))
         if not user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, _MONITOR_DEFAULT_TO_NEAREST), info):
-            return ""
-        m = info.rcMonitor
-        found = is_full_screen(_windows(user32, dwmapi), (m.left, m.top, m.right, m.bottom))
+            return None
+        m, work = info.rcMonitor, info.rcWork
+        monitor = (m.left, m.top, m.right, m.bottom)
+        taskbar = (work.left, work.top, work.right, work.bottom) != monitor
+        found = is_full_screen(_windows(user32, dwmapi), monitor, taskbar=taskbar)
     except (OSError, AttributeError) as e:
         log.warning("Full-screen apps can't be noticed (%s)", e)
-        return ""
-    return found.window_class or "?" if found else ""
+        return None
+    return FullScreen.of(found) if found else None
+
+
+def unchanged(found: FullScreen) -> bool:
+    """Whether that window still has the place and kind it had, whatever is in front of it now. Never raises."""
+    try:
+        user32, _ = _load_full_screen()
+        rect = wintypes.RECT()
+        if not user32.GetWindowRect(found.hwnd, rect):
+            return False
+        style = user32.GetWindowLongW(found.hwnd, _GWL_STYLE) & _SHAPE
+    except (OSError, AttributeError) as e:
+        log.warning("Full-screen apps can't be noticed (%s)", e)
+        return False
+    return (rect.left, rect.top, rect.right, rect.bottom) == found.rect and style == found.shape
 
 
 def _windows(user32: ctypes.WinDLL, dwmapi: ctypes.WinDLL) -> Iterator[TopWindow]:
@@ -155,7 +192,7 @@ def _windows(user32: ctypes.WinDLL, dwmapi: ctypes.WinDLL) -> Iterator[TopWindow
             if process.value != own and not hidden and user32.GetWindowRect(hwnd, rect):
                 user32.GetClassNameW(hwnd, name, len(name))
                 style, extended = (user32.GetWindowLongW(hwnd, i) & 0xFFFFFFFF for i in (_GWL_STYLE, _GWL_EXSTYLE))
-                yield TopWindow((rect.left, rect.top, rect.right, rect.bottom), style, extended, name.value)
+                yield TopWindow((rect.left, rect.top, rect.right, rect.bottom), style, extended, name.value, hwnd)
         hwnd = user32.GetWindow(hwnd, _GW_HWNDNEXT)
 
 

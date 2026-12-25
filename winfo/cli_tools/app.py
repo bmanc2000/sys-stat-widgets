@@ -160,6 +160,9 @@ class App(QObject):
 
         self._opener = opener
         self._full_screen_beside = zorder.full_screen_beside
+        self._unchanged = zorder.unchanged
+        self._found = None  # the full-screen window last found
+        self._overruled = None  # one the user asked to have the strip shown despite
         self.presence = Presence()
         self.covered = False  # by a full-screen app on the strip's display
         self._covered_timer = QTimer(self)
@@ -173,7 +176,7 @@ class App(QObject):
         self.controller = StripController(appbar=self.appbar, parent=self)
         self.shown = False
         self.settings_window: SettingsWindow | None = None  # made when it is first opened
-        self.tray = Tray(lambda: self.shown, self._on_top, autostart.is_enabled)
+        self.tray = Tray(self._visible_to_user, self._on_top, autostart.is_enabled)
 
         self.settings.changed.connect(self._apply)
         self.service.updated.connect(self.controller.show_view)
@@ -184,11 +187,15 @@ class App(QObject):
         self.controller.strip.desktop_event.connect(self._desktop_event)
         self.controller.strip.pointed_at.connect(self._user_seen)
         self.controller.watch_displays()
-        self.tray.toggle_requested.connect(lambda: self.set_shown(not self.shown))
+        self.tray.toggle_requested.connect(lambda: self.set_shown(not self._visible_to_user()))
         self.tray.on_top_toggled.connect(self.controller.set_on_top)
         self.tray.settings_requested.connect(self.open_settings)
         self.tray.start_at_login_toggled.connect(self._set_start_at_login)
         self._apply(self.settings.config)
+
+    def _visible_to_user(self) -> bool:
+        """Whether the tray offers to hide the strip rather than to show it."""
+        return self.shown and not self.covered
 
     def _on_top(self) -> bool:
         return self.settings.config.strips[0].effective_layer is not Layer.BEHIND
@@ -207,6 +214,10 @@ class App(QObject):
 
     def set_shown(self, shown: bool) -> None:
         """Show or hide the strip, as the user asks."""
+        if shown:
+            self.presence.seen()  # someone asks, whatever message was missed
+            if self.shown and self.covered:  # hidden by us, not by the user, who wants it back
+                self._overruled, self.covered = self._found, False
         self.shown = shown
         self._update()
         self.tray.sync()
@@ -232,6 +243,12 @@ class App(QObject):
     def _look_for_full_screen(self) -> None:
         strip = self.controller.strip
         found = self._full_screen_beside(strip.backing.handle())
+        if self._overruled:
+            if found == self._overruled:
+                found = None
+            elif found or not self._unchanged(self._overruled):
+                self._overruled = None
+        self._found = found
         if bool(found) == self.covered:
             return
         self.covered = bool(found)
@@ -240,6 +257,7 @@ class App(QObject):
         else:
             log.info("Back after an app was full screen")
         self._update()
+        self.tray.sync()
 
     def _desktop_event(self, event: Event) -> None:
         before = self.presence.away

@@ -50,9 +50,30 @@ def test_what_counts_as_full_screen(windows, covered):
     assert bool(is_full_screen(windows, MONITOR)) == covered
 
 
+MAXIMIZED = FRAMED | 0x01000000
+
+
+@pytest.mark.parametrize(
+    ("window", "taskbar", "covered"),
+    [
+        (top(MONITOR, MAXIMIZED), False, False),  # draws its own title bar, maximized
+        (top(MONITOR, 0x17040000), False, False),  # the same without a caption style
+        (top(MONITOR, FRAMED), False, False),
+        (top(MONITOR, MAXIMIZED), True, False),
+        (top(MONITOR, BORDERLESS), False, True),
+        (top(MONITOR, BORDERLESS | 0x01000000), False, True),  # a browser that went full screen while maximized
+        (top(MONITOR, FRAMED), True, True),  # a Store app
+    ],
+)
+def test_maximized_is_not_full_screen(window, taskbar, covered):
+    assert bool(is_full_screen([window, FULL], MONITOR, taskbar=taskbar)) == covered
+
+
 def test_looking_at_the_real_windows():
-    assert zorder.full_screen_beside(0) == ""
-    assert isinstance(zorder.full_screen_beside(0xFFFFFF0), str)
+    assert zorder.full_screen_beside(0) is None
+    assert isinstance(zorder.full_screen_beside(0xFFFFFF0), zorder.FullScreen | None)
+    gone = zorder.FullScreen("App", 0xFFFFFF0, MONITOR, 0)
+    assert not zorder.unchanged(gone)
 
 
 # --- messages ---------------------------------------------------------------------------------
@@ -97,6 +118,8 @@ def app(qtbot, monkeypatch):
     a = app_module.App()
     a.full = ""
     a._full_screen_beside = lambda _hwnd: a.full
+    a.same = True
+    a._unchanged = lambda _found: a.same
     a.set_shown(True)
     yield a
     a.close()
@@ -146,7 +169,7 @@ def test_full_screen_hides_the_strip_until_it_ends(app, qtbot):
     assert not visible(app)
     assert not app.service.running
     assert app.shown
-    assert app.tray.show_action.text() == "Hide"
+    assert app.tray.show_action.text() == "Show"
     app.controller.strip.noticed(Event.LOCKED)
     qtbot.wait(20)
     assert not app._covered_timer.isActive()
@@ -173,6 +196,45 @@ def test_hiding_and_showing_during_full_screen(app, qtbot):
     app.set_shown(False)
     app.set_shown(True)
     assert not visible(app)  # found while showing it
+
+
+@pytest.mark.parametrize("ask", [lambda a: a.tray.show_action.trigger(), lambda a: a.set_shown(True)])
+def test_show_overrules_a_wrong_full_screen_match_until_that_window_changes(app, qtbot, ask):
+    app.full = "Editor"
+    app.service._tick()
+    ask(app)
+    assert visible(app)
+    assert app.service.running
+    assert app.tray.show_action.text() == "Hide"
+    app.service._tick()
+    assert visible(app)
+    app.full = ""  # another window in front of it
+    app.service._tick()
+    app.full = "Editor"
+    app.service._tick()
+    assert visible(app)
+    app.full, app.same = "", False  # it left that shape
+    app.service._tick()
+    app.full = "Editor"
+    app.service._tick()
+    assert not visible(app)
+    ask(app)
+    app.full = "Game"  # another one
+    app.service._tick()
+    assert not visible(app)
+
+
+@pytest.mark.parametrize("full", ["", "Game"])
+def test_show_ends_an_absence_whose_end_was_missed(app, qtbot, full):
+    app._covered_timer.setInterval(20)
+    app.full = full
+    app.service._tick()
+    app.controller.strip.noticed(Event.LOCKED)  # and no unlock arrives
+    qtbot.wait(20)
+    app.set_shown(True)
+    assert not app.presence.away
+    assert visible(app)
+    assert app.service.running
 
 
 @pytest.fixture
