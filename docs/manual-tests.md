@@ -119,6 +119,8 @@ With Office 365, before relying on it:
 - [ ] Run again while winfo runs, it updates it and starts it again, with the same settings.
 - [ ] *Start at login* in the tray menu works after signing out and in; turned off, winfo no longer starts.
 - [ ] `-Uninstall` removes winfo and both shortcuts, and keeps the settings.
+- [ ] Once a release is out and the repository is public: the `irm ... | iex` line of the README installs it, and the
+      script block form takes `-StartAtLogin`.
 
 ## Several displays
 

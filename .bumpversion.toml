@@ -1,0 +1,82 @@
+[tool.bumpversion]
+current_version = "1.0.0-dev0"
+parse = """(?x)
+    (?P<major>0|[1-9]\\d*)\\.
+    (?P<minor>0|[1-9]\\d*)\\.
+    (?P<patch>0|[1-9]\\d*)
+    (?:
+        -                             # dash separator for pre-release section
+        (?P<release>[a-zA-Z-]+)       # pre-release label
+        (?P<build>0|[1-9]\\d*)        # pre-release version number
+    )?
+"""
+serialize = [
+    "{major}.{minor}.{patch}-{release}{build}",
+    "{major}.{minor}.{patch}",
+]
+search = "{current_version}"
+replace = "{new_version}"
+regex = false
+ignore_missing_version = false
+ignore_missing_files = false
+tag = false
+sign_tags = false
+tag_name = "v{new_version}"
+tag_message = "Bump version: {current_version} → {new_version}"
+allow_dirty = true
+commit = false
+message = "Bump version: {current_version} → {new_version}"
+moveable_tags = []
+commit_args = ""
+setup_hooks = []
+pre_commit_hooks = []
+post_commit_hooks = []
+
+[tool.bumpversion.parts.release]
+values = ["dev", "rc", "final"]
+optional_value = "final"
+
+[[tool.bumpversion.files]]
+filename = "winfo/version.py"
+search = '__version__ = "{current_version}"'
+replace = '__version__ = "{new_version}"'
+
+[[tool.bumpversion.files]]
+filename = "hatch_dynamic_version.py"
+search = 'build_version = "{current_version}"'
+replace = 'build_version = "{new_version}"'
+
+# =============================================================================================
+# Stages of versioning with provided with the `.bumpversion.toml` configuration:
+# See https://callowayproject.github.io/bump-my-version/tutorials/semantic-versioning-example/
+# =============================================================================================
+#
+# Every bump build on a dev version will increment the dev build number.
+# X.Y.Z-devN -> X.Y.Z-devN+1
+#
+# >   bump-my-version bump build
+#
+# =============================================================================================
+#
+# First call of bump release on a dev version will convert it to a release candidate.
+# X.Y.Z-devN -> X.Y.Z-rc0
+#
+# >   bump-my-version bump release
+#
+# Every repeat of bump build on an rc version will increment the rc build number.
+# X.Y.Z-rcN -> X.Y.Z-rcN+1
+#
+# >   bump-my-version bump build
+#
+# =============================================================================================
+#
+# First call of bump release on an rc version will convert it to a final release.
+# For final release, X.Y.Z-rcN -> X.Y.Z
+# >   bump-my-version bump release
+#
+# =============================================================================================
+# For preparing for next development cycle after release
+# >   bump-my-version bump patch         # (X.Y.Z -> X.Y.Z+1-dev0)
+# >   bump-my-version bump minor         # (X.Y.Z -> X.Y+1.Z-dev0)
+# >   bump-my-version bump major         # (X.Y.Z -> X+1.Y.Z-dev0)
+# =============================================================================================

@@ -9,7 +9,11 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
 - Windows APIs through `ctypes`. No other runtime dependency.
 - **No database.** The last five minutes of readings live in memory; settings are a TOML file.
 - Installed with `uv tool install` by `scripts/install.ps1`, so each PC needs only uv. An old uv is left alone and only used
-  to run a newer one. The script closes a running winfo with `winfo --quit`, which goes through the pipe of the
+  to run a newer one. One script serves three ways: `irm ... | iex`, a script block (for options) and a file beside a wheel.
+  The release workflow stamps its version into it, so a release's script installs that release's wheel, taking it from
+  beside the script or giving uv its address. It runs inside `& { }` and ends with `exit` only when it runs from a file,
+  so it never closes the PowerShell it was piped into. Astral's uv installer runs in a process of its own for that reason.
+- The script closes a running winfo with `winfo --quit`, which goes through the pipe of the
   single-instance check, so that settings are saved and reserved space is given back.
   - Before that it loads the wheel in a throwaway environment (`uv tool run --isolated`), which also downloads Python and
     Qt, so an update that can't be fetched or started changes nothing. It stops if winfo is still running afterwards,
@@ -18,6 +22,9 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
   - uv prints UTF-8, so its folders are read as that, and refused if they can't be right.
   - Shortcuts are made by the installed winfo (`winfo --make-shortcut <folder>`). `-Uninstall` removes them before it
     looks for uv.
+- **Versions and releases**, as in `claude-usage`: bump-my-version writes `.bumpversion.toml`, `winfo/version.py` and
+  `hatch_dynamic_version.py`, which gives hatchling the version. `release.yml` runs on main by hand, refuses a version that
+  is not `X.Y.Z`, and attaches the wheel and the stamped `install.ps1`. `release_notes.py` keeps `RELEASE_NOTES.md` in step.
 - Start at login is a shortcut in the Startup folder (`autostart.py`), off by default. Shortcuts are written through the
   shell's `IShellLinkW` with `ctypes`: `WScript.Shell` can't handle names outside the PC's code page.
 
@@ -213,13 +220,13 @@ Needs Windows 11 (build 22000).
 
 | Question | Answer | Evidence |
 |---|---|---|
-| Does blur stop at the panes, leaving gaps clear? | Yes, with smooth edges, circles too | [glass-100.png](images/glass-100.png): blur on the left, none on the right |
+| Does blur stop at the panes, leaving gaps clear? | Yes, with smooth edges, circles too | `scripts/glass_check.py`: photographed with blur on the left, none on the right |
 | Do clicks in the gaps reach what is behind? | Yes | `WindowFromPoint` in gaps and on panes, at 100% and 150% |
-| Does it look right behind the strip, toolbar and flyout? | Yes | [Sliver](images/strip-sliver.png), [Dials](images/strip-dials.png), [Panels](images/strip-panels.png), [light](images/strip-light.png) |
+| Does it look right behind the strip, toolbar and flyout? | Yes | The same photographs, of all designs, dark and light |
 | Does the glass stay directly beneath after a drag and a layer change? | Yes | `GetWindow`, asked after each |
 
 Accent blur (`ACCENT_ENABLE_BLURBEHIND`), which `claude-usage` uses, was tried first and dropped: it ignores the window's
-region and fills the whole rectangle. `uv run python scripts/glass_check.py docs/images` makes the pictures again.
+region and fills the whole rectangle. `uv run python scripts/glass_check.py` takes the photographs again, into `build/glass`.
 
 - **Following the window.** `ui/glass.py` is the only caller. It moves both windows in one step while dragging
   (`DeferWindowPos`, physical pixels), puts the glass back beneath when Windows reports a new stacking order, and redoes the
@@ -307,11 +314,14 @@ saved is kept in memory, joined with later edits by hand, and saved with the nex
 - Unit: placement, config, calendar maths, sampler with recorded counter data from different PC shapes (4 threads, hybrid,
   128 threads, no GPU, two GPUs).
 - Drawing: each design's shapes on each PC shape, and every combination painted offscreen.
-- Look: `scripts/compare_mockup.py` draws app and mockup from the same readings and shows the
-  difference (needs Chrome): [Sliver](images/sliver-mockup-app-difference.png), [Panels](images/panels-mockup-app-difference.png)
-  and [Dials](images/dials-mockup-app-difference.png), mockup left, app right of it. The pop-ups too:
-  [CPU](images/popup-cpu.png), [network](images/popup-network.png), [calendar](images/popup-calendar.png), with made-up events. The settings window was compared by eye:
-  [dark](images/settings-dark.png), [light](images/settings-light.png), [connecting Google](images/settings-google.png).
+- Look: `scripts/compare_mockup.py` draws app and mockup from the same readings into `build/compare`, with the difference
+  (needs Chrome).
+- Pictures: `scripts/render.py` (`task pictures`) draws those of the README and the docs from made-up data, on a plain
+  background, without showing a window: [Sliver](images/strip-sliver.png), [Dials](images/strip-dials.png),
+  [Panels](images/strip-panels.png), [light](images/strip-light.png); the pop-ups of [CPU](images/popup-cpu.png),
+  [network](images/popup-network.png) and [calendar](images/popup-calendar.png); settings [dark](images/settings-dark.png),
+  [light](images/settings-light.png) and [with Google connected](images/settings-google.png). A test keeps the folder and
+  the links in step with the script.
 - By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. The checklist
   is [manual-tests.md](manual-tests.md).
 - Performance: `task perf` starts a winfo with scratch settings, measures it for a minute (`-- --seconds 300` for longer)

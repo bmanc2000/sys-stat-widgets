@@ -88,6 +88,82 @@ tasks:
     cmds:
       - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 {{.CLI_ARGS}}
 
+  bump-version:dev-to-nextdev:
+    desc: "Next dev version: X.Y.Z-devN to X.Y.Z-devN+1"
+    deps: [dependencies]
+    cmds:
+      - |
+        version=$(task get-version)
+        if [[ "$version" != *dev* ]]; then
+          echo "$version is not a dev version. Use task bump-version:prod-to-dev."
+          exit 1
+        fi
+      - "{{.UV}} run bump-my-version bump build"
+      - task: get-version
+
+  bump-version:dev-to-prod:
+    desc: "Release version: X.Y.Z-devN to X.Y.Z, and retitle the release notes"
+    deps: [dependencies]
+    cmds:
+      - |
+        version=$(task get-version)
+        if [[ "$version" != *dev* ]]; then
+          echo "$version is not a dev version. Use task bump-version:prod-to-dev first."
+          exit 1
+        fi
+      - "{{.UV}} run bump-my-version bump release" # to a release candidate
+      - "{{.UV}} run bump-my-version bump release" # to the release
+      - "{{.UV}} run python scripts/release_notes.py rename"
+      - task: get-version
+
+  bump-version:prod-to-dev:
+    desc: "After a release: X.Y.Z to the next dev version. Option: part=major, minor or patch (the default)"
+    deps: [dependencies]
+    vars:
+      part: '{{.part | default "patch"}}'
+    cmds:
+      - |
+        version=$(task get-version)
+        if [[ "$version" == *dev* ]]; then
+          {{.UV}} run bump-my-version bump build
+        else
+          {{.UV}} run bump-my-version bump {{.part}}
+        fi
+      - "{{.UV}} run python scripts/release_notes.py start" # a section for the new version
+      - task: get-version
+
+  bump-version:custom:
+    desc: "Bump one part: task bump-version:custom part=major, minor, patch, release or build"
+    deps: [dependencies]
+    requires:
+      vars: [part]
+    cmds:
+      - "{{.UV}} run bump-my-version bump {{.part}}"
+      - task: get-version
+
+  get-version:
+    desc: "Print the version of the project"
+    cmds:
+      - powershell -NoProfile -Command "(Get-Content .bumpversion.toml | Select-String 'current_version\s*=\s*\"([^\"]+)\"').Matches[0].Groups[1].Value"
+    silent: true
+
+  gh:release:
+    desc: |
+      Run the release workflow on main: build, tag v<version> and make a GitHub release with the wheel and
+      install.ps1. The version must not be a dev version, and it must be merged to main already.
+    vars:
+      sleep: '{{.sleep | default "5"}}'
+    cmds:
+      - gh workflow run release.yml --ref main
+      - sleep {{.sleep}} # until the run is listed
+      - gh run list --workflow=release.yml -b main
+
+  pictures:
+    desc: "Draw the pictures of the README and the docs again, from made-up data"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run python scripts/render.py {{.CLI_ARGS}}"
+
   icon:
     desc: "Draw winfo.ico again, after a change to the tray icon"
     deps: [dependencies]

@@ -100,6 +100,12 @@ the end they are left out, so that every core fits on the display.
 - **Tray icon:** show or hide, on top of windows (so a strip behind windows can be brought back), settings, start at
   login, quit.
 
+## Installing and updating
+
+One line in PowerShell, `irm .../releases/latest/download/install.ps1 | iex`, installs or updates winfo for the current user,
+without admin rights; the same script installs from a wheel beside it. An update that can't be fetched or started changes
+nothing. If `claude-usage` is installed the script says that winfo shows the same, and removes nothing.
+
 ## Displays
 
 - The strip remembers its display by hardware identity, not by number.
