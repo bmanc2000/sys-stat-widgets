@@ -69,6 +69,12 @@ def test_invalid_windows_are_refused():
     assert not zorder.place_below(0xFFFFFFF0, 0)
 
 
+def test_colours_of_windows():
+    colors = glass.system_colors()
+    assert all(0 <= part <= 255 for color in colors for part in color)
+    assert colors.window != colors.text
+
+
 def read(message, wparam=0, lparam=0):
     msg = wintypes.MSG(None, message, wparam, lparam)
     return messages.read_event(ctypes.addressof(msg))
@@ -78,6 +84,8 @@ def read(message, wparam=0, lparam=0):
     ("message", "wparam", "event"),
     [
         (0x001A, 0, Event.SETTINGS),
+        (0x0015, 0, Event.SETTINGS),  # colours, which can come after the news of another contrast theme
+        (0x031A, 0, Event.SETTINGS),
         (messages.APP_BAR, 1, Event.SPACE),
         (messages.APP_BAR, 2, None),  # an app went full screen
         (0x007E, 32, Event.RENEW),

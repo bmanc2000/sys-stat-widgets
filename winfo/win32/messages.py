@@ -13,6 +13,7 @@ APP_BAR = 0x8057  # sent by Windows to a window that reserves screen space; a nu
 _APP_BARS_MOVED = 1
 _WINDOW_POS_CHANGED = 0x0047
 _SETTING_CHANGE = 0x001A
+_SYSTEM_COLORS_CHANGE, _THEME_CHANGED = 0x0015, 0x031A  # these can come after the news of another contrast theme
 _DISPLAY_CHANGE = 0x007E
 _CAPTURE_CHANGED = 0x0215
 _POWER_BROADCAST = 0x0218
@@ -98,7 +99,7 @@ def read_event(message: int) -> Event | None:
             return Event.STACKED if stacked else None
         case n if n == APP_BAR:
             return Event.SPACE if msg.wParam == _APP_BARS_MOVED else None
-        case n if n == _SETTING_CHANGE:
+        case n if n in (_SETTING_CHANGE, _SYSTEM_COLORS_CHANGE, _THEME_CHANGED):
             return Event.SETTINGS
         case n if n in (_DISPLAY_CHANGE, _COMPOSITION_CHANGED):
             return Event.RENEW

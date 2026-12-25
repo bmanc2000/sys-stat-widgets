@@ -315,6 +315,12 @@ def test_google_card(window):
     card.main.click()
     assert show(Link.SIGNING_IN) == ["Cancel"]
     card.other.click()
+    show(Link.CONNECTED, calendars=(Calendar("a", "R&D"),))
+    box = card.boxes["a"]
+    show(Link.CONNECTED, calendars=(Calendar("a", "R&D"),))
+    assert card.boxes["a"] is box  # not made again each second
+    assert box.accessibleName() == "R&D"
+    assert box.shortcut().isEmpty()
     calendars = (Calendar("a", "<b>One</b>"), Calendar("b", "Two", False))
     updated = datetime.now() - timedelta(minutes=3, seconds=5)  # noqa: DTZ005
     assert show(Link.CONNECTED, name="you@example.com", calendars=calendars, updated=updated) == ["Disconnect"]

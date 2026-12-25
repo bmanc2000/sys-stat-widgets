@@ -126,7 +126,7 @@ class GoogleCard(QFrame):
 
     def _show_calendars(self) -> None:
         calendars = self._status.calendars if self._status.link is Link.CONNECTED else ()
-        if [(c.id, c.name) for c in calendars] != [(i, b.text()) for i, b in self.boxes.items()]:
+        if [(c.id, c.name) for c in calendars] != [(i, b.words) for i, b in self.boxes.items()]:
             for box in self.boxes.values():
                 box.hide()
                 box.deleteLater()

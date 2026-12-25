@@ -199,6 +199,23 @@ def high_contrast() -> bool:
 _SPI_GET_HIGH_CONTRAST, _HIGH_CONTRAST_ON = 0x42, 0x1
 
 
+class SystemColors(NamedTuple):
+    """Red, green and blue of each, as a contrast theme sets them."""
+
+    window: tuple[int, int, int]
+    text: tuple[int, int, int]
+    chosen: tuple[int, int, int]
+    on_chosen: tuple[int, int, int]
+
+
+def system_colors() -> SystemColors:
+    """Asked of Windows itself, as Qt's palette follows a moment later."""
+    ask = ctypes.WinDLL("user32").GetSysColor
+    ask.argtypes, ask.restype = (ctypes.c_int,), wintypes.DWORD
+    found = (ask(n) for n in (5, 8, 13, 14))  # COLOR_WINDOW, _WINDOWTEXT, _HIGHLIGHT, _HIGHLIGHTTEXT
+    return SystemColors(*((c & 0xFF, c >> 8 & 0xFF, c >> 16 & 0xFF) for c in found))
+
+
 def window_rect(hwnd: int) -> tuple[int, int, int, int] | None:
     """Position and size of any window."""
     r = wintypes.RECT()

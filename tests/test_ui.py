@@ -385,6 +385,17 @@ def test_place_along_the_edge_survives_changes(desk):
     assert 0 <= desk.strip.y() <= 400 - desk.strip.height()
 
 
+@pytest.mark.parametrize("before", [{"align": Align.END}, {"align": Align.FREE, "along": 0.25}, {}])
+def test_strip_that_fills_its_edge_keeps_its_place_there(desk, before):
+    desk.displays = [Display("main", Rect(0, 0, 800, 400), Rect(0, 0, 800, 400), primary=True)]
+    desk.start(**before)
+    grab = QPoint(10, 10)
+    end = desk.strip.pos() + grab + QPoint(0, -60)
+    desk.drag(grab, end)
+    desk.strip.release(QPointF(end))
+    assert desk.saved == [StripConfig(**before)]
+
+
 @pytest.mark.parametrize("along", [0, 0.1, 0.4, 0.77, 1])
 @pytest.mark.parametrize("edge", [Edge.LEFT, Edge.RIGHT, Edge.TOP, Edge.BOTTOM])
 def test_pop_ups_of_a_strip_anywhere_along_its_edge(desk, edge, along):

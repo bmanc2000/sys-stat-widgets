@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPalette, QPen, QPolygonF
+from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -75,9 +75,8 @@ def look_of(theme: Theme) -> Look:
     return Look(*map(named, names), edge, named("mark"), named("on_mark"), named("ink"), named("tint"), named("late"))
 
 
-def high_contrast_look(palette: QPalette) -> Look:
-    ink, window = palette.color(QPalette.ColorRole.WindowText), palette.color(QPalette.ColorRole.Window)
-    chosen, on_chosen = palette.color(QPalette.ColorRole.Highlight), palette.color(QPalette.ColorRole.HighlightedText)
+def high_contrast_look() -> Look:
+    window, ink, chosen, on_chosen = (QColor(*c) for c in native.system_colors())
     return Look(window, ink, ink, window, ink, chosen, on_chosen, chosen, on_chosen, ink)
 
 
@@ -160,10 +159,10 @@ class FrostedWindow(GlassWindow):
 
     def set_theme(self, theme: Theme) -> None:
         contrast = native.high_contrast()
-        if (theme, contrast) == (self.theme, self._contrast):
+        look = high_contrast_look() if contrast else look_of(theme)
+        if (theme, contrast, look) == (self.theme, self._contrast, self.look):  # one contrast theme can follow another
             return
-        self._contrast = contrast
-        self.look = high_contrast_look(QApplication.palette()) if contrast else look_of(theme)
+        self._contrast, self.look = contrast, look
         self.setStyleSheet(_style_sheet(self.look))
         self.set_appearance(theme, 1 if contrast else OPACITY, blurred=not contrast, on_top=None)
 
@@ -376,12 +375,14 @@ def paint_check(p: QPainter, box: QRectF, on: bool, fill: QColor, tick: QColor, 
 
 class CheckBox(QCheckBox):
     def __init__(self, text: str) -> None:
-        super().__init__(text)
+        super().__init__(text.replace("&", "&&"))  # or Qt would take what follows as a shortcut
+        self.words = text
+        self.setAccessibleName(text)
         self.setFont(themes.font_for(text, FONT_SIZE))
 
     @override
     def sizeHint(self) -> QSize:
-        return QSize(_BOX + _GAP + self.fontMetrics().horizontalAdvance(self.text()) + 2, _LINE)
+        return QSize(_BOX + _GAP + self.fontMetrics().horizontalAdvance(self.words) + 2, _LINE)
 
     @override
     def minimumSizeHint(self) -> QSize:
@@ -398,7 +399,7 @@ class CheckBox(QCheckBox):
             p.setOpacity(1 if self.isEnabled() else _DISABLED)
             box = QRectF(0, (self.height() - _BOX) / 2, _BOX, _BOX)
             paint_check(p, box, self.isChecked(), look.mark, look.on_mark, look.dim)
-            _write(p, self.rect().adjusted(_BOX + _GAP, 0, 0, 0), self.text(), look.ink)
+            _write(p, self.rect().adjusted(_BOX + _GAP, 0, 0, 0), self.words, look.ink)
 
 
 def _write(p: QPainter, place: QRect, text: str, color: QColor) -> None:

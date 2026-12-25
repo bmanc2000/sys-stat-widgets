@@ -101,10 +101,13 @@ def test_place_along_an_edge_means_the_same_at_another_size():
     assert placement.dock(small, Edge.RIGHT, 64, 542, Align.FREE, 0.9).y == 0  # no room at all: its top is in view
 
 
-def test_strip_without_room_to_slide_has_one_place():
-    tight = Display("tight", Rect(0, 0, 800, 542), Rect(0, 0, 800, 542))
+@pytest.mark.parametrize("room", [0, placement.MARGIN])  # what a strip that fills its edge leaves
+def test_strip_without_room_to_slide_keeps_its_place(room):
+    tight = Display("tight", Rect(0, 0, 800, 542 + room), Rect(0, 0, 800, 542 + room))
     for begin in (-100, 0, 100):
-        assert placement.settle(Target(tight, Edge.LEFT), 542, begin).align is Align.START
+        assert placement.settle(Target(tight, Edge.LEFT), 542, begin).align is Align.MIDDLE
+        for before in (Target(tight, Edge.LEFT, Align.END), Target(tight, Edge.LEFT, Align.FREE, 0.3)):
+            assert placement.settle(before, 542, begin) == before
 
 
 @pytest.mark.parametrize(

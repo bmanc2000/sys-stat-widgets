@@ -337,6 +337,8 @@ class Strip(GlassWindow):
             target = placement.Target(display, edge)
         else:
             target = placement.snap(displays, pointer.x(), pointer.y(), self._target)
+        if target.edge is not None:  # where it is now, which stays if there is no room to slide
+            target = replace(target, align=self._config.align, along=self._config.along)
         fit = self._landing_fit(target)
         if fit is None:
             return target

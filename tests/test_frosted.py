@@ -1,23 +1,29 @@
 """The glass of the settings window, and that it is still an ordinary window."""
 
+from typing import TYPE_CHECKING
+
 import pytest
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt
-from PySide6.QtGui import QColor, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from winfo.config import Theme
 from winfo.ui import frosted
-from winfo.ui.frosted import Button, CheckBox, CheckList, Choices, ComboBox, FrostedWindow, Slider, high_contrast_look
+from winfo.ui.frosted import Button, CheckBox, CheckList, Choices, ComboBox, FrostedWindow, Slider
 from winfo.win32 import glass as native
 from winfo.win32 import zorder
 from winfo.win32.messages import Event
+
+if TYPE_CHECKING:
+    from PySide6.QtGui import QColor
 
 
 @pytest.fixture
 def contrast(monkeypatch):
     on = []
     monkeypatch.setattr(native, "high_contrast", lambda: bool(on))
+    colors = native.SystemColors((0, 0, 0), (255, 255, 0), (26, 235, 255), (1, 1, 1))
+    monkeypatch.setattr(native, "system_colors", lambda: colors)
     return on
 
 
@@ -117,11 +123,37 @@ def test_high_contrast_is_solid_and_in_the_users_colours(window, contrast, qtbot
     window.noticed(Event.SETTINGS)
     qtbot.waitUntil(lambda: window.opacity == 1)
     assert not window.backing.wanted
-    palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, QColor("#000000"))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor("#ffff00"))
-    look = high_contrast_look(palette)
+    look = window.look
     assert (look.tint.name(), look.ink.name(), look.dim.name(), look.edge.name()) == ("#000000", *["#ffff00"] * 3)
+    assert (look.chosen.name(), look.on_chosen.name()) == ("#1aebff", "#010101")
+
+
+def test_another_contrast_theme(window, contrast, qtbot, monkeypatch):
+    contrast.append(1)
+    window.set_theme(window.theme)
+    # Windows' own answer: Qt's palette may not have followed yet.
+    others = native.SystemColors((255, 255, 255), (1, 2, 3), (55, 0, 110), (255, 255, 254))
+    monkeypatch.setattr(native, "system_colors", lambda: others)
+    window.noticed(Event.SETTINGS)
+    qtbot.waitUntil(lambda: window.look.ink.name() == "#010203")
+    assert "rgba(1,2,3,1.000)" in window.styleSheet()
+    contrast.clear()
+    window.set_theme(window.theme)
+    assert window.look == frosted.look_of(window.theme)
+
+
+@pytest.mark.parametrize("text", ["R&D", "&File", "A && B", "Last &"])
+def test_names_are_shown_as_they_are(qtbot, text, monkeypatch):
+    w = FrostedWindow("Test", 430)
+    qtbot.addWidget(w)
+    box = CheckBox(text)
+    QVBoxLayout(w.page).addWidget(box)
+    assert box.shortcut().isEmpty()
+    assert box.accessibleName() == text
+    written = []
+    monkeypatch.setattr(frosted, "_write", lambda _p, _place, words, _color: written.append(words))
+    w.grab()
+    assert text in written
 
 
 def test_nearly_solid_where_windows_does_not_blur(window):

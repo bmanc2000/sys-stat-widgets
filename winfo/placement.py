@@ -154,12 +154,15 @@ def settle(target: Target, length: int, begin: float) -> Target:
     """Where along its edge a strip of this length stays, if its beginning is dropped at ``begin``.
 
     Exactly there, unless that is near the start, middle or end. Kept as a part of the free length rather than in
-    pixels, so that it means the same place when the strip or the display gets another size.
+    pixels, so that it means the same place when the strip or the display gets another size. A strip that fills its
+    edge can't tell one place from another, so the target's own stays, for when there is room again.
     """
     if target.edge is None:
         return target
     work = target.display.work
     room = max(work.height - length if is_vertical(target.edge) else work.width - length, 0)
+    if room < 2 * _ATTRACTS:
+        return target
     at = min(max(begin - (work.y if is_vertical(target.edge) else work.x), 0), room)
     named = {Align.START: 0, Align.MIDDLE: room // 2, Align.END: room}
     nearest = min(named, key=lambda a: abs(named[a] - at))
