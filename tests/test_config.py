@@ -315,6 +315,21 @@ def test_half_finished_edit_is_not_applied_but_kept():
     assert copies() == [b"gpu = "]
 
 
+def test_a_conflict_is_remembered_until_the_change_is_saved():
+    settings = ConfigFile()
+    settings.save(Config(gpu="old"))
+    edit('"old"', '"hand"')
+    unsaved = settings.reload(Config(gpu="app"))
+    edit('network = ""', 'network = "later"')  # edited again before a save worked
+    unsaved = settings.reload(unsaved)
+    assert unsaved == Config(gpu="app", network="later")
+    settings.save(unsaved)
+    assert b'"hand"' in copies()[0]
+    edit('"later"', '"after"')
+    settings.save(settings.reload())
+    assert len(copies()) == 1
+
+
 def test_reload_gives_only_real_changes():
     settings = ConfigFile()
     settings.save(Config())

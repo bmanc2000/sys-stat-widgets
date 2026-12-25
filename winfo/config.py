@@ -135,6 +135,7 @@ class ConfigFile:
         self._seen: bytes | None = None
         self._base = Config()  # what ``_seen`` means
         self._understood = True  # whether ``_base`` holds everything the file says
+        self._conflict = False  # an edit by hand and a change still to be saved set the same setting differently
         self._kept: bytes | None = None  # content already copied, so that a save that fails again makes no new copy
 
     def load(self) -> Config:
@@ -179,7 +180,9 @@ class ConfigFile:
             log.warning("Not applying %s: %s", self.path, e)
             return None
         config, conflict = _merge(self._base, unsaved, edited) if unsaved else (edited, False)
-        self._remember(data, edited, understood=not problems and not conflict)
+        # A conflict lasts until the save, also when the file is read again before that works.
+        conflict = unsaved is not None and (conflict or self._conflict)
+        self._remember(data, edited, understood=not problems, conflict=conflict)
         return config
 
     def save(self, config: Config) -> Config:
@@ -210,8 +213,9 @@ class ConfigFile:
         self._remember(text, config)
         return config
 
-    def _remember(self, data: bytes | None, config: Config, *, understood: bool = True) -> None:
-        self._seen, self._base, self._understood, self.unread = data, config, understood, False
+    def _remember(self, data: bytes | None, config: Config, *, understood: bool = True, conflict: bool = False) -> None:
+        self._seen, self._base, self._conflict, self.unread = data, config, conflict, False
+        self._understood = understood and not conflict
 
     def _read(self) -> bytes | None:
         """The file's content, or ``None`` if there is no file."""
