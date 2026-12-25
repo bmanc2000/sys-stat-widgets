@@ -1,5 +1,6 @@
 """Test configuration and fixtures for winfo."""
 
+import logging
 import os
 
 import pytest
@@ -14,3 +15,14 @@ def winfo_home(tmp_path, monkeypatch):
     home = tmp_path / "winfo-home"
     monkeypatch.setenv("WINFO_HOME", str(home))
     return home
+
+
+@pytest.fixture
+def root_logger():
+    root = logging.getLogger()
+    before, level = list(root.handlers), root.level
+    yield root
+    root.setLevel(level)
+    for h in set(root.handlers) - set(before):
+        root.removeHandler(h)
+        h.close()

@@ -9,6 +9,10 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
 ]
 dependencies = ["pyside6-essentials>=6.12.1"]
+readme = "README.md"
+
+[project.gui-scripts]
+winfo = "winfo.cli_tools.launcher:main"
 
 [dependency-groups]
 dev = [

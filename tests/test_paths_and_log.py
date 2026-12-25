@@ -1,8 +1,6 @@
 import logging
 from logging.handlers import RotatingFileHandler
 
-import pytest
-
 from winfo import paths
 from winfo.log import configure_logging
 
@@ -18,17 +16,6 @@ def test_data_dir_defaults_to_localappdata(monkeypatch, tmp_path):
     monkeypatch.delenv("WINFO_HOME")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert paths.data_dir() == tmp_path / "winfo"
-
-
-@pytest.fixture
-def root_logger():
-    root = logging.getLogger()
-    before, level = list(root.handlers), root.level
-    yield root
-    root.setLevel(level)
-    for h in set(root.handlers) - set(before):
-        root.removeHandler(h)
-        h.close()
 
 
 def test_logging_adds_one_rotating_file(root_logger):

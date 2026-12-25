@@ -61,6 +61,12 @@ tasks:
     cmds:
       - "{{.UV}} run pytest"
 
+  run:
+    desc: "Start winfo from this folder"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run python -m winfo.cli_tools.launcher"
+
   build:
     desc: "Lint, test, then build the wheel into dist/"
     cmds:

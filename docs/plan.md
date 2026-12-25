@@ -28,7 +28,7 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 - [x] 8. Drag, edge highlight, docking and floating
 - [x] 9. Hover toolbar and flyouts
 - [x] 10. Calendar navigation and Google Calendar links
-- [ ] 11. Tray icon, single instance and quit
+- [x] 11. Tray icon, single instance and quit
 - [ ] Review 2
 
 ## Milestone 3: all designs and layers

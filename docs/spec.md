@@ -56,7 +56,9 @@ Google Calendar's month view. The highlight moves at midnight and after sleep.
 - **Full screen:** the strip hides while an app is full screen on its display.
 - **Glass:** transparency, blur on or off, dark or light. Text stays solid. Blur has no strength setting because
   Windows does not offer one through the method used.
-- **Tray icon:** show or hide, settings, start at login, quit.
+  Blur needs Windows 11 with transparency effects turned on; otherwise the tint is stronger instead.
+- **Tray icon:** show or hide, on top of windows (so a strip behind windows can be brought back), settings, start at
+  login, quit.
 
 ## Displays
 

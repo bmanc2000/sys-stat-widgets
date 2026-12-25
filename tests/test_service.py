@@ -1,0 +1,118 @@
+import dataclasses
+from datetime import datetime
+
+import pytest
+
+from tests import fake_pcs
+from winfo import paths
+from winfo.config import Config, Edge, StripConfig
+from winfo.sensors.sampler import Sampler
+from winfo.service import SamplerService, Settings, _until_next_second
+from winfo.win32.localtime import local_now
+
+
+@pytest.fixture
+def service(qtbot):
+    pc = fake_pcs.two_gpus()
+    s = SamplerService(Sampler(pc))
+    s.pc = pc
+    yield s
+    s.close()
+
+
+def test_first_view_comes_at_once_and_then_every_second(service, qtbot):
+    views = []
+    service.updated.connect(views.append)
+    service.start()
+    assert len(views) == 1
+    assert views[0].reading.memory is not None
+    service.start()  # already running
+    assert len(views) == 1
+    qtbot.waitUntil(lambda: len(views) == 2, timeout=1500)
+    assert views[1].reading.cpu is not None
+    assert views[1].now.microsecond < 500_000
+
+
+def test_nothing_is_sampled_while_stopped(service, qtbot):
+    views = []
+    service.updated.connect(views.append)
+    service.start()
+    service.stop()
+    assert not service.running
+    qtbot.wait(1200)
+    assert len(views) == 1
+
+
+def test_failed_sample_shows_unknown_values_and_goes_on(service, monkeypatch, caplog):
+    views = []
+    service.updated.connect(views.append)
+    service.start()
+
+    def fail():
+        raise RuntimeError("driver gone")
+
+    monkeypatch.setattr(service._sampler, "sample", fail)
+    service._tick()
+    service._tick()
+    assert views[-1].reading.memory is None
+    assert caplog.text.count("Taking a sample failed") == 1
+    assert service.running
+
+
+def test_settings_reach_the_sampler(service):
+    service.set_config(Config(gpu="Integrated", network="LAN", drives=("D",), strips=(StripConfig(second_hand=True),)))
+    views = []
+    service.updated.connect(views.append)
+    service.start()
+    assert views[0].reading.gpu.adapter.name == "Integrated"
+    assert views[0].drive_letters == ("D",)
+    assert views[0].second_hand
+
+
+@pytest.mark.parametrize(("ms", "wait"), [(0, 1060), (60, 1000), (999, 61)])
+def test_ticks_come_just_after_the_full_second(ms, wait):
+    assert _until_next_second(datetime(2026, 1, 1, 0, 0, 0, ms * 1000)) == wait  # noqa: DTZ001
+
+
+def test_local_time_is_the_pcs():
+    assert abs((local_now() - datetime.now()).total_seconds()) < 2  # noqa: DTZ005
+
+
+def test_edits_by_hand_are_applied(qtbot):
+    settings = Settings(delay_ms=20)
+    settings.save()
+    path = paths.config_path()
+    with qtbot.waitSignal(settings.changed, timeout=3000) as signal:
+        path.write_text(path.read_text(encoding="utf-8").replace('edge = "right"', 'edge = "left"'), encoding="utf-8")
+    assert signal.args[0].strips[0].edge is Edge.LEFT
+    assert settings.config == signal.args[0]
+    replacement = path.with_name("new.toml")  # how many editors save
+    replacement.write_text('gpu = "A"\n', encoding="utf-8")
+    with qtbot.waitSignal(settings.changed, timeout=3000):
+        replacement.replace(path)
+    assert settings.config.gpu == "A"
+
+
+def test_changes_in_the_app_are_saved_and_keep_edits_by_hand(qtbot):
+    settings = Settings(delay_ms=10_000)
+    settings.save()
+    path = paths.config_path()
+    path.write_text(path.read_text(encoding="utf-8").replace("blur = true", "blur = false"), encoding="utf-8")
+    seen = []
+    settings.changed.connect(seen.append)
+    settings.change_strip(StripConfig(edge=Edge.TOP))
+    assert settings.config.strips[0] == StripConfig(edge=Edge.TOP, blur=False)
+    assert seen == [settings.config]
+    assert Settings().config == settings.config
+
+
+def test_failed_save_keeps_the_change_until_the_end(qtbot, monkeypatch, caplog):
+    settings = Settings()
+
+    def fail(_config):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(settings._file, "save", fail)
+    settings.change_strip(dataclasses.replace(StripConfig(), edge=Edge.TOP))
+    assert settings.config.strips[0].edge is Edge.TOP
+    assert "Could not save" in caplog.text
