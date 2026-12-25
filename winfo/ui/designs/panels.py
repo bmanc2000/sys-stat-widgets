@@ -6,8 +6,10 @@ The mockup shows one PC. Its geometry is kept exactly for that PC; the CPU and d
 import math
 from typing import TYPE_CHECKING
 
-from winfo.config import GadgetId
+from winfo.config import CLAUDE_GADGETS, GadgetId
+from winfo.config import Design as DesignId
 from winfo.ui import theme as themes
+from winfo.ui.designs import claude
 from winfo.ui.designs.base import (
     Box,
     Browsing,
@@ -52,6 +54,8 @@ class Panels:
     def draw(self, gadget: GadgetId, vertical: bool, view: View, browsing: Browsing = Browsing()) -> Drawing | None:
         if gadget is GadgetId.CALENDAR:
             return draw_compact_month(view, _WIDTH, browsing)
+        if gadget in CLAUDE_GADGETS:
+            return claude.draw(DesignId.PANELS, gadget, vertical, view)
         return _GADGETS[gadget](view, vertical)
 
     def arrange(self, drawings: Sequence[tuple[GadgetId, Drawing]], vertical: bool) -> Layout:
