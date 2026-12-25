@@ -57,6 +57,19 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 - [x] 25. Write up the results and what a Rust version would change ([performance.md](performance.md))
 - [ ] 26. User tries it with the mouse, and decides on Rust
 
+## Milestone 6: corners and richer pop-ups
+
+Look: the updated mockup. Work happens in a worktree on `feature/corners-and-popups`.
+
+- [x] 27. Mockup: corner docking, three-month calendar, graphs for CPU, GPU and network
+- [ ] 28. Docking to the start, middle or end of any edge; the way into a corner decides the direction
+- [ ] 29. Five minutes of history in memory; graphs per core, GPU and network, for 1 or 5 minutes
+- [ ] 30. Three-month calendar pop-up in every design
+- [ ] 31. Open dates in Google Calendar or Outlook, chosen from the PC's mail app or in settings
+- [ ] 32. Events of the day from Outlook on this PC, read only, without sign-in
+- [ ] Review 6
+- [ ] 33. Events from Google Calendar: waits for the user, since it needs a sign-in set up in their Google account
+
 ## Decisions
 
 - One strip per PC. Settings store strips as a list, so more can be added later.
