@@ -179,7 +179,7 @@ class App(QObject):
         # Imported after the single-instance check, so a launch that only asks the first to show skips them.
         from winfo.sensors.sampler import Sampler
         from winfo.sensors.source import WindowsSource
-        from winfo.service import CalendarService, GoogleAccount, SamplerService, Settings
+        from winfo.service import CalendarLink, CalendarService, GoogleAccount, SamplerService, Settings
         from winfo.ui.controller import StripController
         from winfo.ui.tray import Tray
         from winfo.win32 import zorder
@@ -200,6 +200,7 @@ class App(QObject):
         self.service = SamplerService(Sampler(WindowsSource()), parent=self)
         self.calendar = CalendarService(open_url, parent=self)
         self.google = GoogleAccount(self.calendar, open_url, parent=self)
+        self.link = CalendarLink(self.calendar, parent=self)
         self.appbar = AppBar(paths.reserved_space_path())
         self.appbar.recover()
         atexit.register(self.appbar.release)  # in case the app ends without closing its windows
@@ -214,6 +215,7 @@ class App(QObject):
         self.service.updated.connect(lambda _view: self._look_for_full_screen())
         self.calendar.changed.connect(self.controller.events_changed)
         self.google.changed.connect(self._inform_settings_window)
+        self.link.changed.connect(self._inform_settings_window)
         self.controller.config_changed.connect(self.settings.change_strip)
         self.controller.settings_requested.connect(self.open_settings)
         self.controller.strip.desktop_event.connect(self._desktop_event)
@@ -324,6 +326,9 @@ class App(QObject):
             card.canceled.connect(self.google.cancel)
             card.disconnected.connect(self.google.sign_out)
             card.calendar_toggled.connect(self.google.choose_calendar)
+            window.link.added.connect(self.link.add)
+            window.link.canceled.connect(self.link.cancel)
+            window.link.removed.connect(self.link.remove)
             window.set_config(self.settings.config)
         window = self.settings_window
         window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
@@ -358,6 +363,7 @@ class App(QObject):
                 outlooks=self.calendar.outlooks,
                 events_refused=self.calendar.refused,
                 google=self.google.status(),
+                link=self.link.status(),
             )
         )
 
@@ -380,6 +386,7 @@ class App(QObject):
         self.service.close()
         self.controller.close()
         self.google.close()
+        self.link.close()
         self.calendar.close()
         self.tray.hide()
         self.appbar.release()

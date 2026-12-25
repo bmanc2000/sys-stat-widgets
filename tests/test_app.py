@@ -92,6 +92,20 @@ def test_google_is_connected_from_the_settings(app, tmp_path):
     assert card.main.text() == "Connect Google Calendar"
 
 
+def test_calendar_link_is_added_from_the_settings(app, monkeypatch):
+    app.open_settings()
+    card = app.settings_window.link
+    card.field.setText("http://example.com/calendar.ics")
+    card.add_button.click()
+    assert "https://" in card.problem.text()
+    monkeypatch.setattr("winfo.service.threading.Thread.start", lambda _self: None)  # so that nothing is asked
+    card.field.setText("https://example.com/calendar.ics")
+    card.add_button.click()
+    assert not card.cancel_button.isHidden()
+    card.cancel_button.click()
+    assert not card.add_button.isHidden()
+
+
 def test_settings_say_what_is_missing(app, monkeypatch):
     app.open_settings()
     app.service._sampler._source.gpu_list = []
