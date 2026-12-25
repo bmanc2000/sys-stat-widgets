@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from winfo import placement
 from winfo.config import OPACITY_RANGE, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.ui.designs import get_design
+from winfo.ui.painting import painting
 from winfo.ui.toolbar import LAYER_NAMES
 from winfo.view import MAX_DRIVES
 
@@ -438,11 +439,11 @@ class _Bar(QWidget):
 
     @override
     def paintEvent(self, _event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(self.palette().color(QPalette.ColorRole.Accent))
-        p.drawRoundedRect(QRectF(0, self.height() / 2 - 5, self.width() * self._part, 10), 3, 3)
+        with painting(self) as p:
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(self.palette().color(QPalette.ColorRole.Accent))
+            p.drawRoundedRect(QRectF(0, self.height() / 2 - 5, self.width() * self._part, 10), 3, 3)
 
 
 def _note(text: str) -> QLabel:

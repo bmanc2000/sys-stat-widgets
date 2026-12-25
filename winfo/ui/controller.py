@@ -51,7 +51,7 @@ class StripController(QObject):
         super().__init__(parent)
         self._displays = displays
         self._open_url = open_url
-        self._config = StripConfig()
+        self._config: StripConfig | None = None
         self._view: View | None = None
         self._gadget: GadgetId | None = None  # the one the flyout is about
         self.strip = Strip(displays, appbar)
@@ -67,12 +67,14 @@ class StripController(QObject):
         self.strip.wheel_turned.connect(self._wheel_turned)
         self.strip.drag_started.connect(self._drag_started)
         self.strip.dropped.connect(self._change)
+        self.strip.drag_cancelled.connect(self.hide_extras)
         self.toolbar.entered.connect(self._toolbar_timer.stop)
         self.toolbar.left.connect(self._left)
         self.toolbar.clicked.connect(self._button_clicked)
         self.toolbar.grip_pressed.connect(self.strip.press)
         self.toolbar.grip_moved.connect(self.strip.drag)
         self.toolbar.grip_released.connect(self._grip_released)
+        self.toolbar.grip_lost.connect(self.strip.mouse_lost)
         self.flyout.entered.connect(self._flyout_timer.stop)
         self.flyout.left.connect(self._left)
         self.flyout.day_clicked.connect(self._open_day)
@@ -103,7 +105,13 @@ class StripController(QObject):
 
     def _displays_changed(self, *_) -> None:
         # Not at once: Windows reports one change in several steps, and Qt's list of displays is updated in between.
-        QTimer.singleShot(0, self, self.strip.refit)
+        QTimer.singleShot(0, self, self._place_again)
+
+    def _place_again(self) -> None:
+        before = self.strip.geometry()
+        self.strip.refit()
+        if self.strip.geometry() != before:
+            self.hide_extras()  # they are beside the old place
 
     @property
     def view(self) -> View | None:
@@ -118,6 +126,8 @@ class StripController(QObject):
         return display.identity, place.x - display.area.x, place.y - display.area.y
 
     def set_config(self, config: StripConfig) -> None:
+        if config == self._config:  # such as a change made here, on its way back from being saved
+            return
         self._config = config
         self.strip.set_config(config)
         self.toolbar.set_appearance(config.theme, theme.TOOLBAR_OPACITY, config.blur)

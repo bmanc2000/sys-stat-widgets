@@ -4,12 +4,12 @@ from datetime import date
 from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtGui import QPainter
 
 from winfo.month import Month
 from winfo.ui import theme as themes
 from winfo.ui.designs.base import Box, Drawing, Shape, Spot, Text, baseline, paint
 from winfo.ui.glass import GlassWindow
+from winfo.ui.painting import painting
 from winfo.win32.glass import Shape as Pane
 
 if TYPE_CHECKING:
@@ -37,6 +37,7 @@ class Flyout(GlassWindow):
         self._today = date.min
         self._under_pointer: Spot | None = None
         self._turned = 0
+        self._second_click = False
 
     def show_details(self, details: Details) -> None:
         self.month = None
@@ -79,9 +80,9 @@ class Flyout(GlassWindow):
 
     @override
     def paintEvent(self, _event) -> None:
-        p = QPainter(self)
-        self.paint_glass(p)
-        paint(p, self.drawing.shapes, self.theme)
+        with painting(self) as p:
+            self.paint_glass(p)
+            paint(p, self.drawing.shapes, self.theme)
 
     @override
     def enterEvent(self, _event) -> None:
@@ -97,13 +98,22 @@ class Flyout(GlassWindow):
         self._point_at(e.position())
 
     @override
+    def mousePressEvent(self, _event: QMouseEvent) -> None:
+        self._second_click = False
+
+    @override
+    def mouseDoubleClickEvent(self, _event: QMouseEvent) -> None:
+        self._second_click = True
+
+    @override
     def mouseReleaseEvent(self, e: QMouseEvent) -> None:
         self._point_at(e.position())
         if e.button() != Qt.MouseButton.LeftButton or self._under_pointer is None:
             return
         action = self._under_pointer.action
         if isinstance(action, date):
-            self.day_clicked.emit(action)
+            if not self._second_click:  # a double-click opens one page; on an arrow it turns two months
+                self.day_clicked.emit(action)
         else:
             self.turn(action)
 

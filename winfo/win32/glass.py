@@ -54,6 +54,7 @@ class Glass:
             return True
         if not available():
             return False
+        self._nudged = False  # a new window is at full opacity
         try:
             shared = _shared()
             self.hwnd = _create_window()
@@ -77,12 +78,18 @@ class Glass:
         try:
             while len(self._panes) > len(wanted):
                 pane = self._panes.pop()
-                self._children.call(11, (c_void_p,), pane.visual.pointer)
-                pane.release()
+                try:
+                    self._children.call(11, (c_void_p,), pane.visual.pointer)
+                finally:
+                    pane.release()
             while len(self._panes) < len(wanted):
                 pane = _Pane(_shared(), self._brush)
+                try:
+                    self._children.call(9, (c_void_p,), pane.visual.pointer)
+                except OSError:
+                    pane.release()
+                    raise
                 self._panes.append(pane)
-                self._children.call(9, (c_void_p,), pane.visual.pointer)
             for pane, shape in zip(self._panes, wanted, strict=True):
                 pane.place(shape)
         except OSError as e:
@@ -198,10 +205,20 @@ class _Pane:
     """A blurred visual with a rounded clip."""
 
     def __init__(self, shared: _Shared, brush: _Com) -> None:
+        self._owned: list[_Com] = []
+        try:
+            self._make(shared, brush)
+        except OSError:
+            self.release()
+            raise
+
+    def _make(self, shared: _Shared, brush: _Com) -> None:
         with shared.compositor.out(22) as sprite:
             sprite.call(7, (c_void_p,), brush.pointer)
             self.visual = sprite.query(_IVISUAL)
+        self._owned.append(self.visual)
         self._geometry = shared.compositor5.out(20)
+        self._owned.append(self._geometry)
         with (
             self._geometry.query(_ICOMPOSITION_GEOMETRY) as geometry,
             shared.compositor6.out(7, (c_void_p,), geometry.pointer) as rounded,
@@ -218,8 +235,8 @@ class _Pane:
         self._geometry.call(11, (_Vector2,), _Vector2(s.width, s.height))
 
     def release(self) -> None:
-        self._geometry.release()
-        self.visual.release()
+        while self._owned:
+            self._owned.pop().release()
 
 
 def _backdrop_brush(shared: _Shared, saturation: float) -> _Com:

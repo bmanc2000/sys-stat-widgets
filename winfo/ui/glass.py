@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
 _RENEW_MS = 500  # an unlock or display change comes as a burst of messages
 _REFRESH_MS = 400
+_MOUSE_LOST_MS = 50
 
 
 class Backing:
@@ -86,12 +87,10 @@ class Backing:
         pixels = self.scale * self._window.devicePixelRatioF()
         shapes = tuple(Shape(*(v * pixels for v in pane)) for pane in self.panes)
         if shapes != self._shapes:
-            self._shapes = shapes
-            self._glass.set_shapes(shapes)
+            self._shapes = shapes if self._glass.set_shapes(shapes) else None
         rect = native.window_rect(hwnd)
         if rect is not None and rect != self._rect:
-            self._rect = rect
-            self._glass.move(*rect)
+            self._rect = rect if self._glass.move(*rect) else None
         self.restack()  # before it shows
         if not self._showing:
             self._showing = self._glass.show()
@@ -150,6 +149,8 @@ class Backing:
 class GlassWindow(QWidget):
     """A frameless window without a taskbar entry that never takes the keyboard focus."""
 
+    watches_display = False  # whether it wants to know when the display goes off or on
+
     def __init__(self, title: str, shadow: bool = False) -> None:
         super().__init__()
         self.shadow = Shadow() if shadow else None
@@ -169,6 +170,7 @@ class GlassWindow(QWidget):
         self.opacity = 1.0
         self.backing = Backing(self)
         self._session_watched = 0  # the handle Windows reports locking and unlocking to
+        self._display_watch = 0
         self._renew_timer = QTimer(self)
         self._renew_timer.setSingleShot(True)
         self._renew_timer.setInterval(_RENEW_MS)
@@ -228,13 +230,15 @@ class GlassWindow(QWidget):
     def event(self, e: QEvent) -> bool:
         handled = super().event(e)
         if e.type() in _FOLLOWED:
-            self._watch_session()
+            if self.isVisible():  # not when hidden by closing: that has just ended the watch
+                self._watch_session()
             self.follow()
         return handled
 
     @override
     def nativeEvent(self, event_type, message):
-        match messages.read_event(int(message)):
+        event = messages.read_event(int(message))
+        match event:
             case Event.STACKED:
                 self.backing.restack()
                 if self.shadow is not None and self.shadow.isVisible():
@@ -243,9 +247,24 @@ class GlassWindow(QWidget):
                 self.backing.settings_changed()
             case Event.SPACE:
                 self.space_changed()
-            case Event.RENEW:
+            case Event.RENEW | Event.UNLOCKED | Event.AWAKE:
                 self._renew_timer.start()
+            case Event.MOUSE_LOST:
+                # A little later, when the release of the button that usually causes this has been handled.
+                QTimer.singleShot(_MOUSE_LOST_MS, self, self._check_mouse)
+        if event is not None:
+            self.noticed(event)
         return False, 0
+
+    def noticed(self, event: Event) -> None:
+        """Windows told this window about something. Called while Windows waits, so be quick."""
+
+    def _check_mouse(self) -> None:
+        if not messages.has_mouse():
+            self.mouse_lost()
+
+    def mouse_lost(self) -> None:
+        """The mouse went elsewhere, such as to the lock screen, so the release of a button was perhaps never seen."""
 
     def space_changed(self) -> None:
         """The taskbar or another window that reserves space moved. Only sent to a window that does so itself."""
@@ -255,6 +274,9 @@ class GlassWindow(QWidget):
         if hwnd and hwnd != self._session_watched:
             messages.watch_session(hwnd)
             self._session_watched = hwnd
+            if self.watches_display:
+                messages.unwatch_display(self._display_watch)
+                self._display_watch = messages.watch_display(hwnd)
 
     @override
     def closeEvent(self, e) -> None:
@@ -262,6 +284,8 @@ class GlassWindow(QWidget):
         if self._session_watched:
             messages.watch_session(self._session_watched, on=False)
             self._session_watched = 0
+            messages.unwatch_display(self._display_watch)
+            self._display_watch = 0
         self.backing.close()
         if self.shadow is not None:
             self.shadow.close()

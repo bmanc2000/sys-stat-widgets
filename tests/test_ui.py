@@ -17,6 +17,7 @@ from winfo.ui import toolbar
 from winfo.ui.controller import StripController
 from winfo.ui.designs.base import Browsing
 from winfo.ui.displays import current_displays
+from winfo.win32.messages import Event
 
 MAIN = Display("main", Rect(0, 0, 1600, 900), Rect(0, 0, 1600, 860), primary=True)
 SECOND = Display("second", Rect(1600, 0, 1200, 800), Rect(1600, 0, 1200, 800))
@@ -214,6 +215,163 @@ def test_readings_during_a_drag_do_not_move_the_strip(desk):
     assert desk.strip.height() == 542 - 86 - 13
 
 
+def picture(strip):
+    image = QImage(strip.size(), QImage.Format.Format_ARGB32)
+    image.fill(0)
+    strip.render(image, QPoint(), strip.rect(), strip.RenderFlag(0))
+    return image
+
+
+def test_gadget_that_disappears_during_a_drag_is_painted_until_the_drop(desk, caplog):
+    desk.start()
+    desk.drag(QPoint(30, 30), QPoint(700, 300))
+    for config in ({}, {"design": Design.PANELS}, {"hidden": (GadgetId.CPU,)}):
+        desk.controller.set_config(StripConfig(**config))
+        desk.controller.show_view(make_view(drives=0, now=NOW.replace(minute=30)))
+        assert set(desk.strip._drawings) == set(GadgetId)
+        picture(desk.strip)
+    assert "failed" not in caplog.text
+
+
+def test_failure_while_painting_is_logged_once_and_ends_the_painter(desk, caplog):
+    desk.start()
+    kept = desk.strip._drawings.pop(GadgetId.CPU)
+    picture(desk.strip)
+    picture(desk.strip)
+    assert caplog.text.count("Painting Strip failed") == 1
+    desk.strip._drawings[GadgetId.CPU] = kept
+    picture(desk.strip)
+    del desk.strip._drawings[GadgetId.CPU]
+    picture(desk.strip)
+    assert caplog.text.count("Painting Strip failed") == 2
+
+
+@pytest.mark.parametrize("event", [Event.MOUSE_LOST, Event.LOCKED])
+def test_drag_ends_when_the_mouse_goes_elsewhere(desk, qtbot, monkeypatch, event):
+    monkeypatch.setattr("winfo.ui.glass.messages.has_mouse", lambda: False)
+    monkeypatch.setattr("winfo.ui.glass.messages.read_event", lambda _m: event)
+    desk.start()
+    before = desk.strip.pos()
+    desk.controller.show_toolbar()
+    desk.drag(QPoint(30, 30), QPoint(700, 300))
+    desk.strip.nativeEvent(b"", 0)
+    qtbot.waitUntil(lambda: not desk.strip.dragging, timeout=1000)
+    assert desk.strip.pos() == before
+    assert not desk.controller.toolbar.isVisible()  # it was transparent, and would have stayed so
+    assert desk.saved == []
+
+
+def test_drag_goes_on_while_a_window_has_the_mouse(desk, qtbot, monkeypatch):
+    monkeypatch.setattr("winfo.ui.glass.messages.has_mouse", lambda: True)
+    monkeypatch.setattr("winfo.ui.glass.messages.read_event", lambda _m: Event.MOUSE_LOST)
+    desk.start()
+    desk.drag(QPoint(30, 30), QPoint(700, 300))
+    desk.strip.nativeEvent(b"", 0)
+    qtbot.wait(120)
+    assert desk.strip.dragging
+
+
+def test_grip_that_loses_the_mouse_ends_the_drag(desk):
+    desk.start()
+    desk.controller.show_toolbar()
+    bar = desk.controller.toolbar
+    bar._pressed = toolbar.GRIP
+    bar.grip_pressed.emit(QPointF(bar.pos()))
+    bar.grip_moved.emit(QPointF(700, 300))
+    bar.mouse_lost()
+    assert not desk.strip.dragging
+    assert not bar.isVisible()
+
+
+def test_hiding_during_a_drag_ends_it(desk):
+    desk.start()
+    before = desk.strip.pos()
+    desk.drag(QPoint(30, 30), QPoint(5, 300))
+    desk.controller.set_visible(False)
+    assert not desk.strip.guide.isVisible()
+    desk.controller.set_visible(True)
+    assert desk.strip.pos() == before
+
+
+@pytest.mark.parametrize("grabbed", [QPoint(700, 30), QPoint(20, 30)])
+def test_horizontal_strip_dropped_to_float_stays_under_the_pointer(desk, grabbed):
+    desk.start(edge=Edge.TOP)
+    pointer = QPoint(800, 450)
+    desk.drag(grabbed, pointer)
+    desk.strip.release(QPointF(pointer))
+    assert desk.strip.size().toTuple() == (64, 542)
+    assert desk.strip.geometry().contains(pointer)
+
+
+def test_dropping_at_the_same_edge_puts_it_back(desk):
+    desk.start(display="main")
+    before = desk.strip.pos()
+    desk.drag(QPoint(30, 30), QPoint(1590, 700))
+    desk.strip.release(QPointF(1590, 700))
+    assert desk.strip.pos() == before
+
+
+def test_strip_that_windows_resized_is_put_back(desk, qtbot):
+    """Moving to a display with other scaling makes Windows resize it once more."""
+    desk.start()
+    before = desk.strip.geometry()
+    desk.strip.resize(96, 813)
+    qtbot.waitUntil(lambda: desk.strip.geometry() == before, timeout=1000)
+    refits = []
+    desk.strip.refit = lambda: refits.append(1)
+    for i in range(10):  # and if Windows insists, that is the end of it
+        desk.strip.resize(100 + i, 813)
+        qtbot.wait(2)
+    assert len(refits) <= 3
+
+
+@pytest.mark.parametrize("design", Design)
+@pytest.mark.parametrize("edge", [Edge.LEFT, Edge.TOP])
+@pytest.mark.parametrize("length", [300, 480, 600, 720, 960, 1200])
+@pytest.mark.parametrize("pixels", [1, 1.25, 1.5, 2])
+def test_strip_fits_every_display(desk, design, edge, length, pixels):
+    area = Rect(-2000, -300, length, length)
+    desk.displays = [MAIN, Display("other", area, area, pixels=pixels)]
+    desk.start(design=design, edge=edge, display="other")
+    g, strip = desk.strip.geometry(), desk.strip
+    assert area.x <= g.x()
+    assert area.y <= g.y()
+    assert g.x() + g.width() <= area.right
+    assert g.y() + g.height() <= area.bottom
+    assert strip.scale >= 0.75
+    if strip.left_out:
+        assert strip.left_out == tuple(GadgetId)[-len(strip.left_out) :]
+        assert strip.scale < 1 or len(strip.left_out) > 0
+    else:
+        assert len(strip.layout_.places) == 7
+    picture(strip)
+
+
+def test_toolbar_and_flyout_go_when_the_strip_moves_to_another_display(desk, qtbot):
+    desk.start(display="second")
+    desk.strip.pointed_at.emit(GadgetId.CPU)
+    desk.controller._displays_changed()
+    qtbot.wait(20)
+    assert desk.controller.flyout.isVisible()  # nothing changed for the strip
+    desk.displays = [MAIN]
+    desk.controller._displays_changed()
+    qtbot.waitUntil(lambda: not desk.controller.flyout.isVisible(), timeout=1000)
+    assert not desk.controller.toolbar.isVisible()
+    assert desk.strip.x() == 1600 - 64
+
+
+def test_display_that_goes_during_a_drag(desk, qtbot):
+    desk.start(display="second")
+    desk.drag(QPoint(30, 30), QPoint(2000, 300))
+    desk.displays = [MAIN]
+    desk.controller._displays_changed()
+    qtbot.wait(20)
+    assert desk.strip.dragging
+    desk.strip.release(QPointF(2000, 300))
+    assert desk.saved[-1].display == "main"
+    assert desk.strip.x() + desk.strip.width() <= 1600
+
+
 def test_dragging_with_the_mouse_and_with_the_grip(desk, qtbot):
     desk.start()
     qtbot.mousePress(desk.strip, Qt.MouseButton.LeftButton, pos=QPoint(30, 30))
@@ -360,6 +518,15 @@ def test_clicking_a_day_opens_it(desk, qtbot, month):
     assert desk.opened == ["https://calendar.google.com/calendar/r/day/2027/1/9"]
 
 
+def test_double_click_in_the_flyout_opens_one_page(desk, qtbot, month):
+    spot = next(s for s in month.spots if s.action == date(2026, 12, 9))
+    at = QPoint(round(spot.x + 5), round(spot.y + 5))
+    qtbot.mouseClick(month, Qt.MouseButton.LeftButton, pos=at)
+    qtbot.mouseDClick(month, Qt.MouseButton.LeftButton, pos=at)
+    qtbot.mouseRelease(month, Qt.MouseButton.LeftButton, pos=at)
+    assert len(desk.opened) == 1
+
+
 def test_clicking_the_compact_month_opens_the_month(desk, qtbot):
     desk.start()
     qtbot.mouseClick(desk.strip, Qt.MouseButton.LeftButton, pos=desk.middle(GadgetId.CALENDAR))
@@ -438,6 +605,42 @@ def test_arrows_and_mark_go_when_the_pointer_leaves(desk, in_place):
     QApplication.sendEvent(in_place, QEvent(QEvent.Type.Leave))
     assert in_place.browsing == Browsing()
     assert in_place.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+
+def test_double_click_on_a_day_opens_it_once_and_on_an_arrow_turns_twice(desk, in_place, qtbot):
+    left = Qt.MouseButton.LeftButton
+
+    def double_click(widget, at):
+        qtbot.mouseClick(widget, left, pos=at)
+        qtbot.mouseDClick(widget, left, pos=at)
+        qtbot.mouseRelease(widget, left, pos=at)
+
+    double_click(in_place, spot_at(in_place, date(2026, 12, 9)))
+    assert len(desk.opened) == 1
+    double_click(in_place, spot_at(in_place, 1))
+    assert shown_title(in_place) == "Feb 2027"
+    qtbot.mouseClick(in_place, left, pos=spot_at(in_place, date(2027, 2, 9)))
+    assert len(desk.opened) == 2
+
+
+def test_another_month_does_not_stay_for_ever(desk, in_place, qtbot):
+    in_place._browsed_timer.setInterval(30)
+    hover(in_place, spot_at(in_place, 1))
+    in_place.turn(3)
+    QApplication.sendEvent(in_place, QEvent(QEvent.Type.Leave))
+    assert in_place.browsing.month is not None
+    hover(in_place, spot_at(in_place, 1))
+    qtbot.wait(60)
+    assert in_place.browsing.month is not None  # still in use
+    QApplication.sendEvent(in_place, QEvent(QEvent.Type.Leave))
+    qtbot.waitUntil(lambda: in_place.browsing.month is None, timeout=1000)
+    in_place.turn(3)
+    desk.controller.set_visible(False)
+    assert in_place.browsing.month is None
+    desk.controller.set_visible(True)
+    in_place.turn(3)
+    desk.controller.set_config(StripConfig(design=Design.SLIVER))
+    assert in_place.browsing.month is None
 
 
 def test_dragging_by_the_calendar_opens_nothing(desk, in_place, qtbot):

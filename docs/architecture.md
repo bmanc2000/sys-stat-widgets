@@ -30,13 +30,15 @@ winfo/
   view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
   win32/
     glass.py        blurred panes behind a window
-    messages.py     lock, sleep, display and settings messages
+    messages.py     lock, sleep, display, taskbar and settings messages; whether anybody can see the desktop
     localtime.py    the PC's local time
     appbar.py       reserve and release screen space
     zorder.py       on top, behind, full-screen detection
+    monitors.py     which output a display is connected to
   ui/
     glass.py        GlassWindow: base of strip, toolbar and flyout; keeps the glass beneath its window
     shadow.py       soft shadow of toolbar and flyout
+    painting.py     a painter that always ends and logs what went wrong
     strip.py        the window: layout, drag
     controller.py   strip, toolbar and flyout together: hover, layer, links
     displays.py     Qt's screens as placement displays
@@ -56,7 +58,13 @@ Everything outside `ui/`, `service.py` and `cli_tools/` is Qt-free, so it can be
 Timer -> `Sampler.sample()` -> `Reading` -> `History` -> `View` -> the strip repaints only gadgets whose drawing changed.
 
 The timer is aimed at just after each full second, so the clock is right. The time comes from `GetLocalTime`, which follows
-time zone changes while the app runs. The timer stops while the strip is hidden.
+time zone changes while the app runs. The timer stops while the strip is hidden, the PC is locked or asleep, or the
+display is off (`WM_WTSSESSION_CHANGE`, `WM_POWERBROADCAST` with `GUID_CONSOLE_DISPLAY_STATE`). On return it takes a sample
+at once. Should Windows' message about the return be missed, the pointer on the strip counts as one. In a remote session the
+state of this PC's own display is ignored.
+
+A reading that fails is logged once and unknown for that sample. The others go on, and drives stay listed, so the strip keeps
+its size.
 
 Sampling runs on the UI thread at first. Measured on the current PC (32 threads, about 1000 GPU Engine instances), 40
 full samples one second apart: 3.3 ms on average, 4.6 ms at most, and 1.6 ms of processor time each. Opening the query
@@ -162,16 +170,31 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py docs
 
 - `placement.py` takes display rectangles, scaling, edge and strip length, and returns a rectangle. No Windows calls, so
   every multi-display arrangement can be tested, including negative coordinates and mixed scaling.
-- Displays are identified by manufacturer, model and serial number, falling back to device name.
+- Displays are identified by manufacturer, model and serial number. Without a serial number the output is added: the
+  monitor's device path from `EnumDisplayDevicesW`, because `QScreen.name()` is the same for two displays that are alike.
+  The name does not depend on what else is connected. If the exact name is not there, a display of the same name at another
+  output is taken.
+- **Layout and drawings** are replaced together, by `refit` only. While the strip is dragged they stay, and gadgets that come,
+  go or change size wait for the drop. A drag also ends when the window loses the mouse, such as by Win+L.
+- When a window arrives on a display with other scaling, Windows can resize it once more. The strip checks its place after
+  every move and resize, and corrects it up to three times. Not tested live: only one display was available.
+- **Full-screen apps.** With every sample, and once a second while hidden, the windows are gone through from front to back
+  (0.05 ms). The frontmost ordinary window on the strip's display decides: borderless and as large as the display hides the
+  strip. Windows' own windows, click-through overlays and small windows that stay on top are passed over. Reserved space is
+  kept meanwhile, so other windows don't move. The log says which kind of window it was.
 - *Reserve space* registers the strip as an app bar (`win32/appbar.py`, `SHAppBarMessage`), which also places it correctly
   beside the taskbar and other app bars. It is released on quit, hiding, layer change and undocking; while the strip is
   dragged the space stays until it is dropped. Windows is only told of real changes, so its own message about a new work
   area causes no loop. The strip counts its own space as free, because Windows takes it out of the work area.
 - After a crash: the window's number is in `reserved-space.txt` while it holds space. At the next start that space is given
   back if the window no longer exists. In a test with a killed process Windows 11 had already done so within 0.3 s.
+- When Explorer starts again it has forgotten who reserves space. Its message `TaskbarCreated` makes the strip reserve again;
+  Qt puts the tray icon back by itself.
+- After space is given back Qt's work area is the old one for a moment. Until it changes, the strip counts the space as free,
+  so it stays where it is.
 - Tested live on all four edges of one display at 100%: the work area shrank by exactly 64 px each time, above the taskbar
   at the bottom, and was the same as before afterwards. Not tested live: other scalings and several displays.
-- Display changes, scaling changes and Explorer restarts all trigger placement again.
+- Display changes and scaling changes trigger placement again.
 
 ## Settings
 
@@ -182,10 +205,12 @@ half a second. The file is watched, so edits by hand apply at once.
 `ui/settings.py` is an ordinary window with a `Config` of its own that it shows and sends on after every change. The app
 applies it at once and saves it 0.4 s after the last one, because the transparency slider changes many times a second.
 
-Nothing the user wrote is lost on a save. The file is read again first: settings edited by hand since then are kept,
-unless the app changes the same one. If anything in the file was not used (locked at startup, a typo, an unknown or rejected
-setting, the same setting changed twice), it is first copied to `config.kept-<time>.toml`. A file that can't be read is
-never replaced.
+No setting the user wrote is lost on a save. The file is read again first, and once more just before it is replaced:
+settings edited by hand since then are kept, unless the app changes the same one. If any setting in the file was not used as
+written (locked at startup, a typo, an unknown, rejected or out-of-range value, the same setting changed twice), the file is
+first copied to `config.kept-<time>.toml`. Comments are not kept and do not cause a copy; the first lines of the file say so.
+A file that can't be read is never replaced. While it can't be, it is tried again every 5 seconds. A change that could not be
+saved is kept in memory, joined with later edits by hand, and saved with the next change or at the end.
 
 ## Testing
 

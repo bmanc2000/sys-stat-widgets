@@ -81,10 +81,14 @@ def read(message, wparam=0, lparam=0):
         (messages.APP_BAR, 1, Event.SPACE),
         (messages.APP_BAR, 2, None),  # an app went full screen
         (0x007E, 32, Event.RENEW),
-        (0x0218, 0x12, Event.RENEW),
-        (0x0218, 0x04, None),  # going to sleep
-        (0x02B1, 0x8, Event.RENEW),
-        (0x02B1, 0x7, None),  # locking
+        (0x0218, 0x12, Event.AWAKE),
+        (0x0218, 0x04, Event.SLEEP),
+        (0x0218, 0x0A, None),  # battery
+        (0x02B1, 0x8, Event.UNLOCKED),
+        (0x02B1, 0x7, Event.LOCKED),
+        (0x02B1, 0x5, None),  # logging on
+        (0x0215, 0, Event.MOUSE_LOST),
+        (messages._taskbar_created(), 0, Event.TASKBAR),
         (0x0200, 0, None),  # mouse
     ],
 )
@@ -106,6 +110,7 @@ class FakeGlass:
     """Stands in for ``win32.glass.Glass`` and keeps what it was asked."""
 
     allowed = True
+    works = True
 
     def __init__(self):
         self.hwnd = 0
@@ -141,9 +146,11 @@ class FakeGlass:
 
     def set_shapes(self, shapes):
         self.calls.append(("shapes", *shapes))
+        return self.works
 
     def move(self, *rect):
         self.calls.append(("move", *rect))
+        return self.works
 
 
 @pytest.fixture
@@ -337,3 +344,96 @@ def test_shadow_lets_clicks_through_and_fades_out(shadowed):
     assert middle == pytest.approx(0.4 * 0.8, abs=0.01)
     assert edge == pytest.approx(middle / 2, abs=0.01)
     assert image.pixelColor(0, 0).alpha() == 0
+
+
+# --- after Review 2 ---------------------------------------------------------------------------
+
+
+def test_what_windows_refused_is_tried_again(window, monkeypatch):
+    monkeypatch.setattr(FakeGlass, "works", False)
+    window.show()
+    calls = window.backing._glass.calls
+    monkeypatch.setattr(FakeGlass, "works", True)
+    calls.clear()
+    window.backing.follow()
+    assert [c[0] for c in calls] == ["shapes", "move"]
+    calls.clear()
+    window.backing.follow()
+    assert calls == []
+
+
+class FakeCom:
+    """Counts references, and fails when it gets to one particular call."""
+
+    alive = 0
+    fail_at = None
+    calls = 0
+
+    def __init__(self):
+        FakeCom.alive += 1
+        self.pointer = 1
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.release()
+
+    def release(self):
+        FakeCom.alive -= 1
+
+    def _count(self):
+        FakeCom.calls += 1
+        if FakeCom.calls == FakeCom.fail_at:
+            raise OSError("device lost")
+
+    def call(self, *_):
+        self._count()
+
+    def out(self, *_):
+        self._count()
+        return FakeCom()
+
+    query = out
+
+
+def test_nothing_leaks_wherever_making_a_pane_fails(monkeypatch):
+    names = ("compositor", "compositor3", "compositor5", "compositor6", "desktop")
+    shared = type("Shared", (), {name: FakeCom() for name in names})()
+    monkeypatch.setattr(glass, "_shared", lambda: shared)
+    failed = 0
+    for fail_at in range(1, 60):
+        g = glass.Glass()
+        g.hwnd, g._children, g._brush = 1, FakeCom(), FakeCom()
+        FakeCom.calls, FakeCom.fail_at = 0, None
+        before = FakeCom.alive
+        FakeCom.fail_at = fail_at
+        done = g.set_shapes([Shape(0, 0, 9, 9), Shape(0, 9, 9, 9)])
+        failed += not done
+        assert FakeCom.alive - before == 2 * len(g._panes)
+        FakeCom.fail_at = None
+        assert g.set_shapes([Shape(0, 0, 9, 9)] * 2)  # and the next try is complete
+        assert FakeCom.alive - before == 4
+        FakeCom.calls, FakeCom.fail_at = 0, 1
+        assert not g.set_shapes([Shape(0, 0, 9, 9)])
+        assert FakeCom.alive - before == 2
+        FakeCom.fail_at = None
+    assert 10 < failed < 59
+
+
+def test_closing_ends_the_watch_for_good(qtbot, layers, monkeypatch):
+    watched = []
+    monkeypatch.setattr(ui_glass.messages, "watch_session", lambda hwnd, on=True: watched.append(on))
+    monkeypatch.setattr(ui_glass.messages, "watch_display", lambda _hwnd: 9)
+    monkeypatch.setattr(ui_glass.messages, "unwatch_display", lambda h: h and watched.append(h))
+
+    class Watching(GlassWindow):
+        watches_display = True
+
+    w = Watching("test")
+    qtbot.addWidget(w)
+    w.show()
+    w.close()
+    assert watched == [True, False, 9]
+    w.show()
+    assert watched == [True, False, 9, True]

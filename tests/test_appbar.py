@@ -295,3 +295,32 @@ def test_floating_strip_is_never_asked_to_reserve(desk, windows):
         assert desk.saved[-1].layer is layer
     desk.start(edge=Edge.FLOAT, x=100, y=100, layer=Layer.RESERVE)
     assert windows.sent == []
+
+
+@pytest.mark.parametrize("edge", [Edge.LEFT, Edge.RIGHT, Edge.TOP, Edge.BOTTOM])
+def test_strip_stays_put_while_qt_does_not_know_yet_that_the_space_is_free(desk, windows, edge):
+    desk.start(edge=edge, layer=Layer.RESERVE)
+    left, top, right, bottom = windows.work(DISPLAYS[0])
+    desk.displays[0] = Display("main", MAIN.area, Rect(left, top, right - left, bottom - top), True)
+    before = rect(desk.strip)
+    placed = []
+    move = desk.strip.setGeometry
+    desk.strip.setGeometry = lambda r: (placed.append(r.getRect()), move(r))
+    desk.controller.toolbar.clicked.emit(toolbar.LAYER)
+    desk.controller.set_config(desk.saved[-1])  # back from being saved
+    desk.strip.refit()
+    assert not windows.bars
+    assert set(placed) == {before}
+    desk.displays[0] = MAIN  # now it does
+    desk.strip.refit()
+    assert rect(desk.strip) == before
+    assert desk.strip._freed is None
+
+
+def test_length_follows_the_space_that_was_really_reserved(desk, windows):
+    windows.bars[6] = Edge.TOP, Area(0, 0, 1600, 400)  # Qt has not heard of it
+    desk.start(layer=Layer.RESERVE)
+    assert desk.strip.y() >= 400
+    assert desk.strip.y() + desk.strip.height() <= 860
+    area = windows.bars[5][1]
+    assert area.right - area.left == desk.strip.width() < 64

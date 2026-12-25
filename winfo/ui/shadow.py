@@ -11,6 +11,7 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QLinearGradient, QPainter
 from PySide6.QtWidgets import QWidget
 
+from winfo.ui.painting import painting
 from winfo.win32 import zorder
 
 _COLOR = "#041018"
@@ -54,12 +55,12 @@ class Shadow(QWidget):
     @override
     def paintEvent(self, _event) -> None:
         # A blurred rectangle is one blurred across times one blurred down. The blur hides that its corners are square.
-        p = QPainter(self)
-        width, height = self.width(), self.height()
-        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
-        p.fillRect(self.rect(), _fade(QLinearGradient(0, 0, width, 0), width, 1))
-        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
-        p.fillRect(self.rect(), _fade(QLinearGradient(0, 0, 0, height), height, _OPACITY * self._opacity))
+        with painting(self) as p:
+            width, height = self.width(), self.height()
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
+            p.fillRect(self.rect(), _fade(QLinearGradient(0, 0, width, 0), width, 1))
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+            p.fillRect(self.rect(), _fade(QLinearGradient(0, 0, 0, height), height, _OPACITY * self._opacity))
 
 
 def _fade(gradient: QLinearGradient, length: int, opacity: float) -> QLinearGradient:

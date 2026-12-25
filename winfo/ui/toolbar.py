@@ -8,6 +8,7 @@ from PySide6.QtGui import QPainter, QPen, QPolygonF
 from winfo.config import Layer, Theme
 from winfo.ui import theme as themes
 from winfo.ui.glass import GlassWindow
+from winfo.ui.painting import painting
 from winfo.win32.glass import Shape
 
 if TYPE_CHECKING:
@@ -33,6 +34,7 @@ class Toolbar(GlassWindow):
     grip_pressed = Signal(QPointF)
     grip_moved = Signal(QPointF)
     grip_released = Signal(QPointF)
+    grip_lost = Signal()
 
     def __init__(self) -> None:
         super().__init__("winfo toolbar", shadow=True)
@@ -69,18 +71,18 @@ class Toolbar(GlassWindow):
 
     @override
     def paintEvent(self, _event) -> None:
-        p = QPainter(self)
-        self.paint_glass(p)
-        for button in _BUTTONS:
-            rect = self.button_rect(button)
-            if button == self._under_pointer:
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(themes.color(self.theme, "track"))
-                p.drawRoundedRect(rect, 5, 5)
-            p.save()
-            p.translate(rect.x() + _ICON_INSET, rect.y() + _ICON_INSET)
-            _paint_icon(p, button, self.theme)
-            p.restore()
+        with painting(self) as p:
+            self.paint_glass(p)
+            for button in _BUTTONS:
+                rect = self.button_rect(button)
+                if button == self._under_pointer:
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(themes.color(self.theme, "track"))
+                    p.drawRoundedRect(rect, 5, 5)
+                p.save()
+                p.translate(rect.x() + _ICON_INSET, rect.y() + _ICON_INSET)
+                _paint_icon(p, button, self.theme)
+                p.restore()
 
     @override
     def enterEvent(self, _event) -> None:
@@ -114,6 +116,12 @@ class Toolbar(GlassWindow):
             self.grip_released.emit(e.globalPosition())
         elif pressed and pressed == self._button_at(e.position()):
             self.clicked.emit(pressed)
+
+    @override
+    def mouse_lost(self) -> None:
+        pressed, self._pressed = self._pressed, ""
+        if pressed == GRIP:
+            self.grip_lost.emit()
 
 
 def _paint_icon(p: QPainter, button: str, theme: Theme) -> None:
