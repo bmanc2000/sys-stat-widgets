@@ -4,10 +4,14 @@ import json
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from winfo.model import GpuAdapter, Memory
 from winfo.sensors.source import COUNTERS, Counters
 from winfo.sensors.topology import NetworkAdapter, parse_cores
+
+if TYPE_CHECKING:
+    from winfo.sensors.system import SystemState
 
 FIXTURES = Path(__file__).parent / "fixtures"
 GB = 1024**3
@@ -42,6 +46,7 @@ class FakePc:
     removable_letters: str = ""
     network: list[NetworkAdapter] = field(default_factory=lambda: [NetworkAdapter("Ethernet", True)])
     samples: list[Counters | None] = field(default_factory=list)
+    system_now: SystemState | None = None
     gpu_reads: int = 0
     space_reads: int = 0
     network_reads: int = 0
@@ -59,6 +64,9 @@ class FakePc:
 
     def memory(self):
         return self.memory_now
+
+    def system(self):
+        return self.system_now
 
     def drive_letters(self):
         return tuple(self.space)

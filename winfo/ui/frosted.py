@@ -110,14 +110,16 @@ def _style_sheet(look: Look) -> str:
         #card {{ background: transparent; border: 1px solid {edge}; border-radius: 8px; }}
         QScrollArea, #page {{ background: transparent; border: 0; }}
         #pages {{ background: transparent; border: 0; border-left: 1px solid {edge}; }}
-        QLineEdit {{ color: {ink}; background: {track}; border: 1px solid {edge}; border-radius: 6px; padding: 0 9px;
-            min-height: 30px; selection-color: {on_chosen}; selection-background-color: {chosen}; }}
         QPushButton {{ color: {ink}; background: transparent; border: 1px solid {edge}; border-radius: 6px;
             min-height: 30px; padding: 0 10px; }}
         QPushButton:hover {{ background: {track}; }}
         QPushButton:checked, QPushButton[main="true"] {{ color: {on_chosen}; background: {chosen}; }}
         QPushButton[tab="true"] {{ border: 0; text-align: left; }}
         QPushButton:disabled {{ color: {faint}; background: transparent; }}
+        QLineEdit {{ color: {ink}; background: transparent; border: 1px solid {edge}; border-radius: 6px;
+            min-height: 30px; padding: 0 10px; placeholder-text-color: {dim};
+            selection-color: {on_chosen}; selection-background-color: {chosen}; }}
+        QLineEdit:disabled {{ color: {faint}; }}
         QListWidget {{ color: {ink}; background: transparent; border: 1px solid {edge}; border-radius: 6px;
             padding: 3px; outline: 0; }}
         QSlider {{ min-height: 24px; background: transparent; }}
@@ -562,6 +564,16 @@ class Button(QPushButton):
         self.setProperty("main", "true" if main else "false")
 
 
+class Field(QLineEdit):
+    """A line to type or paste in."""
+
+    def __init__(self, name: str, example: str = "") -> None:
+        super().__init__()
+        self.setAccessibleName(name)
+        self.setPlaceholderText(example)
+        self.setFont(themes.font(FONT_SIZE))
+
+
 class Choices(QWidget):
     """Buttons beside each other, of which one is pressed."""
 
@@ -647,13 +659,6 @@ class _CheckRow(QStyledItemDelegate):
 
 def _check_place(row: QRect) -> QRectF:
     return QRectF(row.x() + 8, row.y() + (row.height() - _BOX) / 2, _BOX, _BOX)
-
-
-class LineEdit(QLineEdit):
-    def __init__(self, longest: int) -> None:
-        super().__init__()
-        self.setFont(themes.font(FONT_SIZE))
-        self.setMaxLength(longest)
 
 
 class Tabs(QWidget):

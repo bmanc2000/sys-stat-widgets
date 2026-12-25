@@ -10,17 +10,26 @@ classifiers = [
 ]
 dependencies = ["pyside6-essentials>=6.12.1"]
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+
+[project.urls]
+Homepage = "https://github.com/bmanc2000/winfo"
+Repository = "https://github.com/bmanc2000/winfo"
+Issues = "https://github.com/bmanc2000/winfo/issues"
 
 [project.gui-scripts]
 winfo = "winfo.cli_tools.launcher:main"
 
 [dependency-groups]
 dev = [
+    "bump-my-version>=1.2.1",
     "hatchling>=1.33",
     "pre-commit>=4.3.0",
     "pytest>=9.0",
     "pytest-cov>=7.0.0",
     "pytest-qt>=4.5.0",
+    "python-dateutil>=4.0.0",
     "ruff>=0.17.8",
 ]
 
@@ -28,8 +37,9 @@ dev = [
 requires = ["hatchling>=1.33"]
 build-backend = "hatchling.build"
 
-[tool.hatch.version]
-path = "winfo/version.py"
+[tool.hatch.metadata.hooks.custom]
+# Sets the version from hatch_dynamic_version.build_version, which bump-my-version updates.
+path = "hatch_dynamic_version.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["winfo"]

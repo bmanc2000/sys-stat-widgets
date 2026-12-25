@@ -5,7 +5,7 @@ them. Two lists can be compared, so the strip knows exactly which gadgets look d
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
@@ -16,7 +16,7 @@ from winfo.view import SECONDS, Series, View
 from winfo.win32.glass import Shape as Pane
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
     from datetime import date, datetime
 
     from winfo.config import GadgetId, Theme
@@ -127,6 +127,13 @@ class OpenIn:
 
 
 @dataclass(frozen=True, slots=True)
+class Pin:
+    """The action that pins a program to the lists, or unpins it."""
+
+    name: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class Spot:
     """A part of a drawing that can be clicked."""
 
@@ -134,7 +141,7 @@ class Spot:
     y: float
     width: float
     height: float
-    action: int | date | Span | OpenIn  # months to move, 0 for the current month; or a day to open
+    action: int | date | Span | OpenIn | Pin  # months to move, 0 for the current month; or a day to open
 
     def contains(self, x: float, y: float) -> bool:
         return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
@@ -349,6 +356,39 @@ def area(values: Series, x: float, y: float, width: float, height: float, top: f
             shapes += [Path(outline, color, 0.28), Path(tuple(run), color, 1, 1.5)]
         run = []
     return shapes
+
+
+def runs(
+    values: Iterable[float], x: float, base: float, step: float, tall: float, top: float, color: str
+) -> list[Graph]:
+    """A graph, a point every ``step``, on ``base``: standing if ``tall`` is negative, or else hanging. NaN is a gap."""
+    shapes: list[Graph] = []
+    run: list[tuple[float, float]] = []
+    for i, value in enumerate(values):
+        if value == value:  # not NaN
+            run.append((round(x + i * step, 1), round(base + min(value, top) * tall / top, 1)))
+        elif run:
+            if len(run) > 1:
+                shapes.append(Graph(tuple(run), base, color))
+            run = []
+    if len(run) > 1:
+        shapes.append(Graph(tuple(run), base, color))
+    return shapes
+
+
+def shortened(text: str, room: float, size: int, weight: int = 400) -> str:
+    """On one line, and cut with an ellipsis where it is too long."""
+    text = " ".join(text[:300].split())
+    if themes.text_width(text, size, weight) <= room:
+        return text
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if themes.text_width(text[:middle].rstrip() + "…", size, weight) <= room:
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low].rstrip() + "…"
 
 
 def flow(incoming: Series, outgoing: Series, x: float, y: float, width: float, height: float) -> list[Shape]:

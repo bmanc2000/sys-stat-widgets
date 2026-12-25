@@ -4,8 +4,10 @@ import pytest
 
 from tests import fake_pcs
 from tests.fake_pcs import DEDICATED, GB, INTEGRATED, SOFTWARE, adapter_memory, core_records, counters, engine
-from winfo.model import CoreKind, GpuAdapter, History, Network, Reading, Topology
+from winfo.model import CoreKind, GpuAdapter, History, Reading, Topology
+from winfo.sensors import topology
 from winfo.sensors.sampler import DRIVE_SPACE_S, NETWORK_ADAPTERS_S, REMOVABLE_SPACE_S, Sampler
+from winfo.sensors.system import SystemState, read_system
 from winfo.sensors.topology import NetworkAdapter
 
 
@@ -58,7 +60,7 @@ def test_recorded_pc(clock):
     assert [d.letter for d in r.drives] == ["C", "D", "E", "F"]
     assert all(d.read is not None and d.write is not None and 0 < d.free < d.total for d in r.drives)
     adapter = "Marvell AQtion 10Gbit Network Adapter"
-    assert r.network == Network(raw.net_received[adapter], raw.net_sent[adapter])
+    assert speeds(r) == (raw.net_received[adapter], raw.net_sent[adapter])
 
 
 # --- processors -------------------------------------------------------------------------------
@@ -333,6 +335,10 @@ def test_removable_drives_are_read_more_often(clock):
 WIFI, LAN = "Intel(R) Wi-Fi 6E/7 #2", "Ethernet"
 
 
+def speeds(reading):
+    return reading.network.down, reading.network.up
+
+
 def network_pc(wifi=True, lan=True):
     pc = fake_pcs.four_threads_no_gpu()
     pc.network = [NetworkAdapter(WIFI, wifi), NetworkAdapter(LAN, lan)]
@@ -347,20 +353,20 @@ def network_pc(wifi=True, lan=True):
 @pytest.mark.parametrize(
     ("connected", "expected"),
     [
-        ((True, True), Network(110.0, 22.0)),
-        ((True, False), Network(100.0, 20.0)),
-        ((False, False), Network(0.0, 0.0)),
+        ((True, True), (110.0, 22.0)),
+        ((True, False), (100.0, 20.0)),
+        ((False, False), (0.0, 0.0)),
     ],
 )
 def test_network_adds_up_connected_physical_adapters(clock, connected, expected):
     sampler, _ = start(network_pc(*connected), clock)
-    assert sampler.sample().network == expected
+    assert speeds(sampler.sample()) == expected
 
 
 def test_pinned_network_adapter(clock):
     sampler, _ = start(network_pc(), clock)
     sampler.pinned_network = LAN
-    assert sampler.sample().network == Network(10.0, 2.0)
+    assert speeds(sampler.sample()) == (10.0, 2.0)
     sampler.pinned_network = "Unplugged USB adapter"
     clock.now += 1
     assert sampler.sample().network is None
@@ -380,7 +386,7 @@ def test_network_change_is_noticed(clock):
     clock.now += NETWORK_ADAPTERS_S
     sampler.sample()
     clock.now += 1
-    assert sampler.sample().network == Network(110.0, 22.0)
+    assert speeds(sampler.sample()) == (110.0, 22.0)
     assert pc.network_reads == 2
 
 
@@ -445,3 +451,121 @@ def test_one_reading_that_raises_leaves_the_others_and_its_gadget(clock, broken,
     clock.now += 1
     sampler.sample()
     assert not sampler._failing
+
+
+# --- the figures of Wide ----------------------------------------------------------------------
+
+
+def test_figures_of_the_pc(clock):
+    pc = fake_pcs.two_gpus()
+    pc.system_now = SystemState(processes=312, committed=38 * GB, commit_limit=70 * GB, up_time=99.0)
+    change(pc, cpu_mhz={"_Total": 4617.0}, memory_free={"": 3.0 * GB}, disk_idle={"C:": 88.0, "_Total": 1.0})
+    sampler, first = start(pc, clock)
+    r = sampler.sample()
+    assert first.clock is None  # a rate
+    assert (r.clock, r.processes, r.up_time) == (4617e6, 312, 99.0)
+    assert (r.memory.free, r.memory.committed, r.memory.commit_limit) == (3 * GB, 38 * GB, 70 * GB)
+    assert next(d.busy for d in r.drives if d.letter == "C") == pytest.approx(0.12)
+
+
+def test_figures_windows_does_not_give_are_unknown(clock):
+    sampler, _ = start(fake_pcs.two_gpus(), clock)
+    r = sampler.sample()
+    assert r.clock is r.processes is r.up_time is r.memory.free is r.memory.committed is None
+    assert all(d.busy is None for d in r.drives)
+
+
+def test_empty_memory_is_never_more_than_is_not_used(clock):
+    pc = fake_pcs.two_gpus()
+    change(pc, memory_free={"": 1e15})
+    r = start(pc, clock)[0].sample()
+    assert r.memory.free == r.memory.total - r.memory.used
+
+
+def test_engines_people_know(clock):
+    pc = fake_pcs.two_gpus()
+    change(
+        pc,
+        gpu_engines={
+            engine(1, 0xBEEF, 0): 20.0,
+            engine(2, 0xBEEF, 0): 5.0,
+            engine(1, 0xBEEF, 1): 11.0,
+            engine(1, 0xBEEF, 2, "VideoDecode"): 4.0,
+            engine(1, 0xBEEF, 3, "VideoEncode"): 0.0,
+            engine(1, 0xBEEF, 4, "Copy"): 90.0,
+            engine(1, 0x1_0000_ABCD, 1, "Video Codec 0"): 7.0,
+        },
+    )
+    integrated, dedicated = start(pc, clock)[0].sample().gpus
+    assert dict(dedicated.engines) == {"3D": 0.25, "Decode": 0.04}
+    assert dict(integrated.engines) == {"Video": 0.07}
+
+
+def adapter(name, received=None, sent=None, connected=True, kind="Ethernet", link=10**9):
+    return NetworkAdapter(name, connected, kind, link, received, sent)
+
+
+def test_traffic_since_winfo_started(clock):
+    pc = network_pc()
+    pc.network = [adapter(WIFI, 5000, 500, kind="Wi-Fi"), adapter(LAN, 100, 10)]
+    sampler, _ = start(pc, clock)
+    n = sampler.sample().network
+    assert (n.adapters, n.link, n.total) == (("Wi-Fi", "Ethernet"), None, (0, 0))
+    for received, total in ((400, 300), (50, 350), (60, 360)):  # the second time it started again from zero
+        pc.network[1] = adapter(LAN, received, 10)
+        clock.now += NETWORK_ADAPTERS_S
+        n = sampler.sample().network
+        assert n is None or n.total == (total, 0)
+    sampler.pinned_network = LAN
+    clock.now += 1
+    n = sampler.sample().network
+    assert (n.adapters, n.link, n.total) == (("Ethernet",), 10**9, (360, 0))
+    pc.network = [adapter(WIFI, 5000, 500, connected=False)]
+    sampler.pinned_network = ""
+    clock.now += NETWORK_ADAPTERS_S
+    sampler.sample()
+    clock.now += 1
+    n = sampler.sample().network
+    assert (n.adapters, n.link, n.total) == ((), None, (360, 0))  # what an unplugged one did still counts
+
+
+def test_peaks_stay(clock):
+    pc = network_pc(wifi=False)
+    sampler, _ = start(pc, clock)
+    peaks = []
+    for down, up in ((10, 2), (70, 1), (5, 9)):
+        change(pc, net_received={"Ethernet": float(down)}, net_sent={"Ethernet": float(up)})
+        peaks.append(sampler.sample().network.peak)
+        clock.now += 1
+    assert peaks == [(10, 2), (70, 2), (70, 9)]
+
+
+def test_names_of_adapters_and_networks_are_not_in_a_reading(clock):
+    pc = network_pc()
+    pc.network = [adapter(WIFI, 5, 5, kind="Wi-Fi")]
+    assert WIFI not in repr(start(pc, clock)[0].sample().network)
+
+
+@pytest.mark.parametrize(
+    ("kind", "medium", "speed", "expected"),
+    [
+        (6, 14, 10**9, ("Ethernet", 10**9)),
+        (71, 9, 866 * 10**6, ("Wi-Fi", 866 * 10**6)),
+        (6, 10, 3 * 10**6, ("Bluetooth", 3 * 10**6)),
+        (243, 0, 2**64 - 1, ("Mobile", None)),
+        (1, 0, 0, ("Other", None)),
+    ],
+)
+def test_adapter_is_described_by_its_kind(kind, medium, speed, expected):
+    row = topology._IfRow2(Type=kind, PhysicalMediumType=medium, ReceiveLinkSpeed=speed, OperStatus=1)
+    row.Counters[0], row.Counters[9] = 7, 8
+    a = topology.describe_adapter(row)
+    assert (a.kind, a.link) == expected
+    assert (a.connected, a.received, a.sent) == (True, 7, 8)
+
+
+def test_real_state_of_the_pc():
+    state = read_system()
+    assert state.processes > 10
+    assert 0 < state.committed <= state.commit_limit
+    assert state.up_time > 0

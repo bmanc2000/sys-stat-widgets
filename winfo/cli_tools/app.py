@@ -193,7 +193,7 @@ class App(QObject):
         # Imported after the single-instance check, so a launch that only asks the first to show skips them.
         from winfo.sensors.sampler import Sampler
         from winfo.sensors.source import WindowsSource
-        from winfo.service import CalendarService, GoogleAccount, SamplerService, Settings
+        from winfo.service import CalendarLink, CalendarService, GoogleAccount, SamplerService, Settings
         from winfo.ui.places import Places
         from winfo.ui.tray import Tray
         from winfo.win32 import zorder
@@ -213,6 +213,7 @@ class App(QObject):
         self.service = SamplerService(Sampler(WindowsSource()), parent=self)
         self.calendar = CalendarService(open_url, parent=self)
         self.google = GoogleAccount(self.calendar, open_url, parent=self)
+        self.link = CalendarLink(self.calendar, parent=self)
         self.appbars = AppBars(paths.reserved_space_path())
         self.appbars.recover()
         atexit.register(self.appbars.release)  # in case the app ends without closing its windows
@@ -229,6 +230,7 @@ class App(QObject):
         self.service.updated.connect(lambda _view: self._look_for_full_screen())
         self.calendar.changed.connect(lambda: [c.events_changed() for c in self.controllers])
         self.google.changed.connect(self._inform_settings_window)
+        self.link.changed.connect(self._inform_settings_window)
         self.tray.toggle_requested.connect(lambda: self.set_shown(not self._visible_to_user()))
         self.tray.group_toggled.connect(self._show_group)
         self.tray.on_top_toggled.connect(self._set_on_top)
@@ -265,6 +267,8 @@ class App(QObject):
             lambda strip: self.settings.change_strip(strip, self.controllers.index(controller))
         )
         controller.settings_requested.connect(lambda: self.open_settings(self.controllers.index(controller)))
+        controller.pin_toggled.connect(self._toggle_pin)
+        controller.processes_wanted.connect(lambda on: self.service.watch_processes(controller, on))
         controller.strip.desktop_event.connect(self._desktop_event)
         controller.strip.pointed_at.connect(lambda _gadget: self._pointed_at(controller))
         controller.watch_displays()
@@ -362,6 +366,11 @@ class App(QObject):
         if self.settings_window is not None:
             self.settings_window.set_config(config)
             self._inform_settings_window()
+
+    def _toggle_pin(self, name: str) -> None:
+        from winfo.processes import toggle_pin
+
+        self.settings.change(toggle_pin(self.settings.config, name))
 
     def set_shown(self, shown: bool, overrule: bool = True) -> None:
         """Show or hide all groups, as the user asks. Those hidden one by one stay hidden, unless all are."""
@@ -476,6 +485,9 @@ class App(QObject):
             card.canceled.connect(self.google.cancel)
             card.disconnected.connect(self.google.sign_out)
             card.calendar_toggled.connect(self.google.choose_calendar)
+            window.link.added.connect(self.link.add)
+            window.link.canceled.connect(self.link.cancel)
+            window.link.removed.connect(self.link.remove)
             window.set_config(self.settings.config)
         window = self.settings_window
         window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
@@ -520,6 +532,7 @@ class App(QObject):
                 outlooks=self.calendar.outlooks,
                 events_refused=self.calendar.refused,
                 google=self.google.status(),
+                link=self.link.status(),
             )
         )
 
@@ -543,6 +556,7 @@ class App(QObject):
         for controller in self.controllers:
             controller.close()
         self.google.close()
+        self.link.close()
         self.calendar.close()
         self.tray.hide()
         self.appbars.release()

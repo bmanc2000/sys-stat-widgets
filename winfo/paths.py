@@ -35,6 +35,11 @@ def claude_code_dir() -> Path:
     return Path(override) if override else Path.home() / ".claude"
 
 
+def link_path() -> Path:
+    """The link to the published Outlook calendar, kept in the same way."""
+    return data_dir() / "calendar-link.dat"
+
+
 def reserved_space_path() -> Path:
     """Exists while the strip reserves screen space, see ``win32/appbar.py``."""
     return data_dir() / "reserved-space.txt"

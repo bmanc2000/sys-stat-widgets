@@ -9,7 +9,6 @@ Nothing here logs or prints clients, tokens, codes, addresses or anything of an 
 """
 
 import base64
-import contextlib
 import hashlib
 import hmac
 import html
@@ -25,10 +24,9 @@ from datetime import time as clock_time
 from typing import TYPE_CHECKING, override
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
-from winfo import paths
-from winfo.config import retry
+from winfo import paths, vault
 from winfo.events import CalendarEvent, Events, State
-from winfo.win32 import localtime, protect
+from winfo.win32 import localtime
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -151,7 +149,7 @@ class Vault:
 
     def load(self) -> Account | None:
         try:
-            raw = json.loads(protect.unprotect(retry(self._path.read_bytes)))
+            raw = vault.load(self._path)
             return Account(
                 Client(raw["client"]["id"], raw["client"]["secret"]),
                 raw["refresh_token"],
@@ -172,14 +170,7 @@ class Vault:
             "name": account.name,
             "calendars": [{"id": c.id, "name": c.name, "chosen": c.chosen} for c in account.calendars],
         }
-        temporary = self._path.with_name(self._path.name + ".tmp")
-        try:
-            temporary.write_bytes(protect.protect(json.dumps(content).encode()))
-            temporary.replace(self._path)
-        except OSError:
-            with contextlib.suppress(OSError):
-                temporary.unlink(missing_ok=True)
-            raise
+        vault.save(self._path, content)
 
 
 # --- requests ---------------------------------------------------------------------------------

@@ -17,7 +17,7 @@ from winfo.ui.frosted import (
     CheckList,
     Choices,
     ComboBox,
-    LineEdit,
+    Field,
     Notice,
     Page,
     Slider,
@@ -77,8 +77,8 @@ class GroupsPage(Page):
         self.new = Button("New group")
         self.new.clicked.connect(self._add)
         self.notice = Notice()
-        self.name = LineEdit(groups.MAX_NAME)
-        self.name.setAccessibleName("Name")
+        self.name = Field("Name")
+        self.name.setMaxLength(groups.MAX_NAME)
         self.name.textEdited.connect(lambda text: self._change(name=text))
         self.delete = Button("Delete group")
         self.delete.clicked.connect(self._delete)

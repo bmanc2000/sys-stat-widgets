@@ -6,13 +6,13 @@ from datetime import datetime, timedelta
 import pytest
 from PySide6.QtCore import QModelIndex, QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication
 
-from winfo.calendars import GoogleStatus, Link, MailApp, Outlooks
+from winfo.calendars import GoogleStatus, Link, LinkState, LinkStatus, MailApp, Outlooks
 from winfo.config import USUAL_GADGETS, Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.google import Calendar
 from winfo.placement import Display, Rect
-from winfo.ui.settings import Facts, SettingsWindow, Slot, Tab
+from winfo.ui.settings import Facts, SettingsWindow, Tab
 
 STRONG = Qt.FocusPolicy.StrongFocus
 SCREEN = Rect(0, 0, 2560, 1440)
@@ -81,9 +81,9 @@ def test_showing_settings_changes_nothing(window):
     assert window.second_hand.isChecked()
     assert window.groups.gadgets.item(0).text() == "Network"
     assert window.groups.gadgets.item(4).checkState() == Qt.CheckState.Unchecked
-    assert window.gpu.currentText() == "Dedicated"
-    assert window.network.currentText() == "Wi-Fi"
-    assert [d for d, box in window._drive_boxes.items() if box.isChecked()] == ["D"]
+    assert window.performance.gpu.currentText() == "Dedicated"
+    assert window.performance.network.currentText() == "Wi-Fi"
+    assert [d for d, box in window.performance.drive_boxes.items() if box.isChecked()] == ["D"]
     window.groups.blur.click()  # everything else stays, the second strip too
     changed = replace(everything.strips[0], blur=True)
     assert window.saved == [replace(everything, strips=(changed, everything.strips[1]))]
@@ -92,7 +92,7 @@ def test_showing_settings_changes_nothing(window):
 def test_designs_show_their_widths(window):
     buttons = window.groups.design.buttons
     assert list(buttons) == list(Design)
-    assert [b.toolTip() for b in buttons.values()][:3] == ["64 px wide", "104 px wide", "136 px wide"]
+    assert [b.toolTip() for b in buttons.values()] == ["64 px wide", "104 px wide", "136 px wide", "300 px wide"]
     window.groups.design.buttons[Design.PANELS].click()
     assert strip(window).design is Design.PANELS
 
@@ -193,17 +193,17 @@ def test_missing_gadgets_are_explained(window):
 
 
 def test_sources(window):
-    choose(window.gpu, "Integrated")
-    choose(window.network, "Ethernet")
+    choose(window.performance.gpu, "Integrated")
+    choose(window.performance.network, "Ethernet")
     assert (window.saved[-1].gpu, window.saved[-1].network) == ("Integrated", "Ethernet")
     window.set_facts(replace(FACTS, gpus=("Dedicated",)))
-    assert window.gpu.currentText() == "Integrated (not found)"
-    choose(window.gpu, "")
+    assert window.performance.gpu.currentText() == "Integrated (not found)"
+    choose(window.performance.gpu, "")
     assert window.saved[-1].gpu == ""
 
 
 def test_drives(window):
-    boxes = window._drive_boxes
+    boxes = window.performance.drive_boxes
     assert all(box.isChecked() for box in boxes.values())
     boxes["D"].click()
     assert window.saved[-1].drives == ("C", "E")
@@ -213,17 +213,17 @@ def test_drives(window):
     boxes["C"].click()
     boxes["D"].click()
     assert window.saved[-1].drives == ("C", "D", "E")
-    assert not window.usual_drives.isChecked()
-    window.usual_drives.click()
+    assert not window.performance.usual_drives.isChecked()
+    window.performance.usual_drives.click()
     assert window.saved[-1].drives == ()  # so that new drives show up
-    assert window.usual_drives.isChecked()
-    window.usual_drives.click()
+    assert window.performance.usual_drives.isChecked()
+    window.performance.usual_drives.click()
     assert window.saved[-1].drives == ("C", "D", "E")
 
 
 def test_drives_written_by_hand_are_kept(window):
     window.set_config(Config(drives=tuple("EXYZWVUC")))  # its own order, more than six, most of them not connected
-    boxes = window._drive_boxes
+    boxes = window.performance.drive_boxes
     assert all(boxes[d].isChecked() == (d != "D") for d in "CDEUVWXYZ")
     boxes["D"].click()
     assert window.saved[-1].drives == tuple("EXYZWVUCD")
@@ -233,7 +233,7 @@ def test_drives_written_by_hand_are_kept(window):
 
 def test_choosing_all_connected_drives_does_not_bring_back_others(window):
     window.set_config(Config(drives=("C", "D")))  # not F, which is not connected now
-    window._drive_boxes["E"].click()
+    window.performance.drive_boxes["E"].click()
     assert window.saved[-1].drives == ("C", "D", "E")
 
 
@@ -247,7 +247,7 @@ def test_wheel_scrolls_the_page_and_changes_nothing(window, monkeypatch):
     window.resize(window.width(), 330)
     window.show()
     boxes = {window.groups.display, window.groups.transparency, window.groups.along}
-    assert not {w for w in (*boxes, window.gpu) if w.focusPolicy() & Qt.FocusPolicy.WheelFocus & ~STRONG}
+    assert not {w for w in (*boxes, window.performance.gpu) if w.focusPolicy() & Qt.FocusPolicy.WheelFocus & ~STRONG}
     page, bar = window.groups, window.groups.verticalScrollBar()
     assert bar.maximum() > 60
     for kind in (type(page.display), type(page.transparency)):
@@ -267,7 +267,7 @@ def test_wheel_scrolls_the_page_and_changes_nothing(window, monkeypatch):
 
 def test_no_more_than_six_drives(window):
     window.set_facts(replace(FACTS, drives=tuple("CDEFGHI")))
-    boxes = window._drive_boxes
+    boxes = window.performance.drive_boxes
     assert [d for d, box in boxes.items() if box.isChecked()] == list("CDEFGH")
     assert not boxes["I"].isEnabled()
     boxes["C"].click()
@@ -343,6 +343,42 @@ def test_google_card(window):
     assert window.saved == []  # nothing of it is in the settings file
 
 
+def test_link_card(window):
+    card, asked = window.link, []
+    card.added.connect(asked.append)
+    card.canceled.connect(lambda: asked.append("canceled"))
+    card.removed.connect(lambda: asked.append("removed"))
+
+    def show(state, **more):
+        window.set_facts(replace(FACTS, outlooks=classic, link=LinkStatus(state, **more)))
+        return [b.text() for b in (card.add_button, card.cancel_button, card.remove_button) if not b.isHidden()]
+
+    classic = Outlooks(classic=True, mail_app=MailApp.CLASSIC_OUTLOOK)
+    assert show(LinkState.NONE) == ["Add"]
+    assert window.events.isEnabled()
+    card.field.setText("https://example.com/secret")
+    card.add_button.click()
+    QTest.keyClick(card.field, Qt.Key.Key_Return)
+    assert show(LinkState.CHECKING) == ["Cancel"]
+    assert not card.field.isEnabled()
+    card.cancel_button.click()
+    assert show(LinkState.NONE, problem="Oh") == ["Add"]
+    assert (card.problem.text(), card.field.text()) == ("Oh", "https://example.com/secret")  # to be corrected
+    updated = datetime.now() - timedelta(minutes=3, seconds=5)  # noqa: DTZ005
+    assert show(LinkState.CONNECTED, name="<b>Work</b>", updated=updated) == ["Remove"]
+    assert (card.text.text(), card.updated.text()) == ("<b>Work</b>", "Updated 3 minutes ago")
+    assert not window.events.isEnabled()  # so that nothing shows twice
+    assert "calendar link" in window.calendar_note.text()
+    card.remove_button.click()
+    show(LinkState.NONE)
+    assert not card.field.isHidden()
+    assert card.field.text() == ""
+    card.field.undo()
+    assert card.field.text() == ""  # nor can it be brought back
+    assert asked == ["https://example.com/secret"] * 2 + ["canceled", "removed"]
+    assert window.saved == []
+
+
 # --- pages and groups -------------------------------------------------------------------------
 
 CPU, GPU, CLOCK, CALENDAR = GadgetId.CPU, GadgetId.GPU, GadgetId.CLOCK, GadgetId.CALENDAR
@@ -373,28 +409,16 @@ def test_tabs_by_keyboard(window, qtbot):
     assert window.focusWidget() is window.tabs.buttons[Tab.GROUPS]
     QTest.keyClick(window.focusWidget(), Qt.Key.Key_Down)
     assert window.tab is Tab.PERFORMANCE
-    assert window.gpu.isVisible()
+    assert window.performance.gpu.isVisible()
     QTest.keyClick(window.focusWidget(), Qt.Key.Key_Down)
     QTest.keyClick(window.focusWidget(), Qt.Key.Key_Down)
     assert window.tab is Tab.GENERAL  # Claude has nothing to show
     assert window.start_at_login.isVisible()
 
 
-def test_other_parts_put_their_cards_in(window):
-    window.show()
-    cards = {slot: QLabel(slot.value) for slot in Slot}
-    assert window.tabs.buttons[Tab.CLAUDE].isHidden()
-    for slot, card in cards.items():
-        window.put(slot, card)
-    for tab, slot in ((Tab.PERFORMANCE, Slot.PROCESSES), (Tab.CALENDAR, Slot.CALENDAR_LINK), (Tab.CLAUDE, Slot.CLAUDE)):
-        window.show_tab(tab)
-        assert window.tab is tab
-        assert cards[slot].isVisible()
-
-
 def test_settings_for_every_group_alike(two):
     two.tone.buttons[Theme.LIGHT].click()
-    two.minutes.buttons[5].click()
+    two.performance.minutes.buttons[5].click()
     assert two.second_hand.isChecked()
     two.second_hand.click()
     for s in two.saved[-1].strips:

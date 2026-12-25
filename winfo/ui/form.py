@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
-from winfo.calendars import GoogleStatus, Outlooks
+from winfo.calendars import GoogleStatus, LinkStatus, Outlooks
 from winfo.ui.frosted import FONT_SIZE, heading, label
 from winfo.ui.theme import font_for
 
@@ -38,6 +38,7 @@ class Facts:
     outlooks: Outlooks = field(default_factory=Outlooks)
     events_refused: bool = False
     google: GoogleStatus = field(default_factory=GoogleStatus)
+    link: LinkStatus = field(default_factory=LinkStatus)
 
 
 def row(name: str, widget: QWidget, *more: QWidget) -> QWidget:

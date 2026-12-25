@@ -129,3 +129,61 @@ def test_drive_details():
     drives = (Drive("C", 1000 * GB, 661 * GB, 3.4 * MB, None),)
     v = view_of(fake_pcs.four_threads_no_gpu(), Reading(time=1, drives=drives))
     assert details(GadgetId.DRIVES, v).table[1] == ("C", "661 GB", "34%", "3.4", UNKNOWN)
+
+
+def test_memory_and_drive_details_with_everything_known():
+    memory = Memory(26 * GB, 64 * GB, free=16 * GB, committed=38 * GB, commit_limit=70 * GB)
+    drives = (Drive("C", 1000 * GB, 661 * GB, 0, 0, busy=0.12), Drive("D", 1000 * GB, 661 * GB, 0, 0))
+    v = view_of(fake_pcs.four_threads_no_gpu(), Reading(time=1, memory=memory, drives=drives))
+    assert details(GadgetId.MEMORY, v).table == (
+        ("", "Size"),
+        ("Free, used as a cache", "22.0 GB"),
+        ("Free and empty", "16.0 GB"),
+        ("Committed", "38.0 GB of 70.0 GB"),
+    )
+    assert [row[-1] for row in details(GadgetId.DRIVES, v).table] == ["Busy", "12%", UNKNOWN]
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        (None, UNKNOWN),
+        (0, "0 MB"),
+        (412 * MB, "412 MB"),
+        (999 * MB, "999 MB"),
+        (1000 * MB, "1.0 GB"),
+        (14.24 * GB, "14.2 GB"),
+        (661 * GB, "661 GB"),
+        (1.84 * 1024 * GB, "1.8 TB"),
+    ],
+)
+def test_size(value, text):
+    assert view.size(value) == text
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [(1e9, "1 Gbps"), (2.5e9, "2.5 Gbps"), (1e10, "10 Gbps"), (866.7e6, "867 Mbps"), (1e8, "100 Mbps")],
+)
+def test_bit_rate(value, text):
+    assert view.bit_rate(value) == text
+
+
+@pytest.mark.parametrize(
+    ("seconds", "text"), [(30, "0 min"), (59 * 60, "59 min"), (3 * 3600 + 61, "3 h 1 min"), (76 * 3600, "3 d 4 h")]
+)
+def test_duration(seconds, text):
+    assert view.duration(seconds) == text
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("NVIDIA GeForce RTX 4070 Ti", "RTX 4070 Ti"),
+        ("AMD Radeon RX 7800 XT", "Radeon RX 7800 XT"),
+        ("Intel(R) UHD Graphics 770", "UHD Graphics 770"),
+        ("Something", "Something"),
+    ],
+)
+def test_short_names_of_graphics_cards(name, text):
+    assert view.short_gpu_name(name) == text

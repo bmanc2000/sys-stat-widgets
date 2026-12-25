@@ -4,10 +4,11 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from winfo.sensors import pdh, topology
+from winfo.sensors import pdh, system, topology
 
 if TYPE_CHECKING:
     from winfo.model import Core, GpuAdapter, Memory
+    from winfo.sensors.system import SystemState
     from winfo.sensors.topology import NetworkAdapter
 
 log = logging.getLogger(__name__)
@@ -23,6 +24,9 @@ COUNTERS = {
     "disk_write": r"\LogicalDisk(*)\Disk Write Bytes/sec",
     "net_received": r"\Network Interface(*)\Bytes Received/sec",
     "net_sent": r"\Network Interface(*)\Bytes Sent/sec",
+    "disk_idle": r"\LogicalDisk(*)\% Idle Time",
+    "cpu_mhz": r"\Processor Information(_Total)\Actual Frequency",
+    "memory_free": r"\Memory\Free & Zero Page List Bytes",
 }
 
 
@@ -38,6 +42,9 @@ class Counters:
     disk_write: Values | None = None
     net_received: Values | None = None
     net_sent: Values | None = None
+    disk_idle: Values | None = None
+    cpu_mhz: Values | None = None
+    memory_free: Values | None = None
 
 
 class Source(Protocol):
@@ -45,6 +52,7 @@ class Source(Protocol):
     def cores(self) -> tuple[Core, ...]: ...
     def gpus(self) -> tuple[GpuAdapter, ...]: ...
     def memory(self) -> Memory | None: ...
+    def system(self) -> SystemState | None: ...
     def drive_letters(self) -> tuple[str, ...]: ...
     def removable(self, letter: str) -> bool: ...
     def drive_space(self, letter: str) -> tuple[int, int] | None: ...
@@ -85,6 +93,9 @@ class WindowsSource:
 
     def memory(self) -> Memory | None:
         return topology.read_memory()
+
+    def system(self) -> SystemState | None:
+        return system.read_system()
 
     def drive_letters(self) -> tuple[str, ...]:
         return topology.read_drive_letters()

@@ -9,7 +9,11 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
 - Windows APIs through `ctypes`. No other runtime dependency.
 - **No database.** The last five minutes of readings live in memory; settings are a TOML file.
 - Installed with `uv tool install` by `scripts/install.ps1`, so each PC needs only uv. An old uv is left alone and only used
-  to run a newer one. The script closes a running winfo with `winfo --quit`, which goes through the pipe of the
+  to run a newer one. One script serves three ways: `irm ... | iex`, a script block (for options) and a file beside a wheel.
+  The release workflow stamps its version into it, so a release's script installs that release's wheel, taking it from
+  beside the script or giving uv its address. It runs inside `& { }` and ends with `exit` only when it runs from a file,
+  so it never closes the PowerShell it was piped into. Astral's uv installer runs in a process of its own for that reason.
+- The script closes a running winfo with `winfo --quit`, which goes through the pipe of the
   single-instance check, so that settings are saved and reserved space is given back.
   - Before that it loads the wheel in a throwaway environment (`uv tool run --isolated`), which also downloads Python and
     Qt, so an update that can't be fetched or started changes nothing. It stops if winfo is still running afterwards,
@@ -18,6 +22,9 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
   - uv prints UTF-8, so its folders are read as that, and refused if they can't be right.
   - Shortcuts are made by the installed winfo (`winfo --make-shortcut <folder>`). `-Uninstall` removes them before it
     looks for uv.
+- **Versions and releases**, as in `claude-usage`: bump-my-version writes `.bumpversion.toml`, `winfo/version.py` and
+  `hatch_dynamic_version.py`, which gives hatchling the version. `release.yml` runs on main by hand, refuses a version that
+  is not `X.Y.Z`, and attaches the wheel and the stamped `install.ps1`. `release_notes.py` keeps `RELEASE_NOTES.md` in step.
 - Start at login is a shortcut in the Startup folder (`autostart.py`), off by default. Shortcuts are written through the
   shell's `IShellLinkW` with `ctypes`: `WScript.Shell` can't handle names outside the PC's code page.
 
@@ -34,16 +41,22 @@ winfo/
   sensors/
     pdh.py          ctypes wrapper for Windows performance counters
     topology.py     cores and their types, drives, adapters, memory
+    processes.py    all processes: number, start, processor time, memory, name
+    system.py       number of processes, committed memory, time since Windows started
     source.py       everything the sampler asks Windows for, behind one interface tests can replace
     sampler.py      one sample per tick -> Reading
   groups.py         make, fill, name, delete and arrange groups
   placement.py      pure geometry: edges, snapping, scaling, several groups at an edge, fallback display
   history.py        five minutes of every graph, in compact arrays
+  processes.py      processes added up by program, the top list in a steady order, pinned ones
   month.py          calendar arithmetic
   calendars.py      where a clicked day opens, and which Outlook this PC has
   events.py         events by day, and the interface of whatever they come from
   outlook.py        classic Outlook: read events, show a day
   google.py         Google Calendar: sign in, keep the sign-in, read events
+  calendar_link.py  a published calendar: its link, requests, and the source of its events
+  ics.py            reads the iCalendar format: time zones, recurring events
+  vault.py          files that only this Windows user can read
   view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
   win32/
     glass.py        blurred panes behind a window
@@ -64,13 +77,16 @@ winfo/
     displays.py     Qt's screens as placement displays
     guide.py        where a dragged strip will land
     graphs.py  tables.py  months.py  what the flyout shows: graphs, words, three months with events
-    settings.py     the settings window; groups_page.py, group_map.py and form.py are parts of it, frosted.py its glass and controls
+    settings.py     the settings window; groups_page.py, group_map.py, performance_page.py and form.py are parts of it,
+                    frosted.py is its glass and controls
+    program_lists.py  the list of processes at the foot of the CPU and memory pop-ups
     toolbar.py  flyout.py  google_card.py  tray.py  theme.py
     setup_steps.py  `google-calendar-setup.md`, which is in the package, as a page for the browser
     designs/
       base.py       Design interface, shapes and their painting
       compact_month.py  the calendar of Dials and Panels, used in the strip itself
-      sliver.py  dials.py  panels.py
+      sliver.py  dials.py  panels.py  wide.py
+      process_list.py  rows of programs, for Wide and the pop-ups
   service.py        timer that connects sampler to UI; events; settings that follow edits of the file
   cli_tools/        launcher, app, and the helper that talks to Outlook
 ```
@@ -116,6 +132,13 @@ any Windows language.
 | Drive space | `GetDiskFreeSpaceExW`, every 30 s; removable drives every 5 s |
 | Network | `\Network Interface(*)\Bytes Received/sec` and `Sent`, for the adapters `GetIfTable2` calls physical and connected (listed again every 5 s) |
 | Memory | `GlobalMemoryStatusEx` |
+| Clock speed | `\Processor Information(_Total)\Actual Frequency` |
+| Memory that is free and empty | `\Memory\Free & Zero Page List Bytes`; "cached" is what is neither in use nor empty |
+| Drive busy | `\LogicalDisk(*)\% Idle Time` |
+| GPU engines | the same counter as GPU usage, busiest engine of each kind |
+| Kind, link speed and totals of adapters | `GetIfTable2`. Its rows also hold the adapter's description, which is only used to match counters |
+| Number of processes, commit, time since start | `K32GetPerformanceInfo`, `GetTickCount64` |
+| Processes | `NtQuerySystemInformation`, one call for all |
 | Core types | `GetLogicalProcessorInformationEx`, efficiency class per core |
 
 Checked on the current PC without admin rights: every row above, including the core types (8 performance cores with two
@@ -180,9 +203,44 @@ answer from the browser and two addresses to read. `http`, `ssl` and the encrypt
   the answer for a free/busy calendar, so that one is not checked with a real one.
 - Errors carry Google's one-word reason at most. The log has the kind of failure or its number, never an address or an answer.
 
+**The calendar link** (`calendar_link.py`, `ics.py`) takes the column of Outlook, in place of classic Outlook.
+
+- *Addresses.* The two links differ in how they end: `calendar.html` at Microsoft 365 and `index.html` at Outlook.com become
+  `calendar.ics`, and `/calendar/published/`, which the browser shows, becomes `/owa/calendar/`. An unknown link gets no 404
+  from Outlook but a redirect to `errorFE.aspx?httpCode=404` (tried with made-up links on 2026-12-24).
+- *Requests:* HTTPS only, 15 seconds without an answer, 60 in all, 20 MB, at most 5 redirects, no cookies. The name is
+  looked up once, every address must be public, and the connection goes to that address; so neither a link nor a redirect
+  leads into the user's own network. Behind a proxy the proxy looks the name up, so only addresses written as numbers are
+  checked.
+- *Pace:* the source keeps the whole calendar in memory, so other months need no request and also show offline. It asks
+  again after 15 minutes, with `If-None-Match` and `If-Modified-Since`; after a failure after one minute, or as long as
+  `Retry-After` says. `Events.as_of` tells the feed how old its answer is.
+- *Own reader rather than a package.* `recurring-ical-events` is under the LGPL; `icalendar` (BSD) took 3.5 s and 48 MB for
+  5000 events, `ics.py` 0.15 s. `python-dateutil` (BSD) goes through a series from its first day, and on to the year 9999
+  for a rule that nothing fits. It is used in the tests instead: 3000 random rules gave the same dates.
+- *Time zones:* as the file defines them, else by the Windows name, else by the IANA name, which Windows' own ICU
+  translates. An unknown one counts as this PC's. A series keeps its time of day in its own zone.
+- *Not read:* rules by hour, minute, second or week number, which Outlook does not make. Such an event is skipped and
+  counted in the log.
+
 **The new Outlook** (`olk.exe`) offers other programs no automation, and Microsoft documents no link to a day in it or in
 Outlook on the web. Days open at `https://outlook.office.com/calendar/view/day/2026/12/24`, the address the web app itself
 shows. As the app for mail links the new Outlook is an `AppX...` name; its application id tells which app that is.
+
+## Processes
+
+`ProcessWatch` reads all processes in one call, at most every 2 seconds, and only while a `StripController` says that a list can
+be seen (`processes_wanted`). A process is known by number and start time, so a number that is used again is another process.
+One that started since the last reading counts with all its time; one that ended counts no more. A gap of more than 5 seconds
+starts over. Loads are smoothed, and two programs change places only when they differ clearly (`steady`). Names come with the
+data, need no further call, and characters that can't be shown are replaced.
+
+Cost on the current PC with 412 processes: 8.7 ms each time on the UI thread, so 0.43% of one core or 0.013% of the PC. The whole
+of winfo, 45 s each: Wide 0.027% of the PC and 87 MB, Sliver 0.014% and 82 MB, Sliver with the CPU pop-up and its list 0.042% and
+90 MB.
+
+The next events in Wide come from `CalendarService.follow`. It reads the months the pop-up opens with, so both use one answer.
+While the pop-up is open it decides what is read, and Wide shows what it had.
 
 ## Designs
 
@@ -199,7 +257,7 @@ A `Drawing` is a size and boxes, lines, circles, paths and texts with colour nam
 how the strip knows what to repaint: a clock without a second hand once a minute, for example. It also lets tests check
 positions without comparing pixels.
 
-A drawing can also have spots that answer clicks: the calendars of Dials and Panels. The strip then handles the pointer
+A drawing can also have spots that answer clicks: the calendars of Dials, Panels and Wide, and its events and processes. The strip then handles the pointer
 itself. `Browsing` tells the design which month is shown and what is under the pointer.
 
 Adding a design or gadget means adding one drawing function per design, with no change to the strip.
@@ -216,13 +274,13 @@ Needs Windows 11 (build 22000).
 
 | Question | Answer | Evidence |
 |---|---|---|
-| Does blur stop at the panes, leaving gaps clear? | Yes, with smooth edges, circles too | [glass-100.png](images/glass-100.png): blur on the left, none on the right |
+| Does blur stop at the panes, leaving gaps clear? | Yes, with smooth edges, circles too | `scripts/glass_check.py`: photographed with blur on the left, none on the right |
 | Do clicks in the gaps reach what is behind? | Yes | `WindowFromPoint` in gaps and on panes, at 100% and 150% |
-| Does it look right behind the strip, toolbar and flyout? | Yes | [Sliver](images/strip-sliver.png), [Dials](images/strip-dials.png), [Panels](images/strip-panels.png), [light](images/strip-light.png) |
+| Does it look right behind the strip, toolbar and flyout? | Yes | The same photographs, of all designs, dark and light |
 | Does the glass stay directly beneath after a drag and a layer change? | Yes | `GetWindow`, asked after each |
 
 Accent blur (`ACCENT_ENABLE_BLURBEHIND`), which `claude-usage` uses, was tried first and dropped: it ignores the window's
-region and fills the whole rectangle. `uv run python scripts/glass_check.py docs/images` makes the pictures again.
+region and fills the whole rectangle. `uv run python scripts/glass_check.py` takes the photographs again, into `build/glass`.
 
 - **Following the window.** `ui/glass.py` is the only caller. It moves both windows in one step while dragging
   (`DeferWindowPos`, physical pixels), puts the glass back beneath when Windows reports a new stacking order, and redoes the
@@ -325,11 +383,14 @@ saved is kept in memory, joined with later edits by hand, and saved with the nex
 - Unit: placement, config, calendar maths, sampler with recorded counter data from different PC shapes (4 threads, hybrid,
   128 threads, no GPU, two GPUs).
 - Drawing: each design's shapes on each PC shape, and every combination painted offscreen.
-- Look: `scripts/compare_mockup.py` draws app and mockup from the same readings and shows the
-  difference (needs Chrome): [Sliver](images/sliver-mockup-app-difference.png), [Panels](images/panels-mockup-app-difference.png)
-  and [Dials](images/dials-mockup-app-difference.png), mockup left, app right of it. The pop-ups too:
-  [CPU](images/popup-cpu.png), [network](images/popup-network.png), [calendar](images/popup-calendar.png), with made-up events. The settings window was compared by eye:
-  [dark](images/settings-dark.png), [light](images/settings-light.png), [connecting Google](images/settings-google.png).
+- Look: `scripts/compare_mockup.py` draws app and mockup from the same readings into `build/compare`, with the difference
+  (needs Chrome). Wide is compared with `mockups/groups.html`.
+- Pictures: `scripts/render.py` (`task pictures`) draws those of the README and the docs from made-up data, on a plain
+  background, without showing a window: [Sliver](images/strip-sliver.png), [Dials](images/strip-dials.png),
+  [Panels](images/strip-panels.png), [light](images/strip-light.png); the pop-ups of [CPU](images/popup-cpu.png),
+  [network](images/popup-network.png) and [calendar](images/popup-calendar.png); settings [dark](images/settings-dark.png),
+  [light](images/settings-light.png) and [with Google connected](images/settings-google.png). A test keeps the folder and
+  the links in step with the script.
 - By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. The checklist
   is [manual-tests.md](manual-tests.md).
 - Performance: `task perf` starts a winfo with scratch settings, measures it for a minute (`-- --seconds 300` for longer)

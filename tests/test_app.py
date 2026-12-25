@@ -56,8 +56,8 @@ def test_settings_window_and_strip_follow_each_other(app):
     app.controller.settings_requested.emit()
     window = app.settings_window
     assert window.isVisible()
-    assert window.gpu.count() > 1
-    assert window.network.count() > 1
+    assert window.performance.gpu.count() > 1
+    assert window.performance.network.count() > 1
     window.groups.design.buttons[Design.PANELS].click()
     assert app.controller.strip.width() == 136
     window.groups.transparency.setValue(70)
@@ -96,6 +96,20 @@ def test_google_is_connected_from_the_settings(app, tmp_path):
     assert card.other.text() == "Cancel"
     card.other.click()
     assert card.main.text() == "Connect Google Calendar"
+
+
+def test_calendar_link_is_added_from_the_settings(app, monkeypatch):
+    app.open_settings()
+    card = app.settings_window.link
+    card.field.setText("http://example.com/calendar.ics")
+    card.add_button.click()
+    assert "https://" in card.problem.text()
+    monkeypatch.setattr("winfo.service.threading.Thread.start", lambda _self: None)  # so that nothing is asked
+    card.field.setText("https://example.com/calendar.ics")
+    card.add_button.click()
+    assert not card.cancel_button.isHidden()
+    card.cancel_button.click()
+    assert not card.add_button.isHidden()
 
 
 def test_settings_say_what_is_missing(app, monkeypatch):
@@ -232,6 +246,21 @@ def test_start_at_login_from_tray_and_settings(app, monkeypatch):
     monkeypatch.setattr(autostart, "enable", lambda *_: None)  # PowerShell did nothing
     box.click()
     assert not box.isChecked()  # shows how it is
+
+
+def test_pinning_in_the_strip_is_saved(app):
+    app.set_shown(True)
+    watched = app.service._watchers
+    assert watched == set()
+    app.settings.change_strip(StripConfig(design=Design.WIDE), 0)
+    assert watched == {app.controller}
+    app.controller.pin_toggled.emit("blender")
+    assert app.settings.config.pinned_processes == ("blender",)
+    assert [p.name for p in app.controller._view.programs.pinned] == ["blender"]
+    app.set_shown(False)
+    assert watched == set()
+    app.close()
+    assert Settings().config.pinned_processes == ("blender",)
 
 
 # --- groups -----------------------------------------------------------------------------------
