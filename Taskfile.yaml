@@ -1,0 +1,95 @@
+version: "3"
+
+vars:
+  # A newer uv than the one on PATH can be used with: task test UV=C:/path/to/uv.exe
+  UV: '{{.UV | default "uv"}}'
+
+tasks:
+  default:
+    desc: "Available tasks"
+    cmds:
+      - task --list
+    silent: true
+
+  uv-version:
+    internal: true
+    run: once
+    silent: true
+    preconditions:
+      # Keep in step with required-version in pyproject.toml, which uv this old does not check itself.
+      - sh: |
+          version=$({{.UV}} --version) && version=${version#uv } && rest=${version#*.} &&
+          { [ "${version%%.*}" -gt 0 ] || [ "${rest%%.*}" -ge 9 ]; }
+        msg: "winfo needs uv 0.9 or newer. Run: uv self update"
+
+  dependencies:
+    desc: "Create the venv and install dependencies"
+    deps: [uv-version]
+    run: once
+    cmds:
+      - "{{.UV}} sync --all-groups"
+
+  hooks:
+    desc: "Install the pre-commit hooks into this clone"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run pre-commit install"
+
+  update-dependencies:
+    desc: "Update dependencies to latest versions"
+    deps: [uv-version]
+    cmds:
+      - "{{.UV}} lock --upgrade"
+
+  lint:
+    desc: "Check lint and formatting without changing files"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run ruff check --no-fix ."
+      - "{{.UV}} run ruff format --check ."
+
+  tidy:
+    desc: "Format and fix lint"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run ruff format ."
+      - "{{.UV}} run ruff check ."
+
+  test:
+    desc: "Run tests"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run pytest"
+
+  run:
+    desc: "Start winfo from this folder"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run python -m winfo.cli_tools.launcher"
+
+  perf:
+    desc: "Measure processor time and memory for a minute. Options: task perf -- --help"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run python scripts/perf.py {{.CLI_ARGS}}"
+
+  build:
+    desc: "Lint, test, then build the wheel into dist/"
+    cmds:
+      - task: lint
+      - task: test
+      - "{{.UV}} build --wheel --clear"
+      # So that the dist folder is all another PC needs.
+      - powershell -NoProfile -Command "Copy-Item scripts/install.ps1 dist/"
+
+  install:
+    desc: "Build, then install or update winfo for this user. Options: task install -- -StartAtLogin"
+    deps: [build]
+    cmds:
+      - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 {{.CLI_ARGS}}
+
+  icon:
+    desc: "Draw winfo.ico again, after a change to the tray icon"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run python scripts/make_icon.py"

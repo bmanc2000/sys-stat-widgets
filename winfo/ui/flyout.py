@@ -1,0 +1,171 @@
+"""The pop-out beside a gadget: its numbers in words, graphs, or months to browse. ``#fly`` in the mockup."""
+
+import math
+from datetime import date
+from typing import TYPE_CHECKING, override
+
+from PySide6.QtCore import QPointF, Qt, Signal
+
+from winfo.month import Month
+from winfo.ui.designs.base import Drawing, OpenIn, Span, Spot, paint
+from winfo.ui.glass import GlassWindow
+from winfo.ui.months import draw_months
+from winfo.ui.painting import painting
+from winfo.ui.tables import draw_details
+from winfo.win32.glass import Shape as Pane
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QMouseEvent, QWheelEvent
+
+    from winfo.events import Column
+    from winfo.view import Details
+
+_RADIUS = 10
+_MIN_SCALE = 0.4
+
+
+class Flyout(GlassWindow):
+    entered = Signal()
+    left = Signal()
+    day_clicked = Signal(object)  # a date
+    event_clicked = Signal(object)  # an OpenIn
+    minutes_chosen = Signal(int)  # for the graphs
+    month_turned = Signal(object)  # the Month now in the middle, by the user
+
+    def __init__(self) -> None:
+        super().__init__("winfo details", shadow=True)
+        self.drawing = Drawing(1, 1, ())
+        self.room: tuple[float, float] = (math.inf, math.inf)  # the largest size there is space for
+        self.scale = 1.0
+        self.month: Month | None = None  # set while a month is shown
+        self._graphs: Callable[[Spot | None], Drawing] | None = None  # set while graphs are shown
+        self._today = date.min
+        self._day: date | None = None  # last under the pointer; None: today
+        self._columns: tuple[Column, ...] = ()
+        self._under_pointer: Spot | None = None
+        self._turned = 0
+        self._second_click = False
+
+    def show_details(self, details: Details) -> None:
+        self.month = self._graphs = None
+        # While it is open it only gets wider, so that it does not twitch with every number.
+        least = self.drawing.width if self.isVisible() else 0
+        self._set_drawing(draw_details(details, least))
+
+    def show_graphs(self, draw: Callable[[Spot | None], Drawing]) -> None:
+        """``draw`` is given the spot under the pointer, and called again when that changes."""
+        self.month, self._graphs = None, draw
+        self._draw_again()
+
+    def show_months(self, month: Month, today: date, columns: tuple[Column, ...] = ()) -> None:
+        """``month`` in the middle. The day under the pointer stays chosen until the flyout closes."""
+        self.month, self._today, self._columns, self._graphs = month, today, columns, None
+        self._draw_again()
+
+    def clear(self) -> None:
+        """Forget what was shown: nothing is worked out for a flyout that is closed."""
+        self.month = self._graphs = self._day = None
+        self._columns = ()
+        self.drawing = Drawing(1, 1, ())  # which could hold events
+
+    def turn(self, months: int) -> None:
+        """Earlier or later; 0 goes back to the current month."""
+        if self.month is not None:
+            self.month = self.month.move(months) if months else Month.of(self._today)
+            self.month_turned.emit(self.month)  # answered by ``show_months`` with the events of those months
+
+    def _draw_again(self) -> None:
+        if self.month is not None:
+            draw = draw_months(
+                self.month, self._today, self._chosen_day(), self._columns, self.room, self._under_pointer
+            )
+            self._set_drawing(draw)
+        elif self._graphs is not None:
+            self._set_drawing(self._graphs(self._under_pointer))
+
+    def _chosen_day(self) -> date:
+        """The day whose events are listed: always one of the months that are shown."""
+        first, after = self.month.around()
+        days = (self._day, self._today)
+        return next((d for d in days if d and first <= d < after), date(self.month.year, self.month.month, 1))
+
+    def _set_drawing(self, drawing: Drawing) -> None:
+        if drawing == self.drawing:
+            return
+        self.drawing = drawing
+        width, height = drawing.width, drawing.height
+        self.scale = max(min(1.0, self.room[0] / width, self.room[1] / height), _MIN_SCALE)
+        self.setFixedSize(round(width * self.scale), round(height * self.scale))
+        self.set_panes((Pane(0, 0, self.width(), self.height(), _RADIUS * self.scale),))
+        self.update()
+
+    def _point_at(self, position: QPointF | None) -> None:
+        spot = None
+        if position is not None:
+            x, y = position.x() / self.scale, position.y() / self.scale
+            spot = next((s for s in self.drawing.spots if s.contains(x, y)), None)
+        if spot != self._under_pointer:
+            self._under_pointer = spot
+            if spot is not None and isinstance(spot.action, date):
+                self._day = spot.action
+            self.setCursor(Qt.CursorShape.PointingHandCursor if spot else Qt.CursorShape.ArrowCursor)
+            self._draw_again()
+
+    @override
+    def paintEvent(self, _event) -> None:
+        with painting(self) as p:
+            self.paint_glass(p)
+            p.scale(self.scale, self.scale)
+            paint(p, self.drawing.shapes, self.theme)
+
+    @override
+    def enterEvent(self, _event) -> None:
+        self.entered.emit()
+
+    @override
+    def leaveEvent(self, _event: QEvent) -> None:
+        self._point_at(None)
+        self.left.emit()
+
+    @override
+    def mouseMoveEvent(self, e: QMouseEvent) -> None:
+        self._point_at(e.position())
+
+    @override
+    def mousePressEvent(self, _event: QMouseEvent) -> None:
+        self._second_click = False
+
+    @override
+    def mouseDoubleClickEvent(self, _event: QMouseEvent) -> None:
+        self._second_click = True
+
+    @override
+    def mouseReleaseEvent(self, e: QMouseEvent) -> None:
+        self._point_at(e.position())
+        if e.button() != Qt.MouseButton.LeftButton or self._under_pointer is None:
+            return
+        action = self._under_pointer.action
+        if isinstance(action, Span):
+            self.minutes_chosen.emit(action.minutes)
+        elif isinstance(action, date | OpenIn):
+            if not self._second_click:  # a double-click opens one page; on an arrow it turns two months
+                (self.event_clicked if isinstance(action, OpenIn) else self.day_clicked).emit(action)
+        else:
+            self.turn(action)
+
+    @override
+    def wheelEvent(self, e: QWheelEvent) -> None:
+        steps, self._turned = wheel_steps(self._turned, e)
+        if steps:
+            self.turn(steps)
+        e.accept()
+
+
+def wheel_steps(before: int, e: QWheelEvent) -> tuple[int, int]:
+    """Whole wheel steps towards the user, and what is left over. Touchpads send many small movements."""
+    total = before - e.angleDelta().y()
+    steps = int(total / 120)
+    return steps, total - steps * 120

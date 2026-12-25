@@ -7,10 +7,21 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
 - Python 3.14, uv, Taskfile, hatchling, ruff, pytest and pytest-qt, laid out like `claude-usage`.
 - PySide6-Essentials (Qt Widgets), with all gadgets drawn by `QPainter`. No web engine.
 - Windows APIs through `ctypes`. No other runtime dependency.
-- **No database.** The last 60 seconds of readings live in memory; settings are a TOML file.
-- Installed with `uv tool install`, so each PC needs only uv.
+- **No database.** The last five minutes of readings live in memory; settings are a TOML file.
+- Installed with `uv tool install` by `scripts/install.ps1`, so each PC needs only uv. An old uv is left alone and only used
+  to run a newer one. The script closes a running winfo with `winfo --quit`, which goes through the pipe of the
+  single-instance check, so that settings are saved and reserved space is given back.
+  - Before that it loads the wheel in a throwaway environment (`uv tool run --isolated`), which also downloads Python and
+    Qt, so an update that can't be fetched or started changes nothing. It stops if winfo is still running afterwards,
+    also one that hides its path (started as administrator). If installing fails, the winfo that was there is started
+    again, as far as it survived.
+  - uv prints UTF-8, so its folders are read as that, and refused if they can't be right.
+  - Shortcuts are made by the installed winfo (`winfo --make-shortcut <folder>`). `-Uninstall` removes them before it
+    looks for uv.
+- Start at login is a shortcut in the Startup folder (`autostart.py`), off by default. Shortcuts are written through the
+  shell's `IShellLinkW` with `ctypes`: `WScript.Shell` can't handle names outside the PC's code page.
 
-Reused from `claude-usage` by copying and adapting: `winblur.py`, `autostart.py`, `startup_error.py`, logging, the
+Reused from `claude-usage` by copying and adapting: `autostart.py`, `startup_error.py`, logging, the
 config loader, the single-instance check and the Qt-free launcher.
 
 ## Layout
@@ -22,32 +33,69 @@ winfo/
   paths.py  log.py  autostart.py  startup_error.py
   sensors/
     pdh.py          ctypes wrapper for Windows performance counters
-    topology.py     cores and their types, drives, adapters
+    topology.py     cores and their types, drives, adapters, memory
+    source.py       everything the sampler asks Windows for, behind one interface tests can replace
     sampler.py      one sample per tick -> Reading
   placement.py      pure geometry: edges, snapping, scaling, fallback display
+  history.py        five minutes of every graph, in compact arrays
+  month.py          calendar arithmetic
+  calendars.py      where a clicked day opens, and which Outlook this PC has
+  events.py         events by day, and the interface of whatever they come from
+  outlook.py        classic Outlook: read events, show a day
+  google.py         Google Calendar: sign in, keep the sign-in, read events
+  view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
   win32/
-    blur.py         glass and window shape
+    glass.py        blurred panes behind a window
+    messages.py     lock, sleep, display, taskbar and settings messages; whether anybody can see the desktop
+    localtime.py    the PC's local time
     appbar.py       reserve and release screen space
     zorder.py       on top, behind, full-screen detection
-    session.py      lock, sleep and display-off events
+    monitors.py     which output a display is connected to
+    dispatch.py     automation of other programs (COM), used by the Outlook helper
+    protect.py      encryption for this Windows user only (DPAPI)
   ui/
-    strip.py        the window: layout, drag, layer
-    toolbar.py  flyout.py  settings.py  tray.py  theme.py
+    glass.py        GlassWindow: base of strip, toolbar and flyout; keeps the glass beneath its window
+    shadow.py       soft shadow of toolbar and flyout
+    painting.py     a painter that always ends and logs what went wrong
+    strip.py        the window: layout, drag
+    controller.py   strip, toolbar and flyout together: hover, layer, links
+    displays.py     Qt's screens as placement displays
+    guide.py        where a dragged strip will land
+    graphs.py  tables.py  months.py  what the flyout shows: graphs, words, three months with events
+    toolbar.py  flyout.py  settings.py  frosted.py  google_card.py  tray.py  theme.py
+    setup_steps.py  `google-calendar-setup.md`, which is in the package, as a page for the browser
     designs/
-      base.py       Design interface and shared drawing helpers
+      base.py       Design interface, shapes and their painting
+      compact_month.py  the calendar of Dials and Panels, used in the strip itself
       sliver.py  dials.py  panels.py
-  service.py        timer; connects sampler to UI
-  cli_tools/        launcher and main
+  service.py        timer that connects sampler to UI; events; settings that follow edits of the file
+  cli_tools/        launcher, app, and the helper that talks to Outlook
 ```
 
 Everything outside `ui/`, `service.py` and `cli_tools/` is Qt-free, so it can be tested without a window.
 
 ## Data flow
 
-`QTimer` (1 s) -> `Sampler.sample()` -> `Reading` -> `History` -> the strip repaints only gadgets whose drawn values changed.
+Timer -> `Sampler.sample()` -> `Reading` -> `History` -> `View` -> the strip repaints only gadgets whose drawing changed.
 
-Sampling runs on the UI thread at first: a probe on the current PC took about 3 ms per sample for all counters. If any
-PC exceeds 10 ms, sampling moves to a worker thread. The sampler's interface does not change.
+The strip draws from `History`, whole readings of the last minute. The pop-ups' graphs come from `history.Trace`: one array
+of 300 four-byte numbers for each core, the total, every GPU and its memory, download and upload. That is 34,800 bytes on
+the current PC (24 cores, one GPU) and 160 KB for 128 cores. Adding a second takes 0.03 ms. A second without a reading is NaN,
+which the graphs leave open. Graphs are only worked out while their pop-up is open: 8 ms a second for the CPU pop-up with
+one minute, 26 ms with five.
+
+The timer is aimed at just after each full second, so the clock is right. The time comes from `GetLocalTime`, which follows
+time zone changes while the app runs. The timer stops while the strip is hidden, the PC is locked or asleep, or the
+display is off (`WM_WTSSESSION_CHANGE`, `WM_POWERBROADCAST` with `GUID_CONSOLE_DISPLAY_STATE`). On return it takes a sample
+at once. Should Windows' message about the return be missed, the pointer on the strip counts as one. In a remote session the
+state of this PC's own display is ignored.
+
+A reading that fails is logged once and unknown for that sample. The others go on, and drives stay listed, so the strip keeps
+its size.
+
+Sampling runs on the UI thread at first. Measured on the current PC (32 threads, about 1000 GPU Engine instances), 40
+full samples one second apart: 3.3 ms on average, 4.6 ms at most, and 1.6 ms of processor time each. Opening the query
+takes about 120 ms once. If any PC exceeds 10 ms, sampling moves to a worker thread. The sampler's interface does not change.
 
 ## Readings
 
@@ -59,60 +107,216 @@ any Windows language.
 | Per-thread CPU | `\Processor Information(*)\% Processor Time` |
 | GPU usage | `\GPU Engine(*)\Utilization Percentage`: sum by engine across processes, then take the busiest engine per adapter |
 | Video memory used | `\GPU Adapter Memory(*)\Dedicated Usage` |
+| Main memory used by a GPU that shares it | `\GPU Adapter Memory(*)\Shared Usage` |
 | Video memory total, adapter name | DXGI adapter description, matched by LUID |
 | Drive read and write | `\LogicalDisk(*)\Disk Read Bytes/sec` and `Write` |
-| Drive space | `GetDiskFreeSpaceExW`, every 30 s |
-| Network | `\Network Interface(*)\Bytes Received/sec` and `Sent` |
+| Drive space | `GetDiskFreeSpaceExW`, every 30 s; removable drives every 5 s |
+| Network | `\Network Interface(*)\Bytes Received/sec` and `Sent`, for the adapters `GetIfTable2` calls physical and connected (listed again every 5 s) |
 | Memory | `GlobalMemoryStatusEx` |
 | Core types | `GetLogicalProcessorInformationEx`, efficiency class per core |
 
-Checked on the current PC without admin rights: every PDH counter above except `Bytes Sent`, and the core types (8 performance cores with
-two threads, 16 efficiency cores with one). The DXGI, memory and drive-space calls are not checked yet.
+Checked on the current PC without admin rights: every row above, including the core types (8 performance cores with two
+threads, 16 efficiency cores with one).
+
+- **Newly started apps:** a wildcard counter is matched again on every collection. A process that began using the GPU
+  after the query was opened showed up in `GPU Engine(*)` at the next one-second samples (14 new instances, with its load
+  on the 3D engine) and was gone after it ended, without adding the counter again.
+- **Unknown values:** rates need two samples, so the first sample has none. After a pause of more than 5 seconds they are
+  also unknown once, because they would be the average over the pause.
+- **Idle threads:** Windows books idle time late, which can make a load negative. PDH calls such a value invalid, and
+  refuses every thread's value if it happens to the total (14 of 100 samples at 0.1 s, 2 of 60 at 0.3 s, 0 of 150 at 1 s
+  on this PC; likelier on an idle one). So CPU load is worked out from the counter's raw idle time, and limited to 0-100%.
+- **More than 64 threads:** counter names are "group,number". If the first number turns out to be a memory node instead,
+  the names are matched to threads by order. Tested with made-up data only; no such PC was available.
+- **Several GPUs:** the busiest is chosen on smoothed load, so a short burst does not switch the gadget. The list is read
+  again when an adapter appears, disappears or restarts. While a counter belongs to an adapter Windows does not list yet
+  (driver update, login), it is read again after 5, 10, 20 seconds and so on, at most 5 minutes apart.
+- **Integrated graphics (decided 2026-12-24):** a GPU with less than 1 GiB of its own memory works mostly in main memory.
+  For those, used and total are dedicated plus shared. Other GPUs show only their own memory. When loads are equal, the
+  GPU with its own memory is shown.
+- **Clock corrections:** processor counters are stamped with the time of day. If that differs by more than 20% from the time
+  that really passed, CPU load is unknown for that sample.
+- **Drives:** fixed and removable drives with readable space. Network and optical drives are left out.
+
+## Calendar events
+
+`EventSource.read(first, after)` gives the events of some days and says how it went. It may block: a `Feed` calls it on a
+thread of its own and keeps the last good answer in memory. `CalendarService` has one feed for each connected calendar and
+turns them into the columns of the pop-up. Another source, such as Microsoft Graph, needs only a class with `read` and
+`close`. A question can change while its answer is on its way, for example when a calendar is turned off. Questions are numbered, an
+answer to an older one is dropped, and the feed asks again. Another account or client gets a feed of its own; the old one is
+closed and its answers are ignored. Nothing is read while the pop-up is closed. While it is open Outlook is asked again after 5 minutes, or on opening
+if the last answer is older than a minute; after a failure from 15 seconds on, up to a minute apart. After a refusal it is
+not asked again until winfo restarts or the setting is turned off and on.
+
+**Outlook is read by a helper process** (`cli_tools/outlook_helper.py`) that lives for a moment and writes JSON to a pipe. COM
+calls into Outlook wait as long as Outlook is busy, for example while it shows a question. A thread stuck like that can't be
+ended, and a mistake in the hand-written COM calls would take the strip along; a process can simply be killed, which happens
+after 20 seconds. It costs a third of a second of start-up and no memory in between. It uses `GetActiveObject`, which finds
+a running Outlook and never starts one. The order matters: sort by start, include recurring events, then restrict to the
+visible months, so that a calendar with thousands of items is not walked through. At most 2000 events or 12 seconds; days
+after that say so. Titles never appear in `repr`, in the log or in error messages, and the helper's error output is thrown away.
+
+**Google** (`google.py`) is read directly on the feed's thread, as its requests have time limits: 15 seconds without an answer and
+60 for a whole read. Only the standard library is used. Google's own packages would add some ten more for what is one form, one
+answer from the browser and two addresses to read. `http`, `ssl` and the encryption load only once Google is connected.
+
+- *Signing in* is OAuth 2.0 for installed apps: the system browser, PKCE, a random `state`, and an answer to a random port on
+  127.0.0.1 that no other program can share. Requests without the right `state` get "404" and do not end the wait. Google's
+  addresses are fixed, whatever the client file says, and redirects are not followed, as they would take the token along.
+- *Kept* in `google.dat`, encrypted with DPAPI: client, refresh token, account name, and the calendars with their choice. Not in
+  `config.toml`, which people copy and share. The access token lasts an hour and stays in memory. If saving fails, winfo tries
+  again for a moment, then every 30 seconds and when it ends. The old file is deleted only if its sign-in no longer holds.
+- *Reading*: `singleEvents` has Google expand recurring events. At most 4 pages of 2500 events for each calendar; days after that
+  say so. The list of calendars is read again every hour. Times are converted by Windows with the rules of that year.
+- *Pace*: again after 10 minutes, or on opening after 2; after a failure from 30 seconds on, doubled each time up to 30 minutes.
+  Opening the pop-up never waits longer than 2 minutes, unless Google said how long in `Retry-After` (at most a day). After `invalid_grant` not until the user signs in again.
+- *Refusals*: a 403 with `requiredAccessLevel`, `forbidden` or only `PERMISSION_DENIED` is about one calendar, such as one shared
+  for free/busy only. That calendar is skipped, unless no other could be read either. A missing permission asks the user to sign
+  in again; every other 403, such as `rateLimitExceeded`, is a failure of the whole read. Google documents the limits, but not
+  the answer for a free/busy calendar, so that one is not checked with a real one.
+- Errors carry Google's one-word reason at most. The log has the kind of failure or its number, never an address or an answer.
+
+**The new Outlook** (`olk.exe`) offers other programs no automation, and Microsoft documents no link to a day in it or in
+Outlook on the web. Days open at `https://outlook.office.com/calendar/view/day/2026/12/24`, the address the web app itself
+shows. As the app for mail links the new Outlook is an `AppX...` name; its application id tells which app that is.
 
 ## Designs
 
-A design turns readings into drawing and knows nothing about docking:
+A design turns readings into a list of shapes and knows nothing about docking or painting:
 
 ```python
 class Design(Protocol):
     thickness: int
-    def size(self, gadget: GadgetId, vertical: bool, topology: Topology) -> QSize: ...
-    def paint(self, p: QPainter, gadget: GadgetId, rect: QRect, view: View) -> None: ...
-    def panes(self, layout: Layout) -> list[Pane]: ...   # glass shapes behind the gadgets
+    def draw(self, gadget: GadgetId, vertical: bool, view: View, browsing: Browsing) -> Drawing | None: ...  # None: nothing to show on this PC
+    def arrange(self, drawings: Sequence[tuple[GadgetId, Drawing]], vertical: bool) -> Layout: ...  # places, glass panes
 ```
+
+A `Drawing` is a size and boxes, lines, circles, paths and texts with colour names. Two drawings can be compared, which is
+how the strip knows what to repaint: a clock without a second hand once a minute, for example. It also lets tests check
+positions without comparing pixels.
+
+A drawing can also have spots that answer clicks: the calendars of Dials and Panels. The strip then handles the pointer
+itself. `Browsing` tells the design which month is shown and what is under the pointer.
 
 Adding a design or gadget means adding one drawing function per design, with no change to the strip.
 
 ## Window and glass
 
-The strip is one frameless Qt tool window. The toolbar and flyout are separate windows, so they never change its size.
-`claude-usage`'s blur fills a window's whole rectangle, which suits Sliver. Panels has gaps between panes and Dials has
-round panes, so the window must be cut to shape with `SetWindowRgn`.
+The strip is one frameless Qt tool window. The toolbar and flyout are separate windows, so they never change its size. None
+takes the focus.
 
-**This is the main technical risk.** Region edges are not smoothed, so round panes may look jagged. Plan step 2 tests it
-before anything depends on it. Options, in order: draw a smooth ring over the cut edge; one small window per pane; tinted
-glass without blur for Dials only.
+**Choice (plan step 2): a second window with composition blur beneath each of them.** `win32/glass.py` makes a window that
+never gets the focus or a click, directly beneath the content window. In it Windows.UI.Composition draws one host backdrop
+visual per pane, cut to a rounded rectangle. The content window paints tint, light edge and gadgets, all antialiased.
+Needs Windows 11 (build 22000).
+
+| Question | Answer | Evidence |
+|---|---|---|
+| Does blur stop at the panes, leaving gaps clear? | Yes, with smooth edges, circles too | [glass-100.png](images/glass-100.png): blur on the left, none on the right |
+| Do clicks in the gaps reach what is behind? | Yes | `WindowFromPoint` in gaps and on panes, at 100% and 150% |
+| Does it look right behind the strip, toolbar and flyout? | Yes | [Sliver](images/strip-sliver.png), [Dials](images/strip-dials.png), [Panels](images/strip-panels.png), [light](images/strip-light.png) |
+| Does the glass stay directly beneath after a drag and a layer change? | Yes | `GetWindow`, asked after each |
+
+Accent blur (`ACCENT_ENABLE_BLURBEHIND`), which `claude-usage` uses, was tried first and dropped: it ignores the window's
+region and fills the whole rectangle. `uv run python scripts/glass_check.py docs/images` makes the pictures again.
+
+- **Following the window.** `ui/glass.py` is the only caller. It moves both windows in one step while dragging
+  (`DeferWindowPos`, physical pixels), puts the glass back beneath when Windows reports a new stacking order, and redoes the
+  shapes when the scaling changes.
+- **Making it again.** After unlock, resume or a display change the glass is closed and made anew. When a Windows setting
+  changes, it is checked again whether transparency effects are on.
+- **Old blur.** Windows keeps the blurred picture until something it takes for a change, and misses some: a window that
+  slides away left part of its colour in about 6 of 10 tries, and a window that appears just as the strip shows was
+  missed in 11 of 14. Every second, and 0.4 s after the glass is made or restacked, the opacity of the glass window changes
+  between 255 and 254 of 255, which makes Windows look again. That corrected all 21 such cases on this PC. Changing an
+  opacity, offset, size, clip or brush inside the composition did not. Cost, from a test with 20 a second instead of one:
+  about 0.07% of one core in dwm.exe, 0.03% in winfo and 0.01% of the GPU.
+- **Shadow.** The toolbar and flyout have the mockup's shadow (`ui/shadow.py`), in a third window beneath the glass that lets
+  clicks through. Painted in the content window it would catch them, because its pixels are not fully transparent.
+- **Without blur** (Windows 10, transparency effects off, or a failure) the tint is made stronger, so text stays readable.
 
 ## Docking and displays
 
 - `placement.py` takes display rectangles, scaling, edge and strip length, and returns a rectangle. No Windows calls, so
   every multi-display arrangement can be tested, including negative coordinates and mixed scaling.
-- Displays are identified by manufacturer, model and serial number, falling back to device name.
-- *Reserve space* registers the strip as an app bar (`SHAppBarMessage`), which also places it correctly beside the
-  taskbar. It is released on quit, on layer change and on undocking. A crash destroys the window, and startup checks that no space is
-  still reserved.
-- Display changes, scaling changes and Explorer restarts all trigger placement again.
+- **Corners.** `snap` is given its own last answer and keeps that edge while the pointer is within 44 units of it, so the way
+  into a corner decides the direction. The outline (`ui/guide.py`) is the rectangle that docking will use, from the same
+  functions.
+- **Sliding.** While a drag of a docked strip is attached to its edge, only the pointer's movement along the edge counts.
+  `settle` turns the place it is dropped at into `start`, `middle`, `end` or `free` with a part from 0 to 1 of the free
+  length, and `dock` turns that into a rectangle; the outline uses both, so it can't differ from the result. A strip that
+  fills its edge has nowhere to slide and keeps the place it had.
+- **Contrast themes.** The settings window asks Windows for the colours, as Qt's palette can follow later, and looks again after
+  each message about settings, colours or theme.
+- With *Reserve space* the band still takes the whole edge, since Windows knows no shorter one.
+- Displays are identified by manufacturer, model and serial number. Without a serial number the output is added: the
+  monitor's device path from `EnumDisplayDevicesW`, because `QScreen.name()` is the same for two displays that are alike.
+  The name does not depend on what else is connected. If the exact name is not there, a display of the same name at another
+  output is taken.
+- **Layout and drawings** are replaced together, by `refit` only. While the strip is dragged they stay, and gadgets that come,
+  go or change size wait for the drop. A drag also ends when the window loses the mouse, such as by Win+L.
+- When a window arrives on a display with other scaling, Windows can resize it once more. The strip checks its place after
+  every move and resize, and corrects it up to three times. Not tested live: only one display was available.
+- **Full-screen apps.** With every sample, and once a second while hidden, the windows are gone through from front to back
+  (0.05 ms). The frontmost ordinary window on the strip's display decides: borderless and as large as the display hides the
+  strip. Windows' own windows, click-through overlays and small windows that stay on top are passed over. A maximized
+  window with a frame never counts, and on a display without a taskbar neither does one with a title bar: apps that draw
+  their own can be exactly as large as the display. Reserved space is kept meanwhile, so other windows don't move. The log
+  says which kind of window it was.
+- If the match is wrong, the tray offers *Show* while the strip is hidden this way. That window is then disregarded until
+  it changes its place or kind, or another one is matched.
+- *Show*, from the tray or by starting winfo again, also ends an assumed absence (lock, sleep, display off), in case the
+  message that ends it was missed.
+- *Reserve space* registers the strip as an app bar (`win32/appbar.py`, `SHAppBarMessage`), which also places it correctly
+  beside the taskbar and other app bars. It is released on quit, hiding, layer change and undocking; while the strip is
+  dragged the space stays until it is dropped. Windows is only told of real changes, so its own message about a new work
+  area causes no loop. The strip counts its own space as free, because Windows takes it out of the work area.
+- After a crash: the window's number is in `reserved-space.txt` while it holds space. At the next start that space is given
+  back if the window no longer exists. In a test with a killed process Windows 11 had already done so within 0.3 s.
+- When Explorer starts again it has forgotten who reserves space. Its message `TaskbarCreated` makes the strip reserve again;
+  Qt puts the tray icon back by itself.
+- After space is given back Qt's work area is the old one for a moment. Until it changes, the strip counts the space as free,
+  so it stays where it is.
+- Tested live on all four edges of one display at 100%: the work area shrank by exactly 64 px each time, above the taskbar
+  at the bottom, and was the same as before afterwards. Not tested live: other scalings and several displays.
+- Display changes and scaling changes trigger placement again.
 
 ## Settings
 
 `%LOCALAPPDATA%\winfo\config.toml`, separate on each PC. Tests redirect it with `WINFO_HOME`. Invalid values fall back
-to defaults and are logged. Writes go to a temporary file first, then replace the original.
+to defaults and are logged. Writes go to a temporary file first, then replace the original. A locked file is retried for
+half a second. The file is watched, so edits by hand apply at once.
+
+`ui/settings.py` is a window with a `Config` of its own that it shows and sends on after every change. `ui/frosted.py` has its
+glass and controls: a `GlassWindow` that is an ordinary window to Windows, styled by a style sheet, with the parts painted that
+a style sheet can't do. The glass is a separate window that Windows would leave behind when the user goes to another virtual
+desktop, and Windows sends no message about that, so while it is open the window looks five times a second whether it is
+hidden that way. The app
+applies it at once and saves it 0.4 s after the last one, because the transparency slider changes many times a second.
+
+No setting the user wrote is lost on a save. The file is read again first, and once more just before it is replaced:
+settings edited by hand since then are kept, unless the app changes the same one. If any setting in the file was not used as
+written (locked at startup, a typo, an unknown, rejected or out-of-range value, the same setting changed twice), the file is
+first copied to `config.kept-<time>.toml`. Comments are not kept and do not cause a copy; the first lines of the file say so.
+A file that can't be read is never replaced. While it can't be, it is tried again every 5 seconds. A change that could not be
+saved is kept in memory, joined with later edits by hand, and saved with the next change or at the end.
 
 ## Testing
 
 - Unit: placement, config, calendar maths, sampler with recorded counter data from different PC shapes (4 threads, hybrid,
   128 threads, no GPU, two GPUs).
-- Drawing: each design rendered offscreen for each PC shape and compared with reference images.
-- By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. A checklist will
-  live in `docs/manual-tests.md`.
-- Performance: `task perf` runs the app for five minutes and reports CPU and memory against the spec.
+- Drawing: each design's shapes on each PC shape, and every combination painted offscreen.
+- Look: `scripts/compare_mockup.py` draws app and mockup from the same readings and shows the
+  difference (needs Chrome): [Sliver](images/sliver-mockup-app-difference.png), [Panels](images/panels-mockup-app-difference.png)
+  and [Dials](images/dials-mockup-app-difference.png), mockup left, app right of it. The pop-ups too:
+  [CPU](images/popup-cpu.png), [network](images/popup-network.png), [calendar](images/popup-calendar.png), with made-up events. The settings window was compared by eye:
+  [dark](images/settings-dark.png), [light](images/settings-light.png), [connecting Google](images/settings-google.png).
+- By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. The checklist
+  is [manual-tests.md](manual-tests.md).
+- Performance: `task perf` starts a winfo with scratch settings, measures it for a minute (`-- --seconds 300` for longer)
+  and reports processor time, memory and handles against the spec. `-- --dwm 4` compares dwm.exe with and without the strip.
+  After the pop-ups, Google and the frosted settings window were added: 0.016% closed with 81 MB, 0.020 to 0.026% and 84 to
+  89 MB with a pop-up open (30 s each). Before that: measured on a 32-thread PC: 0.013% of the PC (0.40% of one core) over five minutes, 79 MB working set of which 37 MB is
+  private, no growth. The font settings in `theme.py` matter: letting Qt look for missing fonts opens every font on the PC,
+  about 50 MB.

@@ -1,0 +1,451 @@
+"""The app: the strip, its tray icon and a single running instance."""
+
+import atexit
+import getpass
+import logging
+import os
+import re
+import subprocess
+import sys
+import time
+import zlib
+from pathlib import Path
+from typing import TYPE_CHECKING, override
+
+from PySide6.QtCore import QCoreApplication, QLockFile, QObject, QStandardPaths, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+
+from winfo import autostart, paths
+from winfo.config import Layer
+from winfo.log import configure_logging
+from winfo.startup_error import TITLE, startup_message, win32_message_box
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from PySide6.QtWidgets import QWidget
+
+    from winfo.ui.settings import SettingsWindow
+    from winfo.win32.messages import Event
+
+_SHOW, _QUIT = b"show", b"quit"
+_CONNECT_MS = 500
+_NOTIFY_WAIT_S = 3.0  # how long a later launch keeps trying while the first is still starting
+_RETRY_S = 0.1
+_COVERED_MS = 1000  # how often to look whether a full-screen app is still there
+LOCK_NAME = "winfo.lock"
+QUIT_OPTION = "--quit"  # ends a running winfo in an orderly way; used by the install script
+
+log = logging.getLogger(__name__)
+
+
+def server_name() -> str:
+    """The single-instance pipe name for this Windows user: pipe names are shared by all users of a PC.
+
+    A winfo with a data folder of its own (``WINFO_HOME``) has a name of its own, as it does not share the lock either.
+    """
+    try:
+        user = getpass.getuser()
+    except OSError:
+        user = "unknown"
+    other = f"-{zlib.crc32(str(paths.data_dir()).encode()):08x}" if os.environ.get("WINFO_HOME") else ""
+    return f"winfo-{re.sub(r'[^A-Za-z0-9_-]', '_', user)}{other}"
+
+
+class InstanceServer(QLocalServer):
+    """Emits what a later launch asks for. Holds the instance lock until ``close``."""
+
+    show_requested = Signal()
+    quit_requested = Signal()
+
+    def __init__(self, parent: QObject | None = None, lock: QLockFile | None = None) -> None:
+        super().__init__(parent)
+        self._lock = lock
+        self.newConnection.connect(self._accept)
+
+    @override
+    def close(self) -> None:
+        super().close()
+        if self._lock is not None:
+            self._lock.unlock()
+            self._lock = None
+
+    def _accept(self) -> None:
+        while self.hasPendingConnections():
+            sock = self.nextPendingConnection()
+            sock.readyRead.connect(lambda s=sock: self._read(s))
+            sock.disconnected.connect(sock.deleteLater)
+            self._read(sock)
+
+    def _read(self, sock: QLocalSocket) -> None:
+        asked = bytes(sock.readAll().data()) if sock.bytesAvailable() else b""
+        if _SHOW in asked:
+            self.show_requested.emit()
+        if _QUIT in asked:
+            self.quit_requested.emit()
+
+
+def _ask_first(name: str, what: bytes, wait_s: float = _NOTIFY_WAIT_S) -> bool:
+    """Send a request to the running instance, retrying while it may still be starting its server."""
+    deadline = time.monotonic() + wait_s
+    while True:
+        sock = QLocalSocket()
+        sock.connectToServer(name)
+        if sock.waitForConnected(_CONNECT_MS):
+            sock.write(what)
+            # Closing waits for the bytes to go out; destroying a socket with unsent data would drop them.
+            sock.disconnectFromServer()
+            if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
+                sock.waitForDisconnected(_CONNECT_MS)
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(_RETRY_S)
+
+
+def ensure_single_instance(app: QCoreApplication, name: str | None = None) -> InstanceServer | None:
+    """Return a listening server if this is the first instance; else tell the first to show and return None.
+
+    A lock file in the data directory decides which launch is first: on Windows a second ``QLocalServer.listen`` on
+    the same name also succeeds. The server only carries the "show" message.
+    """
+    name = name or server_name()
+    lock = QLockFile(str(paths.data_dir() / LOCK_NAME))
+    lock.setStaleLockTime(0)  # never by age; a lock left by a process that is gone is still taken over
+    if not lock.tryLock(0):
+        if not _ask_first(name, _SHOW):
+            log.warning("Another winfo holds the lock but did not answer")
+        return None
+    QLocalServer.removeServer(name)
+    server = InstanceServer(app, lock)
+    if not server.listen(name):
+        log.warning("Could not listen for other instances: %s", server.errorString())
+    return server
+
+
+def _open_in_notepad(path: str) -> None:
+    notepad = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "notepad.exe"
+    subprocess.Popen([str(notepad), path])
+
+
+def open_file(
+    path: str,
+    opener: Callable[[str], object] | None = None,
+    fallback: Callable[[str], object] = _open_in_notepad,
+) -> None:
+    """Open the settings file in the user's editor; Notepad when no app is associated with ``.toml``."""
+    try:
+        (opener or os.startfile)(path)
+    except OSError:
+        log.info("No app opened %s; trying Notepad", path)
+        try:
+            fallback(path)
+        except OSError:
+            log.exception("Could not open the settings file")
+
+
+def open_url(url: str) -> bool:
+    return QDesktopServices.openUrl(QUrl(url))
+
+
+def show_setup_steps() -> None:
+    """The steps for Google Calendar, as a page on this PC in the browser."""
+    from winfo.ui.setup_steps import make_page
+
+    try:
+        open_url(make_page().as_uri())
+    except OSError:
+        log.exception("Could not write the page with the setup steps")
+
+
+def ask_for_client_file(window: QWidget | None) -> str:
+    """The file that Google gave the user. Empty if the user changed their mind."""
+    downloads = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+    return QFileDialog.getOpenFileName(window, "Choose the file from Google", downloads, "Client file (*.json)")[0]
+
+
+class App(QObject):
+    """Everything that is visible, connected to the readings and the settings."""
+
+    def __init__(
+        self,
+        parent: QObject | None = None,
+        opener: Callable[[str], object] = open_file,
+        ask_for_file: Callable[[QWidget | None], str] = ask_for_client_file,
+    ) -> None:
+        super().__init__(parent)
+        # Imported after the single-instance check, so a launch that only asks the first to show skips them.
+        from winfo.sensors.sampler import Sampler
+        from winfo.sensors.source import WindowsSource
+        from winfo.service import CalendarService, GoogleAccount, SamplerService, Settings
+        from winfo.ui.controller import StripController
+        from winfo.ui.tray import Tray
+        from winfo.win32 import zorder
+        from winfo.win32.appbar import AppBar
+        from winfo.win32.messages import Presence
+
+        self._opener, self._ask_for_file = opener, ask_for_file
+        self._full_screen_beside = zorder.full_screen_beside
+        self._unchanged = zorder.unchanged
+        self._found = None  # the full-screen window last found
+        self._overruled = None  # one the user asked to have the strip shown despite
+        self.presence = Presence()
+        self.covered = False  # by a full-screen app on the strip's display
+        self._covered_timer = QTimer(self)
+        self._covered_timer.setInterval(_COVERED_MS)
+        self._covered_timer.timeout.connect(self._look_for_full_screen)
+        self.settings = Settings(parent=self)
+        self.service = SamplerService(Sampler(WindowsSource()), parent=self)
+        self.calendar = CalendarService(open_url, parent=self)
+        self.google = GoogleAccount(self.calendar, open_url, parent=self)
+        self.appbar = AppBar(paths.reserved_space_path())
+        self.appbar.recover()
+        atexit.register(self.appbar.release)  # in case the app ends without closing its windows
+        self.controller = StripController(self.calendar, appbar=self.appbar, parent=self)
+        self.shown = False
+        self.settings_window: SettingsWindow | None = None  # made when it is first opened
+        self.tray = Tray(self._visible_to_user, self._on_top, autostart.is_enabled)
+
+        self.settings.changed.connect(self._apply)
+        self.service.updated.connect(self.controller.show_view)
+        self.service.updated.connect(lambda _view: self._inform_settings_window())
+        self.service.updated.connect(lambda _view: self._look_for_full_screen())
+        self.calendar.changed.connect(self.controller.events_changed)
+        self.google.changed.connect(self._inform_settings_window)
+        self.controller.config_changed.connect(self.settings.change_strip)
+        self.controller.settings_requested.connect(self.open_settings)
+        self.controller.strip.desktop_event.connect(self._desktop_event)
+        self.controller.strip.pointed_at.connect(self._user_seen)
+        self.controller.watch_displays()
+        self.tray.toggle_requested.connect(lambda: self.set_shown(not self._visible_to_user()))
+        self.tray.on_top_toggled.connect(self.controller.set_on_top)
+        self.tray.settings_requested.connect(self.open_settings)
+        self.tray.start_at_login_toggled.connect(self._set_start_at_login)
+        self._apply(self.settings.config)
+
+    def _visible_to_user(self) -> bool:
+        """Whether the tray offers to hide the strip rather than to show it."""
+        return self.shown and not self.covered
+
+    def _on_top(self) -> bool:
+        return self.settings.config.strips[0].effective_layer is not Layer.BEHIND
+
+    def _set_start_at_login(self, on: bool) -> None:
+        autostart.set_enabled(on)
+        self.tray.sync()  # which show what came of it
+        self._inform_settings_window()
+
+    def _apply(self, config) -> None:
+        self.service.set_config(config)
+        self.calendar.set_config(config)
+        self.controller.set_config(config.strips[0])
+        if self.settings_window is not None:
+            self.settings_window.set_config(config)
+            self._inform_settings_window()
+
+    def set_shown(self, shown: bool) -> None:
+        """Show or hide the strip, as the user asks."""
+        if shown:
+            self.presence.seen()  # someone asks, whatever message was missed
+            if self.shown and self.covered:  # hidden by us, not by the user, who wants it back
+                self._overruled, self.covered = self._found, False
+        self.shown = shown
+        self._update()
+        self.tray.sync()
+
+    def _update(self) -> None:
+        """Nothing is sampled or drawn while the strip is hidden or can't be seen."""
+        visible, away = self.shown and not self.covered, self.presence.away
+        if visible and not away:
+            self.service.start()  # which can find a full-screen app and call this again
+            visible = self.shown and not self.covered
+        else:
+            self.service.stop()
+        if self.shown and self.covered and not away:
+            self._covered_timer.start()
+        else:
+            self._covered_timer.stop()
+        self.controller.strip.covered = self.shown and self.covered
+        if visible != self.controller.strip.isVisible():
+            self.controller.set_visible(visible)
+        elif not self.shown:
+            self.controller.strip.refit()  # gives back the space it kept during full screen
+
+    def _look_for_full_screen(self) -> None:
+        strip = self.controller.strip
+        found = self._full_screen_beside(strip.backing.handle())
+        if self._overruled:
+            if found == self._overruled:
+                found = None
+            elif found or not self._unchanged(self._overruled):
+                self._overruled = None
+        self._found = found
+        if bool(found) == self.covered:
+            return
+        self.covered = bool(found)
+        if found:
+            log.info("Hidden while an app is full screen (%s)", found)
+        else:
+            log.info("Back after an app was full screen")
+        self._update()
+        self.tray.sync()
+
+    def _desktop_event(self, event: Event) -> None:
+        before = self.presence.away
+        self.presence.note(event)
+        if self.presence.away != before:
+            if not before:
+                self.service.stop()
+                self.controller.hide_extras()
+            # Not at once: Windows waits for an answer to its message.
+            QTimer.singleShot(0, self, self._update)
+
+    def _user_seen(self, _gadget: object) -> None:
+        if self.presence.away:
+            self.presence.seen()
+            self._update()
+
+    def open_settings(self) -> None:
+        if self.settings_window is None:
+            from winfo.ui.settings import SettingsWindow
+            from winfo.ui.tray import make_icon
+
+            window = self.settings_window = SettingsWindow(self.controller.float_place)
+            window.setWindowIcon(make_icon())
+            window.changed.connect(self.settings.change)
+            window.file_requested.connect(self.open_settings_file)
+            window.start_at_login_toggled.connect(self._set_start_at_login)
+            card = window.google
+            card.file_wanted.connect(self._choose_google_client)
+            card.steps_wanted.connect(show_setup_steps)
+            card.sign_in.connect(self.google.sign_in)
+            card.canceled.connect(self.google.cancel)
+            card.disconnected.connect(self.google.sign_out)
+            card.calendar_toggled.connect(self.google.choose_calendar)
+            window.set_config(self.settings.config)
+        window = self.settings_window
+        window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+        window.show()
+        self._inform_settings_window()
+        window.raise_()
+        window.activateWindow()
+
+    def _inform_settings_window(self) -> None:
+        """Tell it what there is to choose from now."""
+        window = self.settings_window
+        if window is None or not window.isVisible():
+            return
+        from winfo.config import GadgetId
+        from winfo.ui.displays import current_displays
+        from winfo.ui.settings import Facts
+
+        view, strip = self.controller.view, self.controller.strip
+        gpus = view.topology.gpus if view else ()
+        drives = view.reading.drives if view else ()
+        empty = {GadgetId.GPU: not gpus, GadgetId.DRIVES: not view.drives} if view else {}
+        window.set_facts(
+            Facts(
+                displays=current_displays(),
+                gpus=tuple(g.name for g in gpus),
+                adapters=tuple(a.name for a in self.service.network_adapters),
+                drives=tuple(d.letter for d in drives),
+                left_out=strip.left_out,
+                empty=tuple(g for g, nothing in empty.items() if nothing),
+                blur_missing=strip.backing.missing,
+                starts_at_login=autostart.is_enabled(),
+                outlooks=self.calendar.outlooks,
+                events_refused=self.calendar.refused,
+                google=self.google.status(),
+            )
+        )
+
+    def _choose_google_client(self) -> None:
+        path = self._ask_for_file(self.settings_window)
+        if path:
+            self.google.choose_client(Path(path))
+
+    def open_settings_file(self) -> None:
+        self.settings.flush()
+        if not Path(self.settings.path).exists():
+            self.settings.save()
+        self._opener(self.settings.path)
+
+    def close(self) -> None:
+        self.settings.flush()
+        if self.settings_window is not None:
+            self.settings_window.close()
+        self._covered_timer.stop()
+        self.service.close()
+        self.controller.close()
+        self.google.close()
+        self.calendar.close()
+        self.tray.hide()
+        self.appbar.release()
+        atexit.unregister(self.appbar.release)
+
+
+def _log_uncaught(exc_type, exc, tb) -> None:
+    if issubclass(exc_type, KeyboardInterrupt):
+        sys.__excepthook__(exc_type, exc, tb)
+        return
+    log.error("Unhandled exception", exc_info=(exc_type, exc, tb))
+
+
+def _run() -> int:
+    if QUIT_OPTION in sys.argv[1:]:
+        qt = QCoreApplication.instance() or QCoreApplication(sys.argv)
+        _ask_first(server_name(), _QUIT, wait_s=0)
+        return 0
+    qt = QApplication.instance() or QApplication(sys.argv)
+    qt.setQuitOnLastWindowClosed(False)
+    server = ensure_single_instance(qt)
+    if server is None:
+        log.info("winfo is already running; asked it to show")
+        return 0
+    try:
+        app = App(qt)
+        app.tray.quit_requested.connect(qt.quit)
+        server.show_requested.connect(lambda: app.set_shown(True))
+        server.quit_requested.connect(qt.quit)
+        app.tray.show()
+        app.set_shown(True)
+        try:
+            return qt.exec()
+        finally:
+            app.close()
+    finally:
+        server.close()
+
+
+def show_startup_error(text: str, win32_box: Callable[[str], object] = win32_message_box) -> None:
+    """Show ``text`` in a Qt message box; fall back to a Windows one if Qt can't start."""
+    try:
+        app = QApplication.instance() or QApplication(sys.argv)
+        if not isinstance(app, QApplication):
+            raise TypeError("a QCoreApplication can't show message boxes")
+        QMessageBox.critical(None, TITLE, text)
+    except Exception:
+        log.warning("Qt could not show the startup error; using a Windows message box", exc_info=True)
+        win32_box(text)
+
+
+def main(notify: Callable[[str], object] = show_startup_error) -> None:
+    """Run the app. A startup failure is logged and shown in a message box, as there is no console."""
+    try:
+        configure_logging()
+        sys.excepthook = _log_uncaught  # otherwise errors in Qt slots are lost; the app keeps running
+        code = _run()
+    except Exception as error:
+        log.exception("winfo failed")
+        try:
+            notify(startup_message(error))
+        except Exception:
+            log.exception("Could not show the startup error")
+        sys.exit(1)
+    sys.exit(code)
+
+
+if __name__ == "__main__":
+    main()

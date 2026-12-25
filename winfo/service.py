@@ -1,0 +1,673 @@
+"""What runs in the background: taking a sample every second, and keeping the settings file and the app in step."""
+
+import contextlib
+import logging
+import math
+import threading
+import time
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, Signal
+
+from winfo import calendars, outlook, paths
+from winfo.calendars import GoogleStatus, Link, Opens, Outlooks
+from winfo.config import CalendarApp, Config, ConfigFile, retry
+from winfo.events import Column, Events, Kind, State, ago
+from winfo.history import Trace
+from winfo.model import History, Reading
+from winfo.view import View
+from winfo.win32.localtime import local_now
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from datetime import date, datetime
+    from pathlib import Path
+
+    from winfo.config import StripConfig
+    from winfo.events import EventSource
+    from winfo.google import Account, GoogleEvents, Servers, SignIn
+    from winfo.sensors.sampler import Sampler
+    from winfo.sensors.topology import NetworkAdapter
+
+log = logging.getLogger(__name__)
+
+_AFTER_THE_SECOND_MS = 60  # Qt's timers may be up to 5% early; this keeps every tick within its own second
+_RETRY_READING_MS = 5000
+_SAVE_AFTER_MS = 400
+
+
+class SamplerService(QObject):
+    """While started, emits a new ``View`` just after every full second."""
+
+    updated = Signal(object)
+
+    def __init__(
+        self, sampler: Sampler, now: Callable[[], datetime] = local_now, parent: QObject | None = None
+    ) -> None:
+        super().__init__(parent)
+        self._sampler = sampler
+        self._now = now
+        self._config = Config()
+        self._history = History()
+        self._trace = Trace()
+        self._failed = False
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._tick)
+
+    def set_config(self, config: Config) -> None:
+        self._config = config
+        self._sampler.pinned_gpu = config.gpu
+        self._sampler.pinned_network = config.network
+
+    @property
+    def network_adapters(self) -> tuple[NetworkAdapter, ...]:
+        return self._sampler.network_adapters
+
+    @property
+    def running(self) -> bool:
+        return self._timer.isActive()
+
+    def start(self) -> None:
+        if not self.running:
+            self._tick()
+
+    def stop(self) -> None:
+        self._timer.stop()
+
+    def close(self) -> None:
+        self.stop()
+        self._sampler.close()
+
+    def _tick(self) -> None:
+        # Started first, so that an error further on can't stop the clock.
+        self._timer.start(_until_next_second(self._now()))
+        reading = self._sample()
+        self._history = self._history.add(reading)
+        self._trace.add(reading, self._sampler.topology)
+        self.updated.emit(
+            View(
+                now=self._now(),
+                topology=self._sampler.topology,
+                history=self._history,
+                drive_letters=self._config.drives,
+                second_hand=self._config.strips[0].second_hand,
+                trace=self._trace,
+            )
+        )
+
+    def _sample(self) -> Reading:
+        try:
+            reading = self._sampler.sample()
+        except Exception:
+            if not self._failed:
+                log.exception("Taking a sample failed")
+            self._failed = True
+            # Everything unknown, rather than the last values. The drives stay listed, so that the strip keeps its size.
+            before = self._history.latest
+            drives = tuple(replace(d, read=None, write=None) for d in before.drives) if before else ()
+            return Reading(time=time.monotonic(), drives=drives)
+        self._failed = False
+        return reading
+
+
+def _until_next_second(now: datetime) -> int:
+    return 1000 - now.microsecond // 1000 + _AFTER_THE_SECOND_MS
+
+
+@dataclass(frozen=True, slots=True)
+class Pace:
+    """How often a source is asked, in seconds, while somebody looks."""
+
+    again: float
+    on_opening: float
+    after_failing: float  # doubled each time it fails again
+    at_most: float  # between tries
+
+
+OUTLOOK_PACE = Pace(again=300, on_opening=60, after_failing=15, at_most=60)
+GOOGLE_PACE = Pace(again=600, on_opening=120, after_failing=30, at_most=1800)
+_SAVE_AGAIN_MS = 30_000
+_LAST_REQUEST_S = 3  # when winfo ends just after the user disconnected
+_READ_AFTER_MS = 250
+_READABLE_YEARS = 1950, 4400  # Outlook's own calendar ends in 4500
+
+
+class Feed(QObject):
+    """The events of one source: asks it on a thread of its own, and keeps what it said last. In memory only."""
+
+    changed = Signal()
+    _read = Signal(int, object)  # the number of the question, and Events, from the thread that read them
+
+    def __init__(self, kind: Kind, source: EventSource, pace: Pace, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.kind = kind
+        self._source: EventSource | None = source
+        self._pace = pace
+        self.state = State.READING
+        self.updated: datetime | None = None  # when ``_events`` were read
+        self._events: Events | None = None  # the last that were read well
+        self._wanted: tuple[date, date] | None = None
+        self._looked_at = False
+        self._reading = False
+        self._question = 0  # goes up when another answer is needed than the one that is on its way
+        self._failures = 0
+        self._asked_at = -math.inf
+        self._not_before = -math.inf  # the source asked to be left alone until then
+        # A moment after the pop-up opens or turns, as the pointer may only pass by and the wheel turn on.
+        self._start_timer = QTimer(self)
+        self._start_timer.setSingleShot(True)
+        self._start_timer.setInterval(_READ_AFTER_MS)
+        self._start_timer.timeout.connect(self._start)
+        self._read.connect(self._finished, Qt.ConnectionType.QueuedConnection)
+
+    def want(self, first: date, after: date, opened: bool) -> None:
+        self._wanted, self._looked_at = (first, after), True
+        if self._due(opened) and not self._reading and not self._start_timer.isActive():
+            self._start_timer.start()
+
+    def _due(self, opened: bool) -> bool:
+        if self.state.final:
+            return False
+        since = time.monotonic() - self._asked_at
+        if time.monotonic() < self._not_before:
+            return False
+        if self._failures:
+            pause = min(self._pace.after_failing * 2 ** (self._failures - 1), self._pace.at_most)
+            return since > (min(pause, self._pace.on_opening) if opened else pause)
+        if self._events is None or (self._events.first, self._events.after) != self._wanted:
+            return True
+        return since > (self._pace.on_opening if opened else self._pace.again)
+
+    def ask_again(self) -> None:
+        """What is known is out of date, such as after other calendars were chosen. So is an answer on its way."""
+        self._question += 1
+        self._asked_at, self._failures = -math.inf, 0
+        self._events = None
+        self.state = State.FAILED if time.monotonic() < self._not_before else State.READING
+        self.changed.emit()
+
+    def rest(self) -> None:
+        """Nobody looks any more."""
+        self._looked_at = False
+        self._start_timer.stop()
+
+    def column(self, now: datetime) -> Column:
+        late = ""
+        if self.state is State.SIGN_IN:
+            late = "Sign in again"
+        elif self._failures and self._events is not None and self.updated is not None:
+            late = f"Offline, updated {ago(self.updated, now)}"
+        return Column(self.kind, self.state, self._events, late)
+
+    def _start(self) -> None:
+        if self._source is None or self._wanted is None or self._reading:
+            return
+        self._reading = True
+        source, wanted, question = self._source, self._wanted, self._question
+
+        def read() -> None:
+            try:
+                events = source.read(*wanted)
+            except Exception as e:
+                log.warning("Reading events failed (%s)", type(e).__name__)  # not its text, which could quote one
+                events = Events(State.FAILED, *wanted)
+            with contextlib.suppress(RuntimeError):  # winfo has ended meanwhile
+                self._read.emit(question, events)
+
+        threading.Thread(target=read, name="events", daemon=True).start()
+
+    def _finished(self, question: int, events: Events) -> None:
+        if self._source is None:
+            return
+        self._reading = False
+        self._not_before = time.monotonic() + events.wait if events.wait else -math.inf
+        if question != self._question:
+            if self._looked_at and self._due(opened=False):
+                self._start_timer.start()
+            return
+        self._asked_at = time.monotonic()
+        self.state = events.state
+        if events.state is State.READY:
+            self._failures = 0
+            self._events, self.updated = events, local_now()
+        else:
+            self._failures = min(self._failures + 1, 20)
+            if events.state.final:
+                self._events = None
+        self.changed.emit()  # whoever looks at other months by now asks for those
+
+    def close(self) -> None:
+        self._start_timer.stop()
+        if self._source is not None:
+            self._source.close()
+        self._source = self._events = None
+
+
+class CalendarService(QObject):
+    """Opens days in the user's calendar, and has the events of the months that are looked at."""
+
+    changed = Signal()  # there are other events than before
+    _not_opened = Signal(object, bool)
+
+    def __init__(
+        self,
+        open_url: Callable[[str], object],
+        find_outlooks: Callable[[], Outlooks] = calendars.find_outlooks,
+        make_source: Callable[[], EventSource] = outlook.OutlookEvents,
+        open_day: Callable[[date], bool] = outlook.open_day,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._open_url = open_url
+        self._find_outlooks = find_outlooks
+        self._make_source = make_source
+        self._open_day = open_day
+        self._setting: tuple[CalendarApp, bool] | None = None
+        self.outlooks = Outlooks()
+        self.opens = Opens.GOOGLE
+        self.feeds: dict[Kind, Feed] = {}  # of the calendars that are connected
+        self._opening: threading.Thread | None = None
+        self._not_opened.connect(self._open_in_browser, Qt.ConnectionType.QueuedConnection)
+
+    def set_config(self, config: Config) -> None:
+        setting = config.calendar, config.outlook_events
+        if setting != self._setting:
+            self._setting = setting
+            self.look()
+
+    @property
+    def refused(self) -> bool:
+        """Whether Outlook does not let winfo read events."""
+        feed = self.feeds.get(Kind.OUTLOOK)
+        return feed is not None and feed.state is State.REFUSED
+
+    def look(self) -> None:
+        """Find out again what there is on this PC, as the mail app can be changed at any time."""
+        setting, wanted = self._setting or (CalendarApp.AUTOMATIC, True)
+        self.outlooks = self._find_outlooks()
+        self.opens = calendars.opens(setting, self.outlooks)
+        possible = wanted and calendars.events_possible(self.opens, self.outlooks)
+        if possible and Kind.OUTLOOK not in self.feeds:
+            self.connect_source(Kind.OUTLOOK, self._make_source(), OUTLOOK_PACE)
+        elif not possible:
+            self.disconnect_source(Kind.OUTLOOK)
+
+    # --- events ---------------------------------------------------------------------------------
+
+    def connect_source(self, kind: Kind, source: EventSource, pace: Pace) -> None:
+        self.disconnect_source(kind)
+        feed = self.feeds[kind] = Feed(kind, source, pace, self)
+        feed.changed.connect(self.changed)
+        self.changed.emit()
+
+    def disconnect_source(self, kind: Kind) -> None:
+        """Also forgets its events."""
+        if feed := self.feeds.pop(kind, None):
+            feed.close()
+            feed.deleteLater()
+            self.changed.emit()
+
+    def want(self, first: date, after: date, opened: bool = False) -> tuple[Column, ...]:
+        """The events of these days as far as they are known now. ``changed`` follows when there are more.
+
+        Called again and again while the months are looked at. ``opened``: they have just been opened.
+        """
+        feeds = [self.feeds[kind] for kind in Kind if kind in self.feeds]
+        if not _READABLE_YEARS[0] <= first.year < _READABLE_YEARS[1]:
+            return tuple(Column(feed.kind, State.READY, Events(State.READY, first, after)) for feed in feeds)
+        for feed in feeds:
+            feed.want(first, after, opened)
+        now = local_now()
+        return tuple(feed.column(now) for feed in feeds)
+
+    def rest(self) -> None:
+        """Nobody looks at the months any more."""
+        for feed in self.feeds.values():
+            feed.rest()
+
+    # --- opening --------------------------------------------------------------------------------
+
+    def open(self, day: date, whole_month: bool = False, kind: Kind | None = None) -> None:
+        """In the calendar chosen in the settings, or in the one of ``kind``."""
+        self.look()
+        where = self.opens
+        if kind is Kind.GOOGLE:
+            where = Opens.GOOGLE
+        elif kind is Kind.OUTLOOK and where is Opens.GOOGLE:
+            where = Opens.CLASSIC_OUTLOOK
+        if where is not Opens.CLASSIC_OUTLOOK:
+            self._open_url(calendars.url(where, day, whole_month))
+            return
+        if self._opening is not None and self._opening.is_alive():
+            return  # Outlook is still starting for the last click
+        outlook.let_come_forward()
+
+        def show() -> None:
+            if not self._open_day(day):
+                with contextlib.suppress(RuntimeError):
+                    self._not_opened.emit(day, whole_month)
+
+        self._opening = threading.Thread(target=show, name="open day", daemon=True)
+        self._opening.start()
+
+    def _open_in_browser(self, day: date, whole_month: bool) -> None:
+        log.warning("Outlook could not show its calendar; opening it on the web")
+        self._open_url(calendars.url(Opens.OUTLOOK_WEB, day, whole_month))
+
+    def close(self) -> None:
+        for kind in tuple(self.feeds):
+            self.disconnect_source(kind)
+
+
+class GoogleAccount(QObject):
+    """The user's connection to Google Calendar: signing in, what is kept of it, and the source of its events.
+
+    ``winfo.google`` is imported only by those who use it: it brings Python's encryption along.
+    """
+
+    changed = Signal()
+    _page = Signal(object, str)  # these come from other threads
+    _ended = Signal(object, object, str)
+    _revoked = Signal(bool)
+
+    def __init__(
+        self,
+        service: CalendarService,
+        open_url: Callable[[str], object],
+        servers: Servers | None = None,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._service, self._open_url = service, open_url
+        self._servers = {"servers": servers} if servers else {}
+        self._account: Account | None = None
+        self._source: GoogleEvents | None = None
+        self._attempt: SignIn | None = None
+        self._revoking: threading.Thread | None = None
+        self._problem = ""
+        self._kept: Account | None = None  # what the file holds, as far as is known
+        self._unsaved = False
+        self._save_again = QTimer(self)
+        self._save_again.setSingleShot(True)
+        self._save_again.timeout.connect(self._save_late)
+        self._page.connect(self._show_page, Qt.ConnectionType.QueuedConnection)
+        self._ended.connect(self._sign_in_ended, Qt.ConnectionType.QueuedConnection)
+        self._revoked.connect(self._told_google, Qt.ConnectionType.QueuedConnection)
+        service.changed.connect(self._look_at_source)
+        if paths.google_path().exists():
+            from winfo.google import Vault
+
+            self._account = self._kept = Vault().load()
+            if self._account is None:
+                self._problem = "The connection that was kept can't be read. Choose the client file again."
+            self._use_account()
+
+    def status(self) -> GoogleStatus:
+        feed = self._service.feeds.get(Kind.GOOGLE)
+        unsaved = "The connection to Google could not be saved yet. winfo keeps trying." if self._unsaved else ""
+        problem = self._problem or unsaved or (self._source.problem if self._source else "")
+        account = self._account
+        if account is None:
+            return GoogleStatus(problem=problem)
+        if self._attempt is not None:
+            link = Link.SIGNING_IN
+        elif not account.signed_in:
+            link = Link.READY
+        elif feed is not None and feed.state is State.SIGN_IN:
+            link = Link.EXPIRED
+        else:
+            link = Link.CONNECTED
+        return GoogleStatus(link, account.name, account.calendars, problem, feed.updated if feed else None)
+
+    # --- what the user does -------------------------------------------------------------------
+
+    def choose_client(self, path: Path) -> None:
+        """Take over the client from the file that Google gave the user. The file itself is not needed again."""
+        from winfo.google import Account, GoogleError, read_client_file
+
+        try:
+            client = read_client_file(path)
+        except GoogleError as e:
+            self._problem = str(e)
+        else:
+            self.cancel()
+            self._problem = ""
+            self._account = Account(client)
+            self._keep()
+            self._use_account()
+        self.changed.emit()
+
+    def sign_in(self) -> None:
+        if self._account is None or self._attempt is not None:
+            return
+        from winfo.google import GoogleError, SignIn
+
+        attempt = SignIn(self._account.client, lambda url: self._page.emit(attempt, url), **self._servers)
+
+        def run() -> None:
+            account, problem = None, ""
+            try:
+                account = attempt.run()
+            except GoogleError as e:
+                problem = str(e)
+            except Exception as e:
+                log.warning("Signing in at Google failed (%s)", type(e).__name__)  # its text could hold a secret
+                problem = "Signing in failed."
+            with contextlib.suppress(RuntimeError):  # winfo has ended meanwhile
+                self._ended.emit(attempt, account, problem)
+
+        self._attempt, self._problem = attempt, ""
+        threading.Thread(target=run, name="sign in", daemon=True).start()
+        self.changed.emit()
+
+    def cancel(self) -> None:
+        if self._attempt is not None:
+            self._attempt.cancel()
+            self._attempt = None
+            self.changed.emit()
+
+    def sign_out(self) -> None:
+        """Forget the sign-in, the calendars and their events, here and at Google. The client stays."""
+        if self._account is None or not self._account.signed_in:
+            return
+        token, self._account = self._account.refresh_token, self._account.signed_out()
+        self._problem = ""
+        self._use_account()
+        self._keep()
+        self._revoke(token)
+        self.changed.emit()
+
+    def choose_calendar(self, calendar_id: str, on: bool) -> None:
+        if self._source is None:
+            return
+        self._account = self._source.choose(calendar_id, on)
+        self._keep()
+        self._service.feeds[Kind.GOOGLE].ask_again()
+        self.changed.emit()
+
+    # --- what follows from it -----------------------------------------------------------------
+
+    def _use_account(self) -> None:
+        """Have the calendar service ask Google, or stop that, which also forgets the events."""
+        self._source = None
+        if self._account is None or not self._account.signed_in:
+            self._service.disconnect_source(Kind.GOOGLE)
+            return
+        from winfo.google import GoogleEvents
+
+        self._source = GoogleEvents(self._account, **self._servers)
+        self._service.connect_source(Kind.GOOGLE, self._source, GOOGLE_PACE)
+
+    def _keep(self, tries: int = 5) -> None:
+        """Save, or if that fails try again later and at the end."""
+        from winfo.google import Vault
+
+        account, kept = self._account, self._kept
+        try:
+            retry(lambda: Vault().save(account), tries)
+        except OSError as e:
+            log.warning("The connection to Google can't be saved (%s)", type(e).__name__)
+            self._unsaved = True
+            self._save_again.start(_SAVE_AGAIN_MS)
+            if kept is None or (kept.client, kept.refresh_token) != (account.client, account.refresh_token):
+                with contextlib.suppress(OSError):  # rather nothing than a sign-in that no longer holds
+                    paths.google_path().unlink(missing_ok=True)
+        else:
+            self._kept, self._unsaved = account, False
+            self._save_again.stop()
+
+    def _save_late(self) -> None:
+        self._keep(tries=1)
+        self.changed.emit()
+
+    def _look_at_source(self) -> None:
+        """Reading also brings the list of calendars up to date."""
+        if self._source is None or self._account is None:
+            return
+        account = self._source.account
+        if account != self._account:
+            self._account = account
+            self._keep()
+        self.changed.emit()
+
+    def _show_page(self, attempt: SignIn, url: str) -> None:
+        if attempt is self._attempt and self._open_url(url) is False:
+            self.cancel()
+            self._problem = "The browser could not be opened."
+            self.changed.emit()
+
+    def _sign_in_ended(self, attempt: SignIn, account: Account | None, problem: str) -> None:
+        if attempt is not self._attempt:  # canceled
+            if account is not None:
+                self._revoke(account.refresh_token)
+            return
+        self._attempt, self._problem = None, problem
+        if account is not None:
+            before = {c.id: c.chosen for c in self._account.calendars} if self._account else {}
+            calendars = tuple(replace(c, chosen=before.get(c.id, c.chosen)) for c in account.calendars)
+            self._account = replace(account, calendars=calendars)
+            self._keep()
+            self._use_account()
+        self.changed.emit()
+
+    def _revoke(self, token: str) -> None:
+        from winfo.google import revoke
+
+        def run() -> None:
+            done = revoke(token, **self._servers)
+            with contextlib.suppress(RuntimeError):
+                self._revoked.emit(done)
+
+        self._revoking = threading.Thread(target=run, name="revoke", daemon=True)
+        self._revoking.start()
+
+    def _told_google(self, done: bool) -> None:
+        if not done:
+            self._problem = (
+                "winfo has forgotten the sign-in, but could not tell Google. You can remove winfo's access yourself at "
+                "myaccount.google.com/connections."
+            )
+            self.changed.emit()
+
+    def close(self) -> None:
+        if self._attempt is not None:
+            self._attempt.cancel()
+            self._attempt = None
+        if self._unsaved:
+            self._keep()
+            self._save_again.stop()
+        if self._revoking is not None:
+            self._revoking.join(_LAST_REQUEST_S)
+
+
+class Settings(QObject):
+    """The current settings. Applies edits made to the file by hand, and saves changes made in the app."""
+
+    changed = Signal(object)  # a Config
+
+    def __init__(self, file: ConfigFile | None = None, delay_ms: int = 300, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._file = file or ConfigFile()
+        self.config = self._file.load()
+        self._unsaved = False  # the last save failed, so the file lacks something
+        # Editors often save by replacing the file, which shows up as a change to its folder. The delay lets them end.
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(delay_ms)
+        self._timer.timeout.connect(lambda: self._reload())
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(_SAVE_AFTER_MS)
+        self._save_timer.timeout.connect(self.save)
+        self._watcher = QFileSystemWatcher(self)
+        self._watcher.fileChanged.connect(self._timer.start)
+        self._watcher.directoryChanged.connect(self._timer.start)
+        self._retry_timer = QTimer(self)  # one, however often it is started
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.setInterval(_RETRY_READING_MS)
+        self._retry_timer.timeout.connect(lambda: self._reload(tries=1))
+        self._watch()
+        self._retry_if_unread()
+
+    def _retry_if_unread(self) -> None:
+        if self._file.unread:
+            self._retry_timer.start()
+        else:
+            self._retry_timer.stop()
+
+    @property
+    def path(self) -> str:
+        return str(self._file.path)
+
+    def _watch(self) -> None:
+        for path, watched in (
+            (self._file.path, self._watcher.files),
+            (self._file.path.parent, self._watcher.directories),
+        ):
+            if path.exists() and path.as_posix() not in watched():
+                self._watcher.addPath(path.as_posix())
+
+    def _reload(self, tries: int = 5) -> None:
+        self._watch()
+        if self._save_timer.isActive():
+            self.save()  # which also takes over what was edited in the file
+            return
+        config = self._file.reload(self.config if self._unsaved else None, tries)
+        self._retry_if_unread()
+        if config is not None and self._unsaved:
+            self._save_timer.start()
+        self._apply(config)
+
+    def _apply(self, config: Config | None) -> None:
+        if config is not None and config != self.config:
+            self.config = config
+            self.changed.emit(config)
+
+    def change_strip(self, strip: StripConfig) -> None:
+        self.save(replace(self.config, strips=(strip, *self.config.strips[1:])))
+
+    def change(self, config: Config) -> None:
+        """Apply at once and save a moment later, as a slider changes many times a second."""
+        self._apply(config)
+        self._save_timer.start()
+
+    def flush(self) -> None:
+        """Save now what still waits for it."""
+        if self._save_timer.isActive() or self._unsaved:
+            self.save()
+
+    def save(self, config: Config | None = None) -> None:
+        """Save, or if that fails go on with the new settings until the app ends."""
+        self._save_timer.stop()
+        wanted = config or self.config
+        try:
+            wanted = self._file.save(wanted)
+            self._unsaved = False
+        except OSError:
+            self._unsaved = True
+            log.exception("Could not save the settings")
+        self._retry_if_unread()
+        self._apply(wanted)
+        self._watch()
