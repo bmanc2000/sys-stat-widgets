@@ -72,7 +72,15 @@ Look: the updated mockup. Work happens in a worktree on `feature/corners-and-pop
 - [x] 34. Settings window of frosted glass, always, whatever the strip's transparency and blur are
 - [x] 33. Events from Google Calendar, clearly marked as such: read-only sign-in in the browser, with a client the user makes
   in their own Google account (approved by the user; signing in for real is theirs to do)
-- [ ] Review 6
+- [x] Review 6 (two reviews of 10abf77..436e24f; 6 findings and 5 smaller, all real and all fixed, each with a test)
+  - Months still being read said "Too many events"; the narrow pop-up cut off its last row when offline
+  - An answer from before a calendar was turned off could still be shown; reads are now numbered. Disconnecting and another
+    account were safe already, and now have a test
+  - One failed save deleted a sign-in that still held; now it is saved again later
+  - One calendar that Google refuses hid all events; now only that one is skipped
+  - Changing between two contrast themes kept the old colours. Not tried live, as that changes the user's Windows settings
+  - A strip that fills its edge lost its place when dragged; "&" in a calendar's name made a shortcut; opening the pop-up could
+    wait 30 minutes after a failure; "updated" now uses the strip's clock; the setup steps are in the package
 - [ ] 35. Events with the new Outlook: waits for the user and their IT department (Microsoft sign-in needs approval)
 
 ## Decisions

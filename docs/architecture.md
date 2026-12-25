@@ -63,6 +63,7 @@ winfo/
     guide.py        where a dragged strip will land
     graphs.py  tables.py  months.py  what the flyout shows: graphs, words, three months with events
     toolbar.py  flyout.py  settings.py  frosted.py  google_card.py  tray.py  theme.py
+    setup_steps.py  `google-calendar-setup.md`, which is in the package, as a page for the browser
     designs/
       base.py       Design interface, shapes and their painting
       compact_month.py  the calendar of Dials and Panels, used in the strip itself
@@ -142,7 +143,9 @@ threads, 16 efficiency cores with one).
 `EventSource.read(first, after)` gives the events of some days and says how it went. It may block: a `Feed` calls it on a
 thread of its own and keeps the last good answer in memory. `CalendarService` has one feed for each connected calendar and
 turns them into the columns of the pop-up. Another source, such as Microsoft Graph, needs only a class with `read` and
-`close`. Nothing is read while the pop-up is closed. While it is open Outlook is asked again after 5 minutes, or on opening
+`close`. A question can change while its answer is on its way, for example when a calendar is turned off. Questions are numbered, an
+answer to an older one is dropped, and the feed asks again. Another account or client gets a feed of its own; the old one is
+closed and its answers are ignored. Nothing is read while the pop-up is closed. While it is open Outlook is asked again after 5 minutes, or on opening
 if the last answer is older than a minute; after a failure from 15 seconds on, up to a minute apart. After a refusal it is
 not asked again until winfo restarts or the setting is turned off and on.
 
@@ -162,11 +165,16 @@ answer from the browser and two addresses to read. `http`, `ssl` and the encrypt
   127.0.0.1 that no other program can share. Requests without the right `state` get "404" and do not end the wait. Google's
   addresses are fixed, whatever the client file says, and redirects are not followed, as they would take the token along.
 - *Kept* in `google.dat`, encrypted with DPAPI: client, refresh token, account name, and the calendars with their choice. Not in
-  `config.toml`, which people copy and share. The access token lasts an hour and stays in memory.
+  `config.toml`, which people copy and share. The access token lasts an hour and stays in memory. If saving fails, winfo tries
+  again for a moment, then every 30 seconds and when it ends. The old file is deleted only if its sign-in no longer holds.
 - *Reading*: `singleEvents` has Google expand recurring events. At most 4 pages of 2500 events for each calendar; days after that
   say so. The list of calendars is read again every hour. Times are converted by Windows with the rules of that year.
 - *Pace*: again after 10 minutes, or on opening after 2; after a failure from 30 seconds on, doubled each time up to 30 minutes.
-  After `invalid_grant` not until the user signs in again.
+  Opening the pop-up never waits longer than 2 minutes, unless Google said how long in `Retry-After` (at most a day). After `invalid_grant` not until the user signs in again.
+- *Refusals*: a 403 with `requiredAccessLevel`, `forbidden` or only `PERMISSION_DENIED` is about one calendar, such as one shared
+  for free/busy only. That calendar is skipped, unless no other could be read either. A missing permission asks the user to sign
+  in again; every other 403, such as `rateLimitExceeded`, is a failure of the whole read. Google documents the limits, but not
+  the answer for a free/busy calendar, so that one is not checked with a real one.
 - Errors carry Google's one-word reason at most. The log has the kind of failure or its number, never an address or an answer.
 
 **The new Outlook** (`olk.exe`) offers other programs no automation, and Microsoft documents no link to a day in it or in
@@ -237,7 +245,10 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py docs
   functions.
 - **Sliding.** While a drag of a docked strip is attached to its edge, only the pointer's movement along the edge counts.
   `settle` turns the place it is dropped at into `start`, `middle`, `end` or `free` with a part from 0 to 1 of the free
-  length, and `dock` turns that into a rectangle; the outline uses both, so it can't differ from the result.
+  length, and `dock` turns that into a rectangle; the outline uses both, so it can't differ from the result. A strip that
+  fills its edge has nowhere to slide and keeps the place it had.
+- **Contrast themes.** The settings window asks Windows for the colours, as Qt's palette can follow later, and looks again after
+  each message about settings, colours or theme.
 - With *Reserve space* the band still takes the whole edge, since Windows knows no shorter one.
 - Displays are identified by manufacturer, model and serial number. Without a serial number the output is added: the
   monitor's device path from `EnumDisplayDevicesW`, because `QScreen.name()` is the same for two displays that are alike.

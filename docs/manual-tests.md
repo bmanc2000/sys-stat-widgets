@@ -44,7 +44,7 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
       when it is minimized, closed or left behind on another virtual desktop.
 - [ ] Tab goes through every control and a ring shows where; Esc and Alt+F4 close it.
 - [ ] With transparency effects off it is nearly solid. With a contrast theme (Left Alt+Left Shift+Print Screen) it takes over
-      those colours, and goes back afterwards.
+      those colours, also when switched to another contrast theme while it is open, and goes back afterwards.
 
 ## Calendar
 
@@ -63,9 +63,11 @@ today. The new Outlook has no way to be shown a day at all; winfo opens the web 
 
 ## Google Calendar
 
-Needs a real account, so only the user can do this. Follow [google-calendar-setup.md](google-calendar-setup.md), and correct it where
-Google's pages differ.
+Needs a real account, so only the user can do this. Follow
+[google-calendar-setup.md](../winfo/google-calendar-setup.md), and correct it where Google's pages differ.
 
+- [ ] *Setup steps* opens the steps in the browser.
+- [ ] A calendar that a colleague shares for free/busy only does not make the other events disappear.
 - [ ] *Connect* opens the browser; after signing in the calendars are listed, and the browser page says it can be closed.
 - [ ] *Cancel* while signing in, and refusing on Google's page, both leave winfo not connected and say so.
 - [ ] The days and times match Google Calendar: a recurring event, one that lasts all day, one over several days, one made in

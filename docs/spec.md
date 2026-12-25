@@ -22,7 +22,7 @@ calendar in as little screen width as possible, looks good, and costs almost not
 - Attaching the strip to other apps' windows.
 - Running existing `.gadget` files.
 - Changing calendar events. winfo only reads them.
-- A Google key of winfo's own. The user makes one in their Google account, see [the steps](google-calendar-setup.md).
+- A Google key of winfo's own. The user makes one in their Google account, see [the steps](../winfo/google-calendar-setup.md).
 - Events of more than one Google account.
 - Events from the new Outlook, from other Outlook calendars than the default one, or from shared calendars in Outlook.
 - Temperatures and fan speeds, which generally need a driver or admin rights.
@@ -62,7 +62,8 @@ makes themselves and a sign-in on Google's page in the browser. Settings then li
 shows are on at first. Recurring events, events over several days and other time zones show as in Google Calendar. Private events
 show as "Private", those without a title as "(No title)"; canceled and declined ones and working locations are left out. The
 events are read again after 10 minutes, or on opening the pop-up if they are older than 2. When the sign-in runs out, the
-pop-up and settings say so.
+pop-up and settings say so. A calendar whose events Google does not let winfo read is left out, and settings name it. *Setup
+steps* in settings opens the steps as a page on this PC.
 
 **Events from Outlook** come from classic Outlook on the same PC while it is open: title, start, end and whether it lasts all
 day, of the default calendar. winfo never starts Outlook to read them. Private events show as "Private"; canceled and
