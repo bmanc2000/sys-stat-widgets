@@ -1,6 +1,7 @@
 """Measure what winfo costs: ``task perf``, or ``task perf -- --seconds 300 --design panels``.
 
-``--popup cpu`` keeps that gadget's pop-up open meanwhile.
+``--popup cpu`` keeps that gadget's pop-up open meanwhile. ``--claude`` also shows the Claude gadgets, with made-up
+logs.
 
 Starts a winfo of its own with a scratch settings folder, waits until it has settled, and compares processor time and
 memory with the limits in docs/spec.md. A winfo that is already running is left alone and not measured.
@@ -8,6 +9,8 @@ memory with the limits in docs/spec.md. A winfo that is already running is left 
 
 import argparse
 import ctypes
+import dataclasses
+import json
 import os
 import statistics
 import subprocess
@@ -15,6 +18,7 @@ import sys
 import tempfile
 import time
 from ctypes import wintypes
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
@@ -177,6 +181,22 @@ def serve(gadget: GadgetId) -> None:
     app.main()
 
 
+def make_up_logs(folder: Path, files: int = 1000, messages: int = 100) -> None:
+    """What a busy user of Claude Code has after three months: 100,000 messages."""
+    now = datetime.now(UTC)
+    for f in range(files):
+        project = folder / "projects" / f"project{f % 20}"
+        project.mkdir(parents=True, exist_ok=True)
+        with (project / f"session{f}.jsonl").open("w", encoding="utf-8") as log:
+            for m in range(messages):
+                usage = {"input_tokens": 3, "output_tokens": 500 + m, "cache_creation_input_tokens": 9000}
+                usage["cache_read_input_tokens"] = 100_000 + 700 * m
+                message = {"id": f"m{f}-{m}", "model": "claude-opus-5-6", "content": ["x" * 400], "usage": usage}
+                at = (now - timedelta(days=f * 90 / files, minutes=m)).isoformat()
+                line = {"type": "assistant", "timestamp": at, "requestId": "r", "message": message}
+                log.write(json.dumps(line) + "\n")
+
+
 def measure(command: list[str], home: str, seconds: float, settle: float) -> bool:
     app = App(command, home)
     try:
@@ -243,6 +263,7 @@ def main() -> int:
     p.add_argument("--edge", type=Edge, choices=[e for e in Edge if e is not Edge.FLOAT], default=Edge.LEFT)
     p.add_argument("--second-hand", action="store_true")
     p.add_argument("--no-blur", action="store_true")
+    p.add_argument("--claude", action="store_true", help="show the Claude gadgets, too, with made-up logs")
     p.add_argument("--exe", help="an installed winfo.exe to measure instead of this folder")
     p.add_argument("--dwm", type=int, metavar="PAIRS", help="instead compare dwm.exe with and without the strip")
     p.add_argument("--popup", type=GadgetId, choices=list(GadgetId), help="keep this gadget's pop-up open")
@@ -256,6 +277,12 @@ def main() -> int:
         command = [sys.executable, str(Path(__file__).resolve()), "--serve", a.popup]
     with tempfile.TemporaryDirectory(prefix="winfo-perf-", ignore_cleanup_errors=True) as home:
         strip = StripConfig(design=a.design, edge=a.edge, second_hand=a.second_hand, blur=not a.no_blur)
+        # Never the real logs, sign-in or history of Claude Code.
+        claude = Path(home) / "claude"
+        os.environ |= {"CLAUDE_CONFIG_DIR": str(claude), "CLAUDE_USAGE_HOME": str(Path(home) / "claude-usage")}
+        if a.claude:
+            strip = dataclasses.replace(strip, hidden=())
+            make_up_logs(claude)
         ConfigFile(Path(home) / "config.toml").save(Config(strips=(strip,)))
         print(f"{a.design}, {a.edge} edge")
         if a.dwm:

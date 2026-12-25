@@ -7,7 +7,8 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
 - Python 3.14, uv, Taskfile, hatchling, ruff, pytest and pytest-qt, laid out like `claude-usage`.
 - PySide6-Essentials (Qt Widgets), with all gadgets drawn by `QPainter`. No web engine.
 - Windows APIs through `ctypes`. No other runtime dependency.
-- **No database.** The last five minutes of readings live in memory; settings are a TOML file.
+- **No database** for readings: the last five minutes live in memory. Settings are a TOML file. Only what is read about Claude is
+  in SQLite.
 - Installed with `uv tool install` by `scripts/install.ps1`, so each PC needs only uv. An old uv is left alone and only used
   to run a newer one. The script closes a running winfo with `winfo --quit`, which goes through the pipe of the
   single-instance check, so that settings are saved and reserved space is given back.
@@ -44,6 +45,7 @@ winfo/
   outlook.py        classic Outlook: read events, show a day
   google.py         Google Calendar: sign in, keep the sign-in, read events
   view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
+  claude/           limits, logs, prices, database, status line and what is said about them; ported from claude-usage
   win32/
     glass.py        blurred panes behind a window
     messages.py     lock, sleep, display, taskbar and settings messages; whether anybody can see the desktop
@@ -63,16 +65,19 @@ winfo/
     guide.py        where a dragged strip will land
     graphs.py  tables.py  months.py  what the flyout shows: graphs, words, three months with events
     toolbar.py  flyout.py  settings.py  frosted.py  google_card.py  tray.py  theme.py
+    claude_page.py  claude_tables.py  the Claude part of the settings, and its pop-ups
     setup_steps.py  `google-calendar-setup.md`, which is in the package, as a page for the browser
     designs/
       base.py       Design interface, shapes and their painting
       compact_month.py  the calendar of Dials and Panels, used in the strip itself
-      sliver.py  dials.py  panels.py
+      sliver.py  dials.py  panels.py  wide.py
+      claude.py     Claude's gadgets for every design, with claude_<design>.py and claude_parts.py
   service.py        timer that connects sampler to UI; events; settings that follow edits of the file
-  cli_tools/        launcher, app, and the helper that talks to Outlook
+  claude_service.py keeps Claude's numbers current on worker threads
+  cli_tools/        launcher, app, the helper that talks to Outlook, and `winfo-statusline` and `winfo-claude-setup`
 ```
 
-Everything outside `ui/`, `service.py` and `cli_tools/` is Qt-free, so it can be tested without a window.
+Everything outside `ui/`, `service.py`, `claude_service.py` and `cli_tools/` is Qt-free, so it can be tested without a window.
 
 ## Data flow
 
@@ -181,6 +186,29 @@ answer from the browser and two addresses to read. `http`, `ssl` and the encrypt
 Outlook on the web. Days open at `https://outlook.office.com/calendar/view/day/2026/12/24`, the address the web app itself
 shows. As the app for mail links the new Outlook is an `AppX...` name; its application id tells which app that is.
 
+## Claude
+
+`ClaudeService` runs three kinds of jobs, each on a thread and a connection of its own and never two of a kind at once: look at the
+database (every 30 s), read the logs (60 s), ask the backup source (when due). It runs only while the strip can be seen and shows a
+Claude gadget. Its `ClaudeView` is a field of `View`. Switches change `Config` and the last view at once, without a new look.
+
+- **Database:** `usage.db` in claude-usage's folder if it exists, otherwise `claude.db` beside the settings. winfo never makes that
+  folder. Both apps write at once: WAL, a busy timeout of 5 s (0.2 s in the status line), `BEGIN IMMEDIATE`, and messages saved by
+  their ids, so that reading a log twice counts nothing twice. The schema stays at claude-usage's version 3. A file with a higher
+  number is only read, which is checked again under the lock of every write. A winfo started with `WINFO_HOME` ignores the real
+  `usage.db`, unless `CLAUDE_USAGE_HOME` names it.
+- **Logs** are read on from where they ended the last time; from the start if one shrank or was replaced. A last line without its
+  end waits. Days before the oldest log come from `stats-cache.json`, which knows no types and so has no cost.
+- **Status line:** `winfo-statusline` prints first and saves then, always ends with 0 and never loads Qt; it takes about 0.1 s.
+- **Setup** changes only `statusLine` in `settings.json`: a copy first (`settings.json.bak-winfo`, never overwritten), then a new
+  file in place of the old, unless that changed meanwhile. claude-usage's own status line serves winfo as well and is left alone.
+- **Backup source:** `limits_api.py` alone knows the undocumented `GET /api/oauth/usage` and the sign-in. Redirects don't get the
+  sign-in, and of an error only its kind is logged. An expired sign-in is said, never renewed. A limit of a single model goes when
+  the last good answer no longer has it; the two main limits always stay.
+- **Prices** are a table in `pricing.py`, with the date they were checked.
+- **Cost of running**, with 100,000 made-up messages: 0.024% of the PC and 92 MB, against 0.020% and 83 MB without
+  (`task perf -- --design panels --claude`).
+
 ## Designs
 
 A design turns readings into a list of shapes and knows nothing about docking or painting:
@@ -198,6 +226,10 @@ positions without comparing pixels.
 
 A drawing can also have spots that answer clicks: the calendars of Dials and Panels. The strip then handles the pointer
 itself. `Browsing` tells the design which month is shown and what is under the pointer.
+
+A drawing can have `zones` too: parts with a pop-up of their own (a day, a column, a limit) or switches. The strip marks the one under
+the pointer and the controller fills the pop-up for it. A drawing with `panes` has glass for each part instead of one: the limits
+in Panels and Dials, which are one gadget however many there are.
 
 Adding a design or gadget means adding one drawing function per design, with no change to the strip.
 
