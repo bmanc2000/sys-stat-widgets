@@ -61,6 +61,15 @@ class Theme(StrEnum):
     LIGHT = "light"
 
 
+class CalendarApp(StrEnum):
+    """Where a day opens when it is clicked."""
+
+    AUTOMATIC = "automatic"  # Outlook if that is this PC's mail app, otherwise Google Calendar
+    GOOGLE = "google"
+    OUTLOOK = "outlook"
+    OUTLOOK_WEB = "outlook_web"
+
+
 class GadgetId(StrEnum):
     CLOCK = "clock"
     CALENDAR = "calendar"
@@ -116,6 +125,8 @@ class Config:
     gpu: str = ""  # adapter name; empty means the busiest
     network: str = ""  # adapter name; empty means all connected physical adapters
     drives: tuple[str, ...] = ()  # letters; empty means the first six
+    calendar: CalendarApp = CalendarApp.AUTOMATIC
+    outlook_events: bool = True  # only where dates open in Outlook, and classic Outlook is installed
     strips: tuple[StripConfig, ...] = (StripConfig(),)
 
 
@@ -123,6 +134,8 @@ _HELP = {
     "gpu": "Graphics card to show, by name. Empty: the busiest",
     "network": "Network adapter to show, by name. Empty: all connected physical adapters together",
     "drives": 'Drives to show, such as ["C", "D"]. Empty: the first six',
+    "calendar": "Where a clicked day opens: automatic (follows the PC's mail app), google, outlook or outlook_web",
+    "outlook_events": "Show events of classic Outlook on this PC, when dates open in Outlook",
     "design": "sliver, dials or panels",
     "display": "Which display, by hardware identity. Empty: the main display",
     "edge": "left, right, top, bottom or float",

@@ -5,7 +5,7 @@ Python reads the time zone once at the start, so ``datetime.now`` would stay wro
 
 import ctypes
 from ctypes import wintypes
-from datetime import datetime
+from datetime import date, datetime
 
 
 class _SystemTime(ctypes.Structure):
@@ -24,3 +24,23 @@ def local_now() -> datetime:
     t = _SystemTime()
     _get_local_time(t)
     return datetime(t.Year, t.Month, t.Day, t.Hour, t.Minute, t.Second, t.Milliseconds * 1000)  # noqa: DTZ001
+
+
+def short_midnight(day: date) -> str:
+    """The first moment of a day in the user's own short format, such as ``12/24/2026 12:00 AM``.
+
+    Outlook reads dates in a filter that way.
+    """
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    moment = _SystemTime(Year=day.year, Month=day.month, Day=day.day)
+    text = ctypes.create_unicode_buffer(100)
+    parts = []
+    common = (wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(_SystemTime), wintypes.LPCWSTR, wintypes.LPWSTR)
+    for name, flag, rest in (("GetDateFormatEx", 1, (None,)), ("GetTimeFormatEx", 2, ())):  # short date; no seconds
+        function = getattr(kernel32, name)
+        function.argtypes = (*common, ctypes.c_int, *((wintypes.LPCWSTR,) if rest else ()))
+        function.restype = ctypes.c_int
+        if not function(None, flag, moment, None, text, len(text), *rest):
+            raise ctypes.WinError(ctypes.get_last_error())
+        parts.append(text.value)
+    return " ".join(parts).replace("'", "''")
