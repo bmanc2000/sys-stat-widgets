@@ -82,9 +82,13 @@ class Events:
         after: date,
         items: tuple[CalendarEvent, ...] = (),
         until: datetime | None = None,
+        wait: float = 0,
     ) -> None:
-        """``until``: there were too many; those that start later are missing."""
-        self.state, self.first, self.after, self.until = state, first, after, until
+        """``until``: there were too many; those that start later are missing.
+
+        ``wait``: seconds the source does not want to be asked again, whoever looks.
+        """
+        self.state, self.first, self.after, self.until, self.wait = state, first, after, until, wait
         self.count = len(items)
         days: defaultdict[date, list[CalendarEvent]] = defaultdict(list)
         for event in items:

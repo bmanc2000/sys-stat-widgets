@@ -289,6 +289,14 @@ def test_calendar(window):
     assert "does not let winfo" in window.calendar_note.text()
 
 
+def test_google_card_uses_the_clock_of_the_strip(window, monkeypatch):
+    now = datetime(2031, 5, 1, 9)  # noqa: DTZ001
+    monkeypatch.setattr("winfo.ui.google_card.local_now", lambda: now, raising=False)
+    status = GoogleStatus(Link.CONNECTED, updated=now - timedelta(hours=3))
+    window.set_facts(replace(FACTS, google=status))
+    assert window.google.updated.text() == "Updated 3 hours ago"
+
+
 def test_google_card(window):
     card, asked = window.google, []
     for name in ("file_wanted", "steps_wanted", "sign_in", "canceled", "disconnected"):

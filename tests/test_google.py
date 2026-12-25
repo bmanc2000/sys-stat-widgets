@@ -1,6 +1,7 @@
 """Google Calendar, against a pretend Google on this PC. No request leaves it."""
 
 import base64
+import email.utils
 import hashlib
 import json
 import logging
@@ -56,7 +57,7 @@ class PretendGoogle:
         self.valid = {"refresh-1"}
         self.revoked = []
         self.failures = []  # answers to give first to requests of the calendar
-        self.token_failure = None
+        self.token_failure = self.retry_after = None
         self.revoke_status = 200
         self.access = 0
         self.gate = threading.Event()
@@ -86,6 +87,8 @@ class PretendGoogle:
                     return
                 body = json.dumps(content).encode()
                 self.send_response(status)
+                if me.retry_after and status == 429:
+                    self.send_header("Retry-After", me.retry_after)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -258,6 +261,16 @@ def test_failures(pretend, failure, state, said):
     assert said in source.problem
     assert source.read(*MONTHS).state is State.READY
     assert source.problem == ""
+
+
+@pytest.mark.parametrize(
+    ("header", "low", "high"),
+    [("90", 90, 90), ("soon", 0, 0), ("-5", 0, 0), ("9" * 30, 86400, 86400), (None, 0, 0), ("date", 50, 61)],
+)
+def test_how_long_google_wants_to_be_left_alone(pretend, header, low, high):
+    pretend.retry_after = email.utils.formatdate(time.time() + 60, usegmt=True) if header == "date" else header
+    pretend.failures = [(429, {})]
+    assert low <= read(pretend).wait <= high
 
 
 @pytest.mark.parametrize(("error", "said"), [("invalid_grant", "sign in again"), ("deleted_client", "Make a new one")])

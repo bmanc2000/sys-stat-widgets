@@ -6,7 +6,6 @@ import math
 import threading
 import time
 from dataclasses import dataclass, replace
-from datetime import datetime
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, Signal
@@ -22,7 +21,7 @@ from winfo.win32.localtime import local_now
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from datetime import date
+    from datetime import date, datetime
     from pathlib import Path
 
     from winfo.config import StripConfig
@@ -138,7 +137,7 @@ class Feed(QObject):
     """The events of one source: asks it on a thread of its own, and keeps what it said last. In memory only."""
 
     changed = Signal()
-    _read = Signal(object)  # Events, from the thread that read them
+    _read = Signal(int, object)  # the number of the question, and Events, from the thread that read them
 
     def __init__(self, kind: Kind, source: EventSource, pace: Pace, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -149,9 +148,12 @@ class Feed(QObject):
         self.updated: datetime | None = None  # when ``_events`` were read
         self._events: Events | None = None  # the last that were read well
         self._wanted: tuple[date, date] | None = None
+        self._looked_at = False
         self._reading = False
+        self._question = 0  # goes up when another answer is needed than the one that is on its way
         self._failures = 0
         self._asked_at = -math.inf
+        self._not_before = -math.inf  # the source asked to be left alone until then
         # A moment after the pop-up opens or turns, as the pointer may only pass by and the wheel turn on.
         self._start_timer = QTimer(self)
         self._start_timer.setSingleShot(True)
@@ -160,7 +162,7 @@ class Feed(QObject):
         self._read.connect(self._finished, Qt.ConnectionType.QueuedConnection)
 
     def want(self, first: date, after: date, opened: bool) -> None:
-        self._wanted = first, after
+        self._wanted, self._looked_at = (first, after), True
         if self._due(opened) and not self._reading and not self._start_timer.isActive():
             self._start_timer.start()
 
@@ -168,21 +170,26 @@ class Feed(QObject):
         if self.state.final:
             return False
         since = time.monotonic() - self._asked_at
+        if time.monotonic() < self._not_before:
+            return False
         if self._failures:
-            return since > min(self._pace.after_failing * 2 ** (self._failures - 1), self._pace.at_most)
+            pause = min(self._pace.after_failing * 2 ** (self._failures - 1), self._pace.at_most)
+            return since > (min(pause, self._pace.on_opening) if opened else pause)
         if self._events is None or (self._events.first, self._events.after) != self._wanted:
             return True
         return since > (self._pace.on_opening if opened else self._pace.again)
 
     def ask_again(self) -> None:
-        """What is known is out of date, such as after other calendars were chosen."""
+        """What is known is out of date, such as after other calendars were chosen. So is an answer on its way."""
+        self._question += 1
         self._asked_at, self._failures = -math.inf, 0
         self._events = None
-        self.state = State.READING
+        self.state = State.FAILED if time.monotonic() < self._not_before else State.READING
         self.changed.emit()
 
     def rest(self) -> None:
         """Nobody looks any more."""
+        self._looked_at = False
         self._start_timer.stop()
 
     def column(self, now: datetime) -> Column:
@@ -197,7 +204,7 @@ class Feed(QObject):
         if self._source is None or self._wanted is None or self._reading:
             return
         self._reading = True
-        source, wanted = self._source, self._wanted
+        source, wanted, question = self._source, self._wanted, self._question
 
         def read() -> None:
             try:
@@ -206,18 +213,24 @@ class Feed(QObject):
                 log.warning("Reading events failed (%s)", type(e).__name__)  # not its text, which could quote one
                 events = Events(State.FAILED, *wanted)
             with contextlib.suppress(RuntimeError):  # winfo has ended meanwhile
-                self._read.emit(events)
+                self._read.emit(question, events)
 
         threading.Thread(target=read, name="events", daemon=True).start()
 
-    def _finished(self, events: Events) -> None:
+    def _finished(self, question: int, events: Events) -> None:
         if self._source is None:
             return
-        self._reading, self._asked_at = False, time.monotonic()
+        self._reading = False
+        self._not_before = time.monotonic() + events.wait if events.wait else -math.inf
+        if question != self._question:
+            if self._looked_at and self._due(opened=False):
+                self._start_timer.start()
+            return
+        self._asked_at = time.monotonic()
         self.state = events.state
         if events.state is State.READY:
             self._failures = 0
-            self._events, self.updated = events, datetime.now()  # noqa: DTZ005 - local time, as in the strip
+            self._events, self.updated = events, local_now()
         else:
             self._failures = min(self._failures + 1, 20)
             if events.state.final:
@@ -305,7 +318,7 @@ class CalendarService(QObject):
             return tuple(Column(feed.kind, State.READY, Events(State.READY, first, after)) for feed in feeds)
         for feed in feeds:
             feed.want(first, after, opened)
-        now = datetime.now()  # noqa: DTZ005 - local time, as in the strip
+        now = local_now()
         return tuple(feed.column(now) for feed in feeds)
 
     def rest(self) -> None:

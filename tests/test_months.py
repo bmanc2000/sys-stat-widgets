@@ -234,18 +234,19 @@ class Source:
     def __init__(self, *items, state=State.READY):
         self.items, self.state = items, state
         self.asked, self.threads = [], []
-        self.closed = False
+        self.closed, self.wait = False, 0
         self.gate = threading.Event()
         self.gate.set()
 
     def read(self, first, after):
+        found = self.items
         self.asked.append((first, after))
         self.threads.append(threading.current_thread())
         self.gate.wait(10)
         if isinstance(self.state, Exception):
             raise self.state
-        items = [e for e in self.items if first <= e.start.date() < after]
-        return Events(self.state, first, after, tuple(items) if self.state is State.READY else ())
+        items = [e for e in found if first <= e.start.date() < after]
+        return Events(self.state, first, after, tuple(items) if self.state is State.READY else (), wait=self.wait)
 
     def close(self):
         self.closed = True
@@ -326,6 +327,82 @@ def test_failing_source_keeps_its_events_and_is_asked_less_and_less(feed):
     feed.source.state = State.READY
     feed.later(61)
     assert feed.look().late == ""
+
+
+def watched(service):
+    """The titles of today that are shown, each time they change."""
+    seen = []
+    service.changed.connect(
+        lambda: seen.extend(e.title for f in service.feeds.values() if f._events for e in f._events.on(TODAY))
+    )
+    return seen
+
+
+def test_answer_from_before_the_question_changed_is_not_used(feed, qtbot):
+    seen = watched(feed)
+    feed.source.gate.clear()
+    feed.want(*MONTH.around())
+    qtbot.waitUntil(lambda: len(feed.source.asked) == 1)
+    feed.source.items = [event("New")]
+    feed.feeds[Kind.GOOGLE].ask_again()
+    feed.source.gate.set()
+    qtbot.waitUntil(lambda: "New" in seen)  # it is read again without being asked to
+    assert "Piano" not in seen
+    assert len(feed.source.asked) == 2
+
+
+@pytest.mark.parametrize("other", [None, "account"])
+def test_answer_of_a_source_that_is_gone_brings_nothing_back(feed, qtbot, other):
+    seen = watched(feed)
+    feed.source.gate.clear()
+    feed.want(*MONTH.around())
+    qtbot.waitUntil(lambda: len(feed.source.asked) == 1)
+    feed.disconnect_source(Kind.GOOGLE)
+    if other:
+        feed.connect_source(Kind.GOOGLE, Source(event("Other")), QUICK)
+        feed.want(*MONTH.around())
+    feed.source.gate.set()
+    feed.source.threads[0].join(10)
+    qtbot.wait(100)
+    assert seen == (["Other"] if other else [])
+
+
+def test_opening_does_not_wait_out_a_long_pause(feed):
+    feed.connect_source(Kind.GOOGLE, feed.source, Pace(again=600, on_opening=120, after_failing=30, at_most=1800))
+    feed.source.state = State.FAILED
+    for _ in range(8):
+        feed.look()
+        feed.later(1801)
+    feed.look()
+    feed.later(119)
+    feed.look(opened=True, reads=False)
+    feed.later(2)
+    feed.look(reads=False)  # looking on is no reason to hurry
+    feed.look(opened=True)
+
+
+def test_source_that_says_how_long_to_wait_is_left_alone_that_long(feed):
+    feed.source.state, feed.source.wait = State.FAILED, 1000
+    feed.look()
+    feed.later(999)
+    feed.look(opened=True, reads=False)
+    feed.look(month=MONTH.move(5), reads=False)
+    feed.feeds[Kind.GOOGLE].ask_again()
+    assert feed.look(opened=True, reads=False).state is State.FAILED  # not "Reading"
+    feed.source.state, feed.source.wait = State.READY, 0
+    feed.later(2)
+    assert feed.look().on(TODAY)
+
+
+def test_age_of_events_is_told_by_the_clock_of_the_strip(feed, monkeypatch):
+    now = [datetime(2031, 5, 1, 9)]  # noqa: DTZ001
+    monkeypatch.setattr("winfo.service.local_now", lambda: now[0])
+    feed.look()
+    assert feed.feeds[Kind.GOOGLE].updated == now[0]
+    feed.source.state = State.FAILED
+    feed.later(301)
+    now[0] += timedelta(hours=2)
+    assert feed.look().late == "Offline, updated 2 hours ago"
 
 
 def test_errors_are_logged_without_their_words(feed, caplog):

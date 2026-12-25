@@ -1,6 +1,5 @@
 """The part of the settings window that connects Google Calendar: the cards of mockups/google-events.html."""
 
-from datetime import datetime
 from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import QRectF, QSignalBlocker, Qt, Signal
@@ -12,9 +11,10 @@ from winfo.events import ago, clock
 from winfo.ui import theme as themes
 from winfo.ui.frosted import FONT_SIZE, Button, CheckBox, heading, note
 from winfo.ui.painting import painting
+from winfo.win32.localtime import local_now
 
 if TYPE_CHECKING:
-    from datetime import date
+    from datetime import date, datetime
 
 SETUP_STEPS = "https://github.com/bmanc2000/winfo/blob/main/docs/google-calendar-setup.md"
 _TEXTS = {
@@ -79,7 +79,7 @@ class GoogleCard(QFrame):
             self._status = status
             self._show()
         elif status.link is Link.CONNECTED:
-            self._show_updated(datetime.now())  # noqa: DTZ005 - local time, as on the clock
+            self._show_updated(local_now())
 
     def _clicked(self, main: bool) -> None:
         match self._status.link, main:
@@ -93,7 +93,7 @@ class GoogleCard(QFrame):
                 self.sign_in.emit()
 
     def _show(self) -> None:
-        status, now = self._status, datetime.now()  # noqa: DTZ005 - local time, as on the clock
+        status, now = self._status, local_now()
         link = status.link
         text = status.name if link is Link.CONNECTED else _TEXTS[link]
         if link is Link.EXPIRED and status.updated is not None:

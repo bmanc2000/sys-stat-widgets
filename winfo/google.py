@@ -48,6 +48,7 @@ _LARGEST_CLIENT_FILE = 64 * 1024
 _PAGE = 2500  # events, the most Google gives at once
 _MOST_PAGES = 4  # of one calendar
 _LIST_AGAIN_S = 3600
+_LONGEST_WAIT_S = 24 * 3600
 _KINDS_OF_EVENT = ("default", "birthday", "focusTime", "fromGmail", "outOfOffice")  # not where somebody works
 _EVENT_FIELDS = (
     "nextPageToken,items(status,summary,visibility,start(date,dateTime),end(date,dateTime),"
@@ -184,9 +185,10 @@ class Vault:
 
 
 class _HttpError(GoogleError):
-    def __init__(self, status: int, reason: str) -> None:
+    def __init__(self, status: int, reason: str, wait: float = 0) -> None:
+        """``wait``: seconds Google wants to be left alone."""
         super().__init__(f"Google answered with an error ({status}).")
-        self.status, self.reason = status, reason
+        self.status, self.reason, self.wait = status, reason, wait
 
 
 class Web:
@@ -231,7 +233,7 @@ class Web:
         except urllib.error.HTTPError as e:
             with e:
                 reason = _reason(e)
-            raise _HttpError(e.code, reason) from None
+            raise _HttpError(e.code, reason, _wait(e.headers.get("Retry-After"))) from None
         except (OSError, http.client.HTTPException) as e:  # URLError and timeouts are among them
             self.check()
             log.info("Google can't be reached (%s)", type(getattr(e, "reason", e)).__name__)
@@ -266,6 +268,20 @@ def _reason(answer: object) -> str:
         return ""
     # Only a plain word: anything else could quote what was sent.
     return error if isinstance(error, str) and len(error) < 60 and error.replace("_", "").isalnum() else ""
+
+
+def _wait(retry_after: str | None) -> float:
+    """Seconds, from a number of them or a moment. No longer than a day, whatever is asked."""
+    text = (retry_after or "").strip()
+    if text.isascii() and text.isdigit():
+        return min(int(text), _LONGEST_WAIT_S)
+    from email.utils import parsedate_to_datetime
+
+    try:
+        moment = parsedate_to_datetime(text)
+        return min(max((moment - datetime.now(moment.tzinfo or UTC)).total_seconds(), 0), _LONGEST_WAIT_S)
+    except ValueError, TypeError, OverflowError:
+        return 0
 
 
 _CLIENT_GONE = {"invalid_client", "deleted_client", "unauthorized_client", "disabled_client", "org_internal"}
@@ -604,7 +620,8 @@ class GoogleEvents:
             self.problem = str(problem)
             if not isinstance(e, CanceledError):
                 log.info("Reading from Google failed (%s)", getattr(e, "status", type(e).__name__))
-            return Events(State.SIGN_IN if isinstance(problem, SignInNeededError) else State.FAILED, first, after)
+            state = State.SIGN_IN if isinstance(problem, SignInNeededError) else State.FAILED
+            return Events(state, first, after, wait=getattr(e, "wait", 0))
         self.problem = ""
         return result
 
