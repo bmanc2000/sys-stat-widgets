@@ -1,0 +1,250 @@
+"""Windows made of glass: the strip, its toolbar and its flyout.
+
+``Backing`` is the only place that uses Windows' blur or changes a window's layer. The blur is a second window that lies
+directly beneath the content window and has to follow everything it does.
+"""
+
+from typing import TYPE_CHECKING, override
+
+from PySide6.QtCore import QEvent, QPointF, Qt, QTimer
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QWidget
+
+from winfo.config import Theme
+from winfo.ui.designs.base import paint_pane
+from winfo.win32 import glass as native
+from winfo.win32 import messages, zorder
+from winfo.win32.glass import Shape
+from winfo.win32.messages import Event
+
+if TYPE_CHECKING:
+    from PySide6.QtGui import QPainter
+
+_RENEW_MS = 500  # an unlock or display change comes as a burst of messages
+_REFRESH_MS = 400
+
+
+class Backing:
+    """The blur behind one window, and the window's layer. Call ``follow`` after the window changed in any way."""
+
+    def __init__(self, window: QWidget) -> None:
+        self._window = window
+        self.panes: tuple[Shape, ...] = ()
+        self.scale = 1.0
+        self.wanted = True  # blur is on in the settings
+        self.on_top = True
+        self.concealed = False  # the window is there but fully transparent
+        self._glass = native.Glass()
+        self._refused = False  # Windows can't or may not blur now
+        self._layer: object = None
+        self._shapes: object = None
+        self._rect: object = None
+        self._showing = False
+        # When a glass is made, or put elsewhere in the stack, at the same moment as a window appears behind it, Windows
+        # can go on showing blur of what was there before. Showing it anew a little later cures that.
+        self._refresh_timer = QTimer(window)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(_REFRESH_MS)
+        self._refresh_timer.timeout.connect(self._refresh)
+
+    @property
+    def active(self) -> bool:
+        return bool(self._glass.hwnd)
+
+    @property
+    def missing(self) -> bool:
+        """Blur is on in the settings, but Windows does not do it: Windows 10, or transparency effects are off."""
+        return self.wanted and self._refused
+
+    def handle(self) -> int:
+        """The window's Windows handle, or 0 if it has none, as on Qt's offscreen platform."""
+        return int(self._window.internalWinId()) if QGuiApplication.platformName() == "windows" else 0
+
+    def follow(self) -> None:
+        """Make the glass match the window's place, size, scaling, visibility and layer."""
+        hwnd = self.handle()
+        if not self._window.isVisible() or not hwnd:
+            self._layer = None  # showing a window again puts it in front
+            self._hide()
+            return
+        if self._layer != (hwnd, self.on_top):
+            self._layer = (hwnd, self.on_top)
+            zorder.set_on_top(hwnd, self.on_top)
+        if not self.wanted or self.concealed:
+            self._hide()
+            return
+        if not self.active:
+            if self._refused:
+                return
+            self._shapes = self._rect = None
+            self._refused = not self._glass.create()
+            if self._refused:
+                self._window.update()  # with a stronger tint
+                return
+            self._refresh_timer.start()
+        pixels = self.scale * self._window.devicePixelRatioF()
+        shapes = tuple(Shape(*(v * pixels for v in pane)) for pane in self.panes)
+        if shapes != self._shapes:
+            self._shapes = shapes
+            self._glass.set_shapes(shapes)
+        rect = native.window_rect(hwnd)
+        if rect is not None and rect != self._rect:
+            self._rect = rect
+            self._glass.move(*rect)
+        self.restack()  # before it shows
+        if not self._showing:
+            self._showing = self._glass.show()
+
+    def restack(self) -> None:
+        """Go back directly beneath the window. Moving the glass sends the window no message, so this can't loop."""
+        hwnd = self.handle()
+        if self.active and self._window.isVisible() and hwnd and not self._glass.is_below(hwnd):
+            self._glass.place_below(hwnd)
+            if self._showing:
+                self._refresh_timer.start()
+
+    def _hide(self) -> None:
+        self._refresh_timer.stop()
+        self._glass.hide()
+        self._showing = False
+
+    def _refresh(self) -> None:
+        if self._showing:
+            self._glass.hide()
+            self._glass.show()
+
+    def move_to(self, x: int, y: int) -> bool:
+        """Move window and glass in one step, in physical pixels."""
+        hwnd = self.handle()
+        rect = native.window_rect(hwnd)
+        if rect is None:
+            return False
+        rect = (x, y, *rect[2:])
+        places = [(hwnd, *rect)]
+        if self.active:
+            places.append((self._glass.hwnd, *rect))
+            self._rect = rect
+        return native.move_together(places)
+
+    def renew(self) -> None:
+        """Make the glass again, and find out again whether Windows allows it."""
+        self.close()
+        self._refused = False
+        self.follow()
+        self._window.update()
+
+    def settings_changed(self) -> None:
+        if self.wanted and native.available() != self.active:
+            self.renew()
+
+    def close(self) -> None:
+        self._hide()
+        self._glass.close()
+
+
+class GlassWindow(QWidget):
+    """A frameless window without a taskbar entry that never takes the keyboard focus."""
+
+    def __init__(self, title: str) -> None:
+        super().__init__()
+        self.setWindowTitle(title)
+        self.setWindowFlags(
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setMouseTracking(True)
+        self.theme = Theme.DARK
+        self.opacity = 1.0
+        self.backing = Backing(self)
+        self._session_watched = 0  # the handle Windows reports locking and unlocking to
+        self._renew_timer = QTimer(self)
+        self._renew_timer.setSingleShot(True)
+        self._renew_timer.setInterval(_RENEW_MS)
+        self._renew_timer.timeout.connect(self.backing.renew)
+
+    def set_appearance(self, theme: Theme, opacity: float, blurred: bool, on_top: bool = True) -> None:
+        self.theme, self.opacity = theme, opacity
+        self.backing.wanted, self.backing.on_top = blurred, on_top
+        self.backing.follow()
+        self.update()
+
+    def set_panes(self, panes: tuple[Shape, ...], scale: float = 1) -> None:
+        self.backing.panes, self.backing.scale = panes, scale
+        self.backing.follow()
+
+    def conceal(self, concealed: bool) -> None:
+        """Make the window invisible while it keeps the mouse."""
+        self.setWindowOpacity(0 if concealed else 1)
+        self.backing.concealed = concealed
+        self.backing.follow()
+
+    def paint_glass(self, p: QPainter) -> None:
+        opacity = self.opacity
+        if self.backing.missing:  # nothing softens what is behind, so let less of it through
+            opacity = 1 - (1 - opacity) * 0.6
+        for pane in self.backing.panes:
+            paint_pane(p, pane, self.theme, opacity)
+
+    def drag_to(self, pointer: QPointF, grab: QPointF) -> None:
+        """Move so that the point ``grab`` of the window is under the pointer."""
+        screen = QGuiApplication.screenAt(pointer.toPoint()) or self.screen()
+        rect = native.window_rect(self.backing.handle())
+        if rect is not None:
+            # In physical pixels, so that it also works between displays with different scaling.
+            corner = QPointF(screen.geometry().topLeft())
+            at = corner + (pointer - corner) * screen.devicePixelRatio()
+            x = at.x() - grab.x() / self.width() * rect[2]
+            y = at.y() - grab.y() / self.height() * rect[3]
+            if self.backing.move_to(round(x), round(y)):
+                return
+        self.move((pointer - grab).toPoint())
+
+    @override
+    def event(self, e: QEvent) -> bool:
+        handled = super().event(e)
+        if e.type() in _FOLLOWED:
+            self._watch_session()
+            self.backing.follow()
+        return handled
+
+    @override
+    def nativeEvent(self, event_type, message):
+        match messages.read_event(int(message)):
+            case Event.STACKED:
+                self.backing.restack()
+            case Event.SETTINGS:
+                self.backing.settings_changed()
+            case Event.RENEW:
+                self._renew_timer.start()
+        return False, 0
+
+    def _watch_session(self) -> None:
+        hwnd = self.backing.handle()
+        if hwnd and hwnd != self._session_watched:
+            messages.watch_session(hwnd)
+            self._session_watched = hwnd
+
+    @override
+    def closeEvent(self, e) -> None:
+        self._renew_timer.stop()
+        if self._session_watched:
+            messages.watch_session(self._session_watched, on=False)
+            self._session_watched = 0
+        self.backing.close()
+        super().closeEvent(e)
+
+
+_FOLLOWED = {
+    QEvent.Type.Show,
+    QEvent.Type.Hide,
+    QEvent.Type.Move,
+    QEvent.Type.Resize,
+    QEvent.Type.WinIdChange,
+    QEvent.Type.DevicePixelRatioChange,
+}

@@ -1,0 +1,278 @@
+import ctypes
+from ctypes import wintypes
+
+import pytest
+from PySide6.QtCore import QEvent, QPointF
+from PySide6.QtGui import QImage
+
+from winfo.config import Theme
+from winfo.ui import glass as ui_glass
+from winfo.ui.glass import GlassWindow
+from winfo.win32 import glass, messages, zorder
+from winfo.win32.glass import Shape
+from winfo.win32.messages import Event
+
+SWP_NOZORDER = 4
+
+
+# --- Windows' side ----------------------------------------------------------------------------
+
+
+def test_older_windows_has_no_glass_and_every_call_is_harmless(monkeypatch):
+    monkeypatch.setattr(glass, "FIRST_BUILD", 10**6)
+    g = glass.Glass()
+    assert not g.create()
+    assert not any((g.set_shapes([Shape(0, 0, 9, 9)]), g.move(0, 0, 1, 1), g.place_below(1), g.show(), g.hide()))
+    g.close()
+
+
+def test_transparency_effects_turned_off(monkeypatch):
+    monkeypatch.setattr(glass, "effects_enabled", lambda: False)
+    assert not glass.available()
+    assert not glass.Glass().create()
+
+
+def test_failure_is_logged_not_raised(monkeypatch, caplog):
+    def fail():
+        raise OSError("no compositor")
+
+    monkeypatch.setattr(glass, "available", lambda: True)
+    monkeypatch.setattr(glass, "_shared", fail)
+    g = glass.Glass()
+    assert not g.create()
+    assert not g.hwnd
+    assert "no compositor" in caplog.text
+
+
+def test_asking_windows_about_effects_fails(monkeypatch, caplog):
+    def fail():
+        raise OSError("no such class")
+
+    monkeypatch.setattr(glass, "FIRST_BUILD", 0)
+    monkeypatch.setattr(glass, "effects_enabled", fail)
+    assert not glass.available()
+    assert "no such class" in caplog.text
+
+
+def test_interface_ids():
+    assert bytes(glass._IUNKNOWN.data).hex() == "0000000000000000c000000000000046"
+    assert bytes(glass._IINSPECTABLE.data).hex() == "e0e286af2db16a4c9c5ad7aa65101e90"
+
+
+def test_invalid_windows_are_refused():
+    assert glass.window_rect(0) is None
+    assert not zorder.set_on_top(0, True)
+    assert not zorder.set_on_top(0xFFFFFFF0, True)
+
+
+def read(message, wparam=0, lparam=0):
+    msg = wintypes.MSG(None, message, wparam, lparam)
+    return messages.read_event(ctypes.addressof(msg))
+
+
+@pytest.mark.parametrize(
+    ("message", "wparam", "event"),
+    [
+        (0x001A, 0, Event.SETTINGS),
+        (0x007E, 32, Event.RENEW),
+        (0x0218, 0x12, Event.RENEW),
+        (0x0218, 0x04, None),  # going to sleep
+        (0x02B1, 0x8, Event.RENEW),
+        (0x02B1, 0x7, None),  # locking
+        (0x0200, 0, None),  # mouse
+    ],
+)
+def test_messages(message, wparam, event):
+    assert read(message, wparam) is event
+
+
+def test_moving_is_not_stacking():
+    pos = messages._WindowPos(flags=SWP_NOZORDER)
+    assert read(0x0047, lparam=ctypes.addressof(pos)) is None
+    pos.flags = 0
+    assert read(0x0047, lparam=ctypes.addressof(pos)) is Event.STACKED
+
+
+# --- a window and its glass -------------------------------------------------------------------
+
+
+class FakeGlass:
+    """Stands in for ``win32.glass.Glass`` and keeps what it was asked."""
+
+    allowed = True
+
+    def __init__(self):
+        self.hwnd = 0
+        self.calls = []
+        self.below = False
+
+    def create(self):
+        self.hwnd = 77 if self.allowed else 0
+        self.calls.append("create")
+        return self.allowed
+
+    def is_below(self, _content):
+        return self.below
+
+    def place_below(self, content):
+        self.below = True
+        self.calls.append(("below", content))
+
+    def show(self):
+        self.calls.append("show")
+        return True
+
+    def hide(self):
+        self.calls.append("hide")
+
+    def close(self):
+        self.hwnd = 0
+        self.below = False
+        self.calls.append("close")
+
+    def set_shapes(self, shapes):
+        self.calls.append(("shapes", *shapes))
+
+    def move(self, *rect):
+        self.calls.append(("move", *rect))
+
+
+@pytest.fixture
+def layers(monkeypatch):
+    """A PC where glass works, without real windows."""
+    asked = []
+    monkeypatch.setattr(ui_glass.native, "Glass", FakeGlass)
+    monkeypatch.setattr(ui_glass.native, "window_rect", lambda _hwnd: (10, 20, 60, 90))
+    monkeypatch.setattr(ui_glass.native, "available", lambda: FakeGlass.allowed)
+    monkeypatch.setattr(FakeGlass, "allowed", True)
+    monkeypatch.setattr(ui_glass.zorder, "set_on_top", lambda _hwnd, on_top: asked.append(on_top))
+    monkeypatch.setattr(ui_glass.Backing, "handle", lambda _self: 5)
+    monkeypatch.setattr(ui_glass.messages, "watch_session", lambda *_a, **_k: None)
+    return asked
+
+
+@pytest.fixture
+def window(qtbot, layers):
+    w = GlassWindow("test")
+    qtbot.addWidget(w)
+    w.resize(40, 60)
+    w.set_panes((Shape(0, 0, 40, 60, 10),), 1.5)
+    return w
+
+
+def test_glass_is_made_when_the_window_shows_and_put_below_before_it_is_visible(window):
+    calls = window.backing._glass.calls
+    assert "create" not in calls
+    window.show()
+    shape = ("shapes", Shape(0, 0, 60, 90, 15))
+    assert calls[-5:] == ["create", shape, ("move", 10, 20, 60, 90), ("below", 5), "show"]
+
+
+def test_glass_is_shown_anew_a_little_after_it_was_made_or_restacked(window, qtbot):
+    """Otherwise Windows can go on showing blur of something that is no longer behind it."""
+    window.show()
+    calls = window.backing._glass.calls
+    calls.clear()
+    qtbot.waitUntil(lambda: calls == ["hide", "show"], timeout=2000)
+    window.backing._glass.below = False
+    window.backing.restack()
+    qtbot.waitUntil(lambda: calls == ["hide", "show", ("below", 5), "hide", "show"], timeout=2000)
+
+
+def test_unchanged_window_asks_windows_for_nothing(window):
+    window.show()
+    calls = window.backing._glass.calls
+    calls.clear()
+    window.backing.follow()
+    window.update()
+    assert calls == []
+
+
+def test_glass_hides_with_its_window_and_with_a_concealed_one(window):
+    window.show()
+    window.hide()
+    assert window.backing._glass.calls[-1] == "hide"
+    window.show()
+    window.conceal(True)
+    assert window.backing._glass.calls[-1] == "hide"
+    window.conceal(False)
+    assert window.backing._glass.calls[-1] == "show"
+
+
+def test_layer_is_set_again_each_time_the_window_shows(window, layers):
+    window.show()
+    window.set_appearance(Theme.DARK, 0.5, True, on_top=False)
+    window.hide()
+    window.show()
+    assert layers == [True, False, False]
+
+
+def test_blur_can_be_turned_off(window):
+    window.show()
+    window.set_appearance(Theme.DARK, 0.5, False)
+    assert window.backing._glass.calls[-1] == "hide"
+    assert not window.backing.missing
+
+
+def alpha(window):
+    image = QImage(window.size(), QImage.Format.Format_ARGB32)
+    image.fill(0)
+    window.render(image)
+    return image.pixelColor(20, 30).alphaF()
+
+
+class Painted(GlassWindow):
+    def paintEvent(self, _event):
+        from PySide6.QtGui import QPainter
+
+        self.paint_glass(QPainter(self))
+
+
+def test_tint_is_stronger_where_windows_does_not_blur(qtbot, layers):
+    w = Painted("test")
+    qtbot.addWidget(w)
+    w.resize(40, 60)
+    w.set_panes((Shape(0, 0, 40, 60, 10),))
+    w.set_appearance(Theme.DARK, 0.5, True)
+    FakeGlass.allowed = False
+    w.show()
+    assert w.backing.missing
+    assert w.backing._glass.calls.count("create") == 1
+    assert alpha(w) == pytest.approx(0.7, abs=0.02)
+    w.backing.follow()
+    assert w.backing._glass.calls.count("create") == 1  # it does not keep trying
+    FakeGlass.allowed = True
+    w.backing.settings_changed()  # transparency effects were turned on
+    assert w.backing.active
+    assert alpha(w) == pytest.approx(0.5, abs=0.02)
+    FakeGlass.allowed = False
+    w.backing.settings_changed()
+    assert w.backing.missing
+
+
+def test_renewing_makes_the_glass_again(window):
+    window.show()
+    calls = window.backing._glass.calls
+    calls.clear()
+    window.backing.renew()
+    assert calls[:3] == ["hide", "close", "create"]
+    assert calls[-1] == "show"
+    window.hide()
+    window.backing.renew()
+    assert not window.backing.active  # not before it is needed
+
+
+def test_dragging_moves_window_and_glass_in_one_step(window, monkeypatch):
+    window.show()
+    moved = []
+    monkeypatch.setattr(ui_glass.native, "move_together", lambda places: moved.append(places) or True)
+    window.drag_to(QPointF(300, 200), QPointF(20, 30))
+    ratio = window.screen().devicePixelRatio()
+    assert moved == [[(5, 270 * ratio, 155 * ratio, 60, 90), (77, 270 * ratio, 155 * ratio, 60, 90)]]
+
+
+def test_scaling_change_redoes_the_shapes(window, monkeypatch):
+    window.show()
+    monkeypatch.setattr(window, "devicePixelRatioF", lambda: 2.0)
+    window.event(QEvent(QEvent.Type.DevicePixelRatioChange))
+    assert ("shapes", Shape(0, 0, 120, 180, 30)) in window.backing._glass.calls
