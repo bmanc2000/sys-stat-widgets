@@ -171,7 +171,7 @@ class ConfigFile:
     def load(self) -> Config:
         """Read the settings. A missing or unreadable file gives the defaults."""
         try:
-            data = _retry(self._read)
+            data = retry(self._read)
         except OSError as e:
             log.warning("Could not open %s (%s); using defaults", self.path, e)
             self._remember(None, Config(), understood=False)
@@ -195,7 +195,7 @@ class ConfigFile:
         ``unread`` is set, and it is worth trying again.
         """
         try:
-            data = _retry(self._read, tries)
+            data = retry(self._read, tries)
         except OSError as e:
             if not self.unread:
                 log.warning("Could not open %s (%s); trying again later", self.path, e)
@@ -221,7 +221,7 @@ class ConfigFile:
         Settings the user edited by hand meanwhile are kept, except those that ``config`` changes too. Returns what
         was saved.
         """
-        return _retry(lambda: self._save_once(config))
+        return retry(lambda: self._save_once(config))
 
     def _save_once(self, config: Config) -> Config:
         data = self._read()  # if it can't be read it is not replaced either: this raises
@@ -283,7 +283,8 @@ class ConfigFile:
             raise
 
 
-def _retry[T](action: Callable[[], T], tries: int = _TRIES) -> T:
+def retry[T](action: Callable[[], T], tries: int = _TRIES) -> T:
+    """Try again for a moment, as another program may hold a file. Raises the last ``OSError``."""
     for _ in range(tries - 1):
         try:
             return action()

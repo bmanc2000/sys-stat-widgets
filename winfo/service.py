@@ -12,7 +12,7 @@ from PySide6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, Signal
 
 from winfo import calendars, outlook, paths
 from winfo.calendars import GoogleStatus, Link, Opens, Outlooks
-from winfo.config import CalendarApp, Config, ConfigFile
+from winfo.config import CalendarApp, Config, ConfigFile, retry
 from winfo.events import Column, Events, Kind, State, ago
 from winfo.history import Trace
 from winfo.model import History, Reading
@@ -128,6 +128,7 @@ class Pace:
 
 OUTLOOK_PACE = Pace(again=300, on_opening=60, after_failing=15, at_most=60)
 GOOGLE_PACE = Pace(again=600, on_opening=120, after_failing=30, at_most=1800)
+_SAVE_AGAIN_MS = 30_000
 _LAST_REQUEST_S = 3  # when winfo ends just after the user disconnected
 _READ_AFTER_MS = 250
 _READABLE_YEARS = 1950, 4400  # Outlook's own calendar ends in 4500
@@ -386,6 +387,11 @@ class GoogleAccount(QObject):
         self._attempt: SignIn | None = None
         self._revoking: threading.Thread | None = None
         self._problem = ""
+        self._kept: Account | None = None  # what the file holds, as far as is known
+        self._unsaved = False
+        self._save_again = QTimer(self)
+        self._save_again.setSingleShot(True)
+        self._save_again.timeout.connect(self._save_late)
         self._page.connect(self._show_page, Qt.ConnectionType.QueuedConnection)
         self._ended.connect(self._sign_in_ended, Qt.ConnectionType.QueuedConnection)
         self._revoked.connect(self._told_google, Qt.ConnectionType.QueuedConnection)
@@ -393,14 +399,15 @@ class GoogleAccount(QObject):
         if paths.google_path().exists():
             from winfo.google import Vault
 
-            self._account = Vault().load()
+            self._account = self._kept = Vault().load()
             if self._account is None:
                 self._problem = "The connection that was kept can't be read. Choose the client file again."
             self._use_account()
 
     def status(self) -> GoogleStatus:
         feed = self._service.feeds.get(Kind.GOOGLE)
-        problem = self._problem or (self._source.problem if self._source else "")
+        unsaved = "The connection to Google could not be saved yet. winfo keeps trying." if self._unsaved else ""
+        problem = self._problem or unsaved or (self._source.problem if self._source else "")
         account = self._account
         if account is None:
             return GoogleStatus(problem=problem)
@@ -493,16 +500,27 @@ class GoogleAccount(QObject):
         self._source = GoogleEvents(self._account, **self._servers)
         self._service.connect_source(Kind.GOOGLE, self._source, GOOGLE_PACE)
 
-    def _keep(self) -> None:
+    def _keep(self, tries: int = 5) -> None:
+        """Save, or if that fails try again later and at the end."""
         from winfo.google import Vault
 
+        account, kept = self._account, self._kept
         try:
-            Vault().save(self._account)
+            retry(lambda: Vault().save(account), tries)
         except OSError as e:
             log.warning("The connection to Google can't be saved (%s)", type(e).__name__)
-            with contextlib.suppress(OSError):  # rather nothing than what no longer holds
-                paths.google_path().unlink(missing_ok=True)
-            self._problem = "The connection could not be saved. It lasts until winfo ends."
+            self._unsaved = True
+            self._save_again.start(_SAVE_AGAIN_MS)
+            if kept is None or (kept.client, kept.refresh_token) != (account.client, account.refresh_token):
+                with contextlib.suppress(OSError):  # rather nothing than a sign-in that no longer holds
+                    paths.google_path().unlink(missing_ok=True)
+        else:
+            self._kept, self._unsaved = account, False
+            self._save_again.stop()
+
+    def _save_late(self) -> None:
+        self._keep(tries=1)
+        self.changed.emit()
 
     def _look_at_source(self) -> None:
         """Reading also brings the list of calendars up to date."""
@@ -557,6 +575,9 @@ class GoogleAccount(QObject):
         if self._attempt is not None:
             self._attempt.cancel()
             self._attempt = None
+        if self._unsaved:
+            self._keep()
+            self._save_again.stop()
         if self._revoking is not None:
             self._revoking.join(_LAST_REQUEST_S)
 

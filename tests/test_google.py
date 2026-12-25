@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 import pytest
@@ -56,6 +57,7 @@ class PretendGoogle:
         self.scope = " ".join(SCOPES)
         self.valid = {"refresh-1"}
         self.revoked = []
+        self.refused = {}  # by calendar: the answer instead of its events
         self.failures = []  # answers to give first to requests of the calendar
         self.token_failure = self.retry_after = None
         self.revoke_status = 200
@@ -137,7 +139,10 @@ class PretendGoogle:
         if path.endswith("/users/me/calendarList"):
             pages = self.calendars
         else:
-            pages = self.events.get(path.removeprefix("/calendar/v3/calendars/").removesuffix("/events"), [[]])
+            calendar = path.removeprefix("/calendar/v3/calendars/").removesuffix("/events")
+            if calendar in self.refused:
+                return self.refused[calendar]
+            pages = self.events.get(calendar, [[]])
         page = int(query.get("pageToken", ["0"])[0])
         answer = {"items": pages[page]}
         if page + 1 < len(pages):
@@ -287,6 +292,49 @@ def test_calendar_that_is_gone_is_skipped(pretend):
     pretend.failures = [(404, {})]
     pretend.events = {"family@group": [[timed("b", "2026-12-24T09:00:00Z", "2026-12-24T10:00:00Z")]]}
     assert source.read(*MONTHS).count == 1
+
+
+def refusal(reason, **more):
+    return 403, {"error": {"code": 403, "errors": [{"reason": reason}], **more}}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [refusal("requiredAccessLevel"), refusal("forbidden"), (403, {"error": {"status": "PERMISSION_DENIED"}})],
+)
+def test_calendar_that_shows_only_when_one_is_busy_is_skipped(pretend, answer):
+    pretend.refused = {"family@group": answer}
+    events = read(pretend, timed("a", "2026-12-24T09:00:00Z", "2026-12-24T10:00:00Z"))
+    assert events.state is State.READY
+    assert events.count == 1
+
+
+def test_it_is_told_which_calendar_is_skipped(pretend):
+    pretend.refused = {"family@group": refusal("requiredAccessLevel")}
+    source = GoogleEvents(ACCOUNT, pretend.servers)
+    source.read(*MONTHS)
+    assert source.problem == "Google does not let winfo read the events of Family."
+    pretend.refused["me@example.com"] = refusal("requiredAccessLevel")
+    assert source.read(*MONTHS).state is State.FAILED  # rather than a day without events
+    pretend.refused = {}
+    assert source.read(*MONTHS).state is State.READY
+    assert source.problem == ""
+
+
+@pytest.mark.parametrize(
+    ("answer", "state"),
+    [
+        *((refusal(r), State.FAILED) for r in ("rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "new")),
+        (refusal("forbidden", details=[{"reason": "RATE_LIMIT_EXCEEDED"}]), State.FAILED),
+        (refusal("forbidden", details=[{"reason": "SERVICE_DISABLED"}]), State.FAILED),
+        ((403, "not from the calendar"), State.FAILED),
+        (refusal("insufficientPermissions"), State.SIGN_IN),
+        (refusal("forbidden", details=[{"reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}]), State.SIGN_IN),
+    ],
+)
+def test_other_refusals_are_not_about_one_calendar(pretend, answer, state):
+    pretend.refused = {"family@group": answer}
+    assert read(pretend).state is state
 
 
 def test_no_connection(monkeypatch):
@@ -558,6 +606,84 @@ def test_problems_with_files(make, tmp_path, client_file, monkeypatch):
         raise OSError("no")
 
     monkeypatch.setattr(protect, "protect", fail)
+    monkeypatch.setattr("winfo.config._RETRY_S", 0)
     account.choose_client(client_file)
     assert "could not be saved" in account.status().problem
+
+
+@pytest.fixture
+def disk(monkeypatch):
+    """Refuses to save as many times as it is told."""
+
+    class Disk:
+        refuses = 0
+
+    save = Vault.save
+
+    def once(vault, account):
+        if Disk.refuses:
+            Disk.refuses -= 1
+            raise PermissionError("held by another program")
+        save(vault, account)
+
+    monkeypatch.setattr(Vault, "save", once)
+    monkeypatch.setattr("winfo.config._RETRY_S", 0)
+    return Disk
+
+
+def test_file_that_is_held_for_a_moment(make, disk):
+    Vault().save(ACCOUNT)
+    account = make()
+    disk.refuses = 2
+    account.choose_calendar("me@example.com", False)
+    assert not Vault().load().calendars[0].chosen
+    assert account.status().problem == ""
+
+
+def test_connection_that_still_holds_is_never_deleted(make, disk, qtbot, monkeypatch):
+    monkeypatch.setattr("winfo.service._SAVE_AGAIN_MS", 50, raising=False)
+    Vault().save(ACCOUNT)
+    account = make()
+    disk.refuses = 1000
+    account.choose_calendar("me@example.com", False)
+    assert Vault().load() == ACCOUNT  # as it was
+    assert "could not be saved" in account.status().problem
+    disk.refuses = 0
+    qtbot.waitUntil(lambda: not Vault().load().calendars[0].chosen)  # by itself, later
+    assert account.status().problem == ""
+
+
+def test_unsaved_change_is_saved_at_the_end(make, disk):
+    Vault().save(ACCOUNT)
+    account = make()
+    disk.refuses = 1000
+    account.choose_calendar("me@example.com", False)
+    disk.refuses = 0
+    account.close()
+    assert not Vault().load().calendars[0].chosen
+
+
+def test_connection_that_ended_does_not_stay_on_disk(make, pretend, disk):
+    Vault().save(ACCOUNT)
+    account = make()
+    disk.refuses = 1000
+    account.sign_out()
     assert not paths.google_path().exists()
+    disk.refuses = 0
+    account.close()
+    assert Vault().load() == Account(CLIENT)
+
+
+def test_connection_that_can_not_be_opened_for_a_moment(make, monkeypatch):
+    Vault().save(ACCOUNT)
+    monkeypatch.setattr("winfo.config._RETRY_S", 0)
+    read_bytes, refused = Path.read_bytes, []
+
+    def held(path):
+        if path == paths.google_path() and len(refused) < 2:
+            refused.append(path)
+            raise PermissionError("held by another program")
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", held)
+    assert make().status().link is Link.CONNECTED

@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, override
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 from winfo import paths
+from winfo.config import retry
 from winfo.events import CalendarEvent, Events, State
 from winfo.win32 import localtime, protect
 
@@ -150,7 +151,7 @@ class Vault:
 
     def load(self) -> Account | None:
         try:
-            raw = json.loads(protect.unprotect(self._path.read_bytes()))
+            raw = json.loads(protect.unprotect(retry(self._path.read_bytes)))
             return Account(
                 Client(raw["client"]["id"], raw["client"]["secret"]),
                 raw["refresh_token"],
@@ -262,7 +263,8 @@ def _reason(answer: object) -> str:
     try:
         error = json.loads(answer.read(65536))["error"]
         if isinstance(error, dict):
-            details = [d.get("reason") for d in (*error.get("errors", ()), *error.get("details", ()))]
+            # The details are the more exact: "forbidden" can come with an API that is not turned on.
+            details = [d.get("reason") for d in (*error.get("details", ()), *error.get("errors", ()))]
             error = next((d for d in details if d), error.get("status"))
     except OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError:
         return ""
@@ -287,6 +289,9 @@ def _wait(retry_after: str | None) -> float:
 _CLIENT_GONE = {"invalid_client", "deleted_client", "unauthorized_client", "disabled_client", "org_internal"}
 _NOT_ENABLED = {"accessNotConfigured", "SERVICE_DISABLED"}
 _NO_PERMISSION = {"insufficientPermissions", "ACCESS_TOKEN_SCOPE_INSUFFICIENT"}
+# A 403 about one calendar, such as one of which the user may only see when its owner is busy. Any other is about the
+# whole connection, such as too many requests, also one with a reason that is not known here.
+_CLOSED_CALENDAR = {"requiredAccessLevel", "forbidden", "PERMISSION_DENIED"}
 
 
 def explained(error: GoogleError) -> GoogleError:
@@ -588,6 +593,10 @@ def _moment(at: dict) -> datetime:
     return localtime.from_utc(moment.astimezone(UTC).replace(tzinfo=None))
 
 
+def _closed(names: list[str]) -> str:
+    return f"Google does not let winfo read the events of {', '.join(names)}."
+
+
 class GoogleEvents:
     """The chosen calendars of one account, as an ``EventSource``."""
 
@@ -614,7 +623,7 @@ class GoogleEvents:
     def read(self, first: date, after: date) -> Events:
         until = time.monotonic() + _READ_S
         try:
-            result = self._read_all(first, after, until)
+            result, refused = self._read_all(first, after, until)
         except GoogleError as e:
             problem = explained(e)
             self.problem = str(problem)
@@ -622,10 +631,11 @@ class GoogleEvents:
                 log.info("Reading from Google failed (%s)", getattr(e, "status", type(e).__name__))
             state = State.SIGN_IN if isinstance(problem, SignInNeededError) else State.FAILED
             return Events(state, first, after, wait=getattr(e, "wait", 0))
-        self.problem = ""
+        self.problem = _closed(refused) if refused else ""
         return result
 
-    def _read_all(self, first: date, after: date, until: float) -> Events:
+    def _read_all(self, first: date, after: date, until: float) -> tuple[Events, list[str]]:
+        """The events, and the names of the chosen calendars that Google does not show."""
         if self._listed_at is None or time.monotonic() - self._listed_at > _LIST_AGAIN_S:
             name, calendars = self._session.calendars(self.account.calendars, until)
             with self._lock:  # one could have been turned off or on meanwhile
@@ -635,6 +645,8 @@ class GoogleEvents:
             self._listed_at = time.monotonic()
         found: list[CalendarEvent] = []
         ends: list[datetime] = []
+        refused: list[str] = []
+        answered = False
         for calendar in self.account.calendars:
             if not calendar.chosen:
                 continue
@@ -643,14 +655,20 @@ class GoogleEvents:
             try:
                 events, more = self._session.events(calendar, first, after, until)
             except _HttpError as e:
+                if e.status == 403 and e.reason in _CLOSED_CALENDAR:
+                    refused.append(calendar.name)
+                    continue
                 if e.status not in (404, 410):
                     raise
                 self._listed_at = None  # it is gone, so look again next time
                 continue
+            answered = True
             found += events
             if more and events:
                 ends.append(events[-1].start)
-        return Events(State.READY, first, after, tuple(found), until=min(ends, default=None))
+        if refused and not answered:
+            raise GoogleError(_closed(refused))
+        return Events(State.READY, first, after, tuple(found), until=min(ends, default=None)), refused
 
     def close(self) -> None:
         self._web.close()
