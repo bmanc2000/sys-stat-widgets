@@ -170,7 +170,8 @@ Gadgets are in groups, at most eight. Each is a strip with its own name, gadgets
 
 One line in PowerShell, `irm .../releases/latest/download/install.ps1 | iex`, installs or updates winfo for the current user,
 without admin rights; the same script installs from a wheel beside it. An update that can't be fetched or started changes
-nothing, and Claude Code running winfo's status line does not get in its way. If `claude-usage` is installed the script says that winfo shows the same, and removes nothing.
+nothing, and Claude Code running winfo's status line does not get in its way. If an update leaves no winfo behind, the script says
+so and how to try again. Uninstalling also takes winfo's status line out of Claude Code's settings. If `claude-usage` is installed the script says that winfo shows the same, and removes nothing.
 
 ## Displays
 

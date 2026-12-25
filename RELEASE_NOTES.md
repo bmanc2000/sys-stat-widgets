@@ -1,18 +1,28 @@
 # 1.0.0-dev0
 
 ## Added
-- Groups: several strips, each with its own gadgets, design, place, layer and glass
+- Groups: put gadgets in up to eight strips, each with its own name, design and place. A new winfo starts with *Performance*,
+  *Time* and, where Claude Code is used, *Claude*. *Arrange in groups* in settings makes the same of what you have
+- A new design, Wide (300 px), with more figures, the busiest programs and your next events
+- Processes: see which programs use the processor and memory most, and pin those you want to keep an eye on
+- Claude: your plan's limits, today's tokens with an estimated cost, and a chart of the last days, where Claude Code is
+  installed. If claude-usage is on the PC, winfo shares its history
+- Events from any Outlook, also the new one and Outlook.com, by the link of a calendar you publish
 - A button in the toolbar for the next design of a group
-- A wider design, Wide (300 px), with more figures, the busiest processes and pinned processes
-- Claude plan limits and token usage, as claude-usage shows them
-- Events from a calendar published from Outlook on the web, added by its link
-- One-line installer: `irm https://github.com/bmanc2000/winfo/releases/latest/download/install.ps1 | iex` installs
-  uv if needed and installs or updates winfo. Run it again to update
+- Install or update with one line: `irm https://github.com/bmanc2000/winfo/releases/latest/download/install.ps1 | iex`
 - MIT licence
 
 ## Changed
-- The settings window is wider and has tabs
-- Each group is a strip. A settings file of 0.1.0 becomes one group
+- The settings window is wider and has pages: Groups, Performance, Calendar, Claude and General
+- Your settings of 0.1.0 stay as they are, as one group. Claude's gadgets are off there until you turn them on
+- Uninstalling also takes winfo out of Claude Code's settings
+
+## Fixed
+- An editor could now and then not save `config.toml` while winfo was running
+- Processor load could be missing at the first reading
+
+## Known
+- Connecting Google Calendar works only with a client of your own, and its setup steps are not complete yet
 
 # 0.1.0
 

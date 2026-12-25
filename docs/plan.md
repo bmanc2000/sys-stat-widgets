@@ -81,7 +81,7 @@ Look: the updated mockup. Work happens in a worktree on `feature/corners-and-pop
   - Changing between two contrast themes kept the old colours. Not tried live, as that changes the user's Windows settings
   - A strip that fills its edge lost its place when dragged; "&" in a calendar's name made a shortcut; opening the pop-up could
     wait 30 minutes after a failure; "updated" now uses the strip's clock; the setup steps are in the package
-- [ ] 35. Events with the new Outlook: waits for the user and their IT department (Microsoft sign-in needs approval)
+- [ ] 35. Events with the new Outlook: waits for the user (a Microsoft sign-in can need a company's approval)
 
 ## Milestone 7: winfo 1.0.0
 
@@ -107,7 +107,20 @@ bmanc2000/claude-usage (MIT), cloned to the git-ignored `build/ref/claude-usage`
   - Differs: the installer also keeps Claude Code from starting winfo's status line while uv works. No release was made yet
 - [x] 44. Pictures in the docs on a plain background, as in claude-usage
   - Differs: also one of three groups in different designs, which opens the README, and one of every settings page
-- [ ] Review 7, then release 1.0.0
+- [x] Review 7 (two reviews; all findings real and fixed, each with a test, except one that was declined)
+  - Claude: groups of the first start were squeezed at one edge; an idle session brought old limits back; times kept the time zone
+    of the start; half a character in a log stopped all reading; history vanished when claude-usage came later; a damaged database
+    stayed broken; `settings.json` is written only if every other value stays exact, with a copy for each change
+  - Calendar link: the full time limit after connecting, a hard end for the whole request, a budget for repeating events, and
+    5000 events in 0.02 s instead of 0.6 s
+  - Groups that were deleted kept 6 windows each
+  - Installer: a failed update that leaves no winfo says so; uninstalling takes the status line out
+  - Settings of 0.1.0 get the usual gadgets that they don't mention
+  - Release: go-task is pinned, the write token goes only to the steps that need it; Python 3.14 everywhere (CI had taken 3.15)
+  - Two tests that failed now and then showed real faults: Qt's file watcher kept `config.toml` open, so saving it could be
+    refused, and a slow first reading of the processors gave no load
+  - Declined: private host names behind a system proxy (low impact; a known limit in architecture.md)
+- [ ] Release 1.0.0
 
 On hold: the Google Calendar setup steps. The user and the orchestrator go through them together.
 
@@ -121,10 +134,10 @@ On hold: the Google Calendar setup steps. The user and the orchestrator go throu
   *Claude* draws its gadgets for all four designs in `ui/designs/claude.py`, which every design calls for them.
 - **New gadgets** (`GadgetId`): `CLAUDE_LIMITS = "claude_limits"` (all plan limits), `CLAUDE_USAGE = "claude_usage"` (today; in Wide
   the table of today, 7 and 30 days), `CLAUDE_DAYS = "claude_days"` (chart). Gadgets a file does not mention are off, not added to
-  the user's groups. Claude gadgets are offered only when Claude Code's folder exists.
+  the user's groups; only a file of 0.1.0 gets the usual ones. Claude gadgets are offered only when Claude Code's folder exists.
 - **Settings of the whole app** (`Config`): Claude: `claude_measure` (cost, tokens), `claude_days` (7, 30, 90), `claude_warn`,
   `claude_critical`, `claude_backup_source`. Processes: `top_processes` (0, 5, 10), `pinned_processes` (names, at most 5).
-- **Claude data:** if `%LOCALAPPDATA%\claude-usage\usage.db` exists winfo uses it where it is, so history and the status line go
+- **Claude data:** if `%LOCALAPPDATA%\claude-usage\usage.db` exists, and winfo has no `claude.db` yet, winfo uses it where it is, so history and the status line go
   on working beside claude-usage. Otherwise winfo keeps `claude.db` in its own folder. The schema stays version 3.
 - **Secrets** (the calendar link, Google, Claude's token) never appear in config.toml, logs, errors or pictures. The link is kept
   like `google.dat`, encrypted for the Windows user, in `calendar-link.dat`.

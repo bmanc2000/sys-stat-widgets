@@ -19,15 +19,18 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
   - Before that it loads the wheel in a throwaway environment (`uv tool run --isolated`), which also downloads Python and
     Qt, so an update that can't be fetched or started changes nothing. It stops if winfo is still running afterwards,
     also one that hides its path (started as administrator). If installing fails, the winfo that was there is started
-    again, as far as it survived.
+    again, as far as it survived; if it did not, the script says that winfo is not installed now, and how to run it again.
   - Claude Code can start `winfo-statusline` at any moment, and uv removes the old winfo before it meets a file in use, which would
     leave half of it. So that command has another name while uv works, and one that runs is waited for, then ended.
   - uv prints UTF-8, so its folders are read as that, and refused if they can't be right.
   - Shortcuts are made by the installed winfo (`winfo --make-shortcut <folder>`). `-Uninstall` removes them before it
-    looks for uv.
+    looks for uv, and before removing winfo it runs `winfo-claude-setup --remove`, which takes out only winfo's own line.
+- **One Python:** 3.14 stands in `.python-version`, in both workflows and in `install.ps1`, and a test compares them. Without it
+  uv takes the newest one it finds, such as 3.15 on GitHub's runners.
 - **Versions and releases**, as in `claude-usage`: bump-my-version writes `.bumpversion.toml`, `winfo/version.py` and
   `hatch_dynamic_version.py`, which gives hatchling the version. `release.yml` runs on main by hand, refuses a version that
-  is not `X.Y.Z`, and attaches the wheel and the stamped `install.ps1`. `release_notes.py` keeps `RELEASE_NOTES.md` in step.
+  is not `X.Y.Z`, and attaches the wheel and the stamped `install.ps1`. Only the
+  steps that make the release and push the next version get the write token. `release_notes.py` keeps `RELEASE_NOTES.md` in step.
 - Start at login is a shortcut in the Startup folder (`autostart.py`), off by default. Shortcuts are written through the
   shell's `IShellLinkW` with `ctypes`: `WScript.Shell` can't handle names outside the PC's code page.
 
@@ -167,8 +170,9 @@ threads, 16 efficiency cores with one).
 - **Integrated graphics (decided 2026-12-24):** a GPU with less than 1 GiB of its own memory works mostly in main memory.
   For those, used and total are dedicated plus shared. Other GPUs show only their own memory. When loads are equal, the
   GPU with its own memory is shown.
-- **Clock corrections:** processor counters are stamped with the time of day. If that differs by more than 20% from the time
-  that really passed, CPU load is unknown for that sample.
+- **Clock corrections:** processor counters are stamped with the time of day, somewhere while they are collected, which can take
+  long the first time. If the stamps differ by more than 20% from every time that can really have passed, CPU load is unknown
+  for that sample.
 - **Drives:** fixed and removable drives with readable space. Network and optical drives are left out.
 
 ## Calendar events
@@ -215,10 +219,12 @@ answer from the browser and two addresses to read. `http`, `ssl` and the encrypt
 - *Addresses.* The two links differ in how they end: `calendar.html` at Microsoft 365 and `index.html` at Outlook.com become
   `calendar.ics`, and `/calendar/published/`, which the browser shows, becomes `/owa/calendar/`. An unknown link gets no 404
   from Outlook but a redirect to `errorFE.aspx?httpCode=404` (tried with made-up links on 2026-12-24).
-- *Requests:* HTTPS only, 15 seconds without an answer, 60 in all, 20 MB, at most 5 redirects, no cookies. The name is
+- *Requests:* HTTPS only, 15 seconds without an answer, 60 in all, after which the connection is cut, also under a server that
+  sends a byte now and then; 20 MB, at most 5 redirects, no cookies. The name is
   looked up once, every address must be public, and the connection goes to that address; so neither a link nor a redirect
   leads into the user's own network. Behind a proxy the proxy looks the name up, so only addresses written as numbers are
-  checked.
+  checked. **Known limit:** a name that leads into the private network is then not refused. That matters little, as the proxy decides
+  what it lets through, and what comes back is shown only if it is a calendar.
 - *Pace:* the source keeps the whole calendar in memory, so other months need no request and also show offline. It asks
   again after 15 minutes, with `If-None-Match` and `If-Modified-Since`; after a failure after one minute, or as long as
   `Retry-After` says. `Events.as_of` tells the feed how old its answer is.
@@ -227,6 +233,10 @@ answer from the browser and two addresses to read. `http`, `ssl` and the encrypt
   for a rule that nothing fits. It is used in the tests instead: 3000 random rules gave the same dates.
 - *Time zones:* as the file defines them, else by the Windows name, else by the IANA name, which Windows' own ICU
   translates. An unknown one counts as this PC's. A series keeps its time of day in its own zone.
+- *Budget:* what repeats is worked out in steps, at most 200,000 for a calendar and 40,000 for one event, which took 0.6 s at most
+  in tests. Events that need little come first; what is left out is counted and logged. The last answer is kept
+  until the calendar, the days or the PC's time zone change. 5000 single events of a year take 0.02 s, 5000 weekly
+  series 1.3 s (before 0.6 s and 8.7 s).
 - *Not read:* rules by hour, minute, second or week number, which Outlook does not make. Such an event is skipped and
   counted in the log.
 
@@ -255,16 +265,23 @@ While the pop-up is open it decides what is read, and Wide shows what it had.
 database (every 30 s), read the logs (60 s), ask the backup source (when due). It runs only while a group with a
 Claude gadget can be seen. Its `ClaudeView` is a field of `View`. Switches change `Config` and the last view at once, without a new look.
 
-- **Database:** `usage.db` in claude-usage's folder if it exists, otherwise `claude.db` beside the settings. winfo never makes that
-  folder. Both apps write at once: WAL, a busy timeout of 5 s (0.2 s in the status line), `BEGIN IMMEDIATE`, and messages saved by
+- **Database:** `claude.db` beside the settings if it is there already, else `usage.db` in claude-usage's folder, else a new
+  `claude.db`. So history stays when claude-usage comes later; copying it into the other app's file would risk more. winfo never makes that
+  folder. A damaged `claude.db` is renamed to `claude.damaged-<time>.db` and begun anew from the logs. claude-usage's file is never
+  moved or replaced; the Claude page says that it is damaged. Both apps write at once: WAL, a busy timeout of 5 s (0.2 s in the status line), `BEGIN IMMEDIATE`, and messages saved by
   their ids, so that reading a log twice counts nothing twice. The schema stays at claude-usage's version 3. A file with a higher
   number is only read, which is checked again under the lock of every write. A winfo started with `WINFO_HOME` ignores the real
   `usage.db`, unless `CLAUDE_USAGE_HOME` names it.
 - **Logs** are read on from where they ended the last time; from the start if one shrank or was replaced. A last line without its
-  end waits. Days before the oldest log come from `stats-cache.json`, which knows no types and so has no cost.
+  end waits. A line or file that can't be read never stops the others. Days before the oldest log come from `stats-cache.json`, which knows no types and so has no cost.
+- **Which limit counts:** a Claude Code session that is idle can redraw its status line with old numbers. So a status line's number
+  is ignored if its window has ended, or if a later reset or more use in the same window is known. The endpoint's
+  answer always counts. The rule holds for saving and for reading, as claude-usage's status line writes into the same database.
+- **Times** follow the PC's time zone while winfo runs (`localtime.py`); Python would keep the one it started with.
 - **Status line:** `winfo-statusline` prints first and saves then, always ends with 0 and never loads Qt; it takes about 0.1 s.
-- **Setup** changes only `statusLine` in `settings.json`: a copy first (`settings.json.bak-winfo`, never overwritten), then a new
-  file in place of the old, unless that changed meanwhile. claude-usage's own status line serves winfo as well and is left alone.
+- **Setup** changes only `statusLine` in `settings.json`: a copy first (`settings.json.bak-winfo`, never overwritten, and
+  `settings.json.bak-winfo-<time>` for each change), then a new file in place of the old, unless that changed meanwhile. Nothing is
+  written if any other value would not come back exactly as it was, such as a number with too many digits. claude-usage's own status line serves winfo as well and is left alone.
 - **Backup source:** `limits_api.py` alone knows the undocumented `GET /api/oauth/usage` and the sign-in. Redirects don't get the
   sign-in, and of an error only its kind is logged. An expired sign-in is said, never renewed. A limit of a single model goes when
   the last good answer no longer has it; the two main limits always stay.
@@ -335,11 +352,14 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py` tak
 
 A group is a `StripConfig`. `App` has one `StripController` for each; they share the sampler, the calendar, the tray and one
 `Places`. After a change `groups.match` finds which controller goes on with which group, so windows are not made anew.
+  The controller of a group that is gone destroys its windows and glass (`discard`).
 
 - **Placing.** Only `Places.refit` moves strips. It gives all of a display to `placement.arrange`, a function of the settings and
   sizes alone: nothing is remembered, so a neighbour that gave way goes back by itself. Along an edge `spread` finds the places
   that differ least from the wanted ones (least squares, order kept). `land` tries the plain place and both sides of every
   neighbour, and takes the one that moves the others least. The outline and the map in settings use the same functions.
+- **First start.** Claude's gadgets have their size only once there is something to show, so the groups are spread after Claude's first
+  view, or after 10 seconds without one.
 - **Reserved space.** `AppBars` has one `AppBar` for each edge of a display. One strip's window holds it for all, and another
   takes over only when that one is hidden, moved or closed. `reserved-space.txt` lists all these windows, for after a crash.
 - **Full screen** is looked for once per display with groups. A covered strip keeps its place and space.
@@ -396,7 +416,12 @@ A group is a `StripConfig`. `App` has one `StripController` for each; they share
 
 `%LOCALAPPDATA%\winfo\config.toml`, separate on each PC. Tests redirect it with `WINFO_HOME`. Invalid values fall back
 to defaults and are logged. Writes go to a temporary file first, then replace the original. A locked file is retried for
-half a second. The file is watched, so edits by hand apply at once.
+half a second. winfo looks once a second whether the file changed, by the folder's list and
+without opening it, so edits by hand apply at once. Qt's file watcher kept it open, for which Windows refused an editor's
+save now and then (125 of 1500 tries; without it 1, from some other program).
+
+A file with one group and nothing that only 1.0 writes is from 0.1.0, or written by hand for it. There, usual gadgets it does not
+mention are added at the end, as 0.1.0 did. In every other file a gadget that is not mentioned is off.
 
 `ui/settings.py` is a window with a `Config` of its own that it shows and sends on after every change. `ui/frosted.py` has its
 glass and controls: a `GlassWindow` that is an ordinary window to Windows, styled by a style sheet, with the parts painted that

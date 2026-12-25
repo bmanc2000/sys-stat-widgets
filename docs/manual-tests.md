@@ -105,7 +105,7 @@ Needs a real account, so only the user can do this. Follow
 - [ ] After a restart of winfo it is still connected. After 8 days too, if the app is published.
 - [ ] *Disconnect* removes the events, and winfo is gone from myaccount.google.com/connections.
 
-## On a work PC
+## On a PC managed by a company
 
 With Office 365, before relying on it:
 

@@ -27,8 +27,6 @@ This installs winfo for you, adds it to the Start menu and starts it. **Run it a
 first and started again, and settings are kept. It needs no admin rights. It needs the internet, and gets
 [uv](https://docs.astral.sh/uv/) if the PC has none, Python 3.14 and Qt. An older uv is kept as it is.
 
-While this repository is private, that address answers only once it is public. Until then, install from a file as below.
-
 **With options.** `iex` can't take any, so make a script block of the script:
 
 ```powershell
@@ -40,7 +38,7 @@ While this repository is private, that address answers only once it is public. U
 | `-StartAtLogin` | Also start winfo when you sign in |
 | `-NoStart` | Don't start it now |
 | `-Wheel <file>` | Install this wheel |
-| `-Uninstall` | Remove winfo and its shortcuts |
+| `-Uninstall` | Remove winfo, its shortcuts and its line in Claude Code's settings |
 
 **From a file.** Download `install.ps1` and the wheel (`winfo-*.whl`) from a
 [release](https://github.com/bmanc2000/winfo/releases) into one folder, or run `task build` and copy the `dist` folder. There:
@@ -51,9 +49,10 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 
 The options are the same. **From this folder:** `task install`, or `task install -- -StartAtLogin`.
 
-**Uninstall:** run it with `-Uninstall`, either way. Settings stay in `%LOCALAPPDATA%\winfo`; delete that folder too if you
-don't want them. First click *Disconnect* in settings for what is connected: Google Calendar, and on the Claude page the status
-line, which Claude Code would otherwise still look for. (Later, `"statusLine"` can be removed from `.claude\settings.json`.)
+**Uninstall:** run it with `-Uninstall`, either way. If Claude Code's status line is winfo's, it is taken out of Claude Code's
+`settings.json` first, after keeping a copy; if that fails the script says so and goes on. Another program's stays. Settings
+stay in `%LOCALAPPDATA%\winfo`; delete that folder too if you don't want them. If Google Calendar is connected, click
+*Disconnect* in settings before you uninstall.
 
 Uninstalling leaves uv, the Python it downloaded and its download cache, as other programs may use them. To remove them
 too, if nothing else does:
@@ -92,11 +91,12 @@ installed; after an update from 0.1.0 turn them on in settings, in a group of yo
 ![Claude in the four designs](docs/images/claude.png)
 
 - **Limits** come from Claude Code's status line. Click *Connect* on the Claude page of the settings, or run `winfo-claude-setup --add`
-  (`--remove` takes it out). This only adds winfo's line to Claude Code's `settings.json`, after keeping a copy, and never replaces
-  another program's. When it is not connected, or was quiet for 10 minutes, winfo asks Anthropic, with Claude Code's own sign-in.
+  (`--remove` takes it out). This only adds winfo's line to Claude Code's `settings.json`, after keeping a copy each time
+  (`settings.json.bak-winfo...`), and never replaces another program's. When it is not connected, or was quiet for 10 minutes, winfo asks Anthropic, with Claude Code's own sign-in.
   Turn that off with *Ask Anthropic when that is old*.
 - **Tokens** are counted from Claude Code's logs on this PC. The cost is an estimate at API prices, not what your plan charges.
-- **claude-usage:** if it is on this PC, winfo shares its history and its status line, and both can run.
+- **claude-usage:** if it is on this PC first, winfo shares its history and its status line, and both can run. If it comes later,
+  winfo goes on with its own history.
 
 ## Settings
 
