@@ -11,7 +11,15 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
 - Installed with `uv tool install` by `scripts/install.ps1`, so each PC needs only uv. An old uv is left alone and only used
   to run a newer one. The script closes a running winfo with `winfo --quit`, which goes through the pipe of the
   single-instance check, so that settings are saved and reserved space is given back.
-- Start at login is a shortcut in the Startup folder (`autostart.py`), off by default.
+  - Before that it loads the wheel in a throwaway environment (`uv tool run --isolated`), which also downloads Python and
+    Qt, so an update that can't be fetched or started changes nothing. It stops if winfo is still running afterwards,
+    also one that hides its path (started as administrator). If installing fails, the winfo that was there is started
+    again, as far as it survived.
+  - uv prints UTF-8, so its folders are read as that, and refused if they can't be right.
+  - Shortcuts are made by the installed winfo (`winfo --make-shortcut <folder>`). `-Uninstall` removes them before it
+    looks for uv.
+- Start at login is a shortcut in the Startup folder (`autostart.py`), off by default. Shortcuts are written through the
+  shell's `IShellLinkW` with `ctypes`: `WScript.Shell` can't handle names outside the PC's code page.
 
 Reused from `claude-usage` by copying and adapting: `autostart.py`, `startup_error.py`, logging, the
 config loader, the single-instance check and the Qt-free launcher.
@@ -183,8 +191,14 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py docs
   every move and resize, and corrects it up to three times. Not tested live: only one display was available.
 - **Full-screen apps.** With every sample, and once a second while hidden, the windows are gone through from front to back
   (0.05 ms). The frontmost ordinary window on the strip's display decides: borderless and as large as the display hides the
-  strip. Windows' own windows, click-through overlays and small windows that stay on top are passed over. Reserved space is
-  kept meanwhile, so other windows don't move. The log says which kind of window it was.
+  strip. Windows' own windows, click-through overlays and small windows that stay on top are passed over. A maximized
+  window with a frame never counts, and on a display without a taskbar neither does one with a title bar: apps that draw
+  their own can be exactly as large as the display. Reserved space is kept meanwhile, so other windows don't move. The log
+  says which kind of window it was.
+- If the match is wrong, the tray offers *Show* while the strip is hidden this way. That window is then disregarded until
+  it changes its place or kind, or another one is matched.
+- *Show*, from the tray or by starting winfo again, also ends an assumed absence (lock, sleep, display off), in case the
+  message that ends it was missed.
 - *Reserve space* registers the strip as an app bar (`win32/appbar.py`, `SHAppBarMessage`), which also places it correctly
   beside the taskbar and other app bars. It is released on quit, hiding, layer change and undocking; while the strip is
   dragged the space stays until it is dropped. Windows is only told of real changes, so its own message about a new work

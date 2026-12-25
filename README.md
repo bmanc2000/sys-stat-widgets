@@ -34,6 +34,17 @@ and Qt. It adds winfo to the Start menu and starts it.
 **Uninstall:** `powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall`. Settings stay in `%LOCALAPPDATA%\winfo`; delete
 that folder too if you don't want them.
 
+Uninstalling leaves uv, the Python it downloaded and its download cache, as other programs may use them. To remove them
+too, if nothing else does:
+
+```powershell
+uv cache clean                # downloads
+uv python uninstall 3.14      # the Python that uv installed
+Remove-Item "$env:USERPROFILE\.local\bin\uv.exe", "$env:USERPROFILE\.local\bin\uvx.exe"   # uv, if this script installed it
+```
+
+With a uv older than 0.9, write `uv tool run uv@latest` in place of `uv` in the first two, and keep your own uv.
+
 ## Use
 
 - **Move:** drag the strip. An edge lights up when dropping would dock it there; anywhere else it floats.
@@ -42,7 +53,7 @@ that folder too if you don't want them.
 - **Calendar:** arrows or the wheel change the month, clicking its name returns to today, clicking a day opens it in Google
   Calendar.
 - **Tray icon:** a click hides or shows the strip. Its menu has settings, start at login and quit.
-- The strip hides while an app is full screen on its display.
+- The strip hides while an app is full screen on its display. A click on the tray icon shows it anyway.
 
 ## Settings
 

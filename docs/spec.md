@@ -53,7 +53,7 @@ Google Calendar's month view. The highlight moves at midnight and after sleep.
   else it floats. Settings offers the same choices by display and edge.
 - **Layer:** *On top*; *Behind windows*; *Reserve space*, where maximized windows stop beside the strip. Reserve space
   needs a docked strip. A floating strip uses On top instead.
-- **Full screen:** the strip hides while an app is full screen on its display.
+- **Full screen:** the strip hides while an app is full screen on its display. Show in the tray brings it back anyway.
 - **Glass:** transparency, blur on or off, dark or light. Text stays solid. Blur has no strength setting because
   Windows does not offer one through the method used.
   Blur needs Windows 11 with transparency effects turned on; otherwise the tint is stronger instead.
