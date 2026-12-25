@@ -3,12 +3,13 @@
 import contextlib
 import logging
 import math
+import os
 import threading
 import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from winfo import calendars, groups, outlook, paths
 from winfo.calendars import GoogleStatus, Link, LinkState, LinkStatus, Opens, Outlooks
@@ -39,6 +40,7 @@ log = logging.getLogger(__name__)
 _AFTER_THE_SECOND_MS = 60  # Qt's timers may be up to 5% early; this keeps every tick within its own second
 _RETRY_READING_MS = 5000
 _SAVE_AFTER_MS = 400
+_LOOK_AT_FILE_MS = 1000
 
 
 class SamplerService(QObject):
@@ -788,6 +790,44 @@ class CalendarLink(QObject):
         self.cancel()
 
 
+class FileWatch(QObject):
+    """Tells when a file was changed, replaced, made or deleted, by looking at its folder's list once a second.
+
+    Not ``QFileSystemWatcher``: after every change in the folder that opens the file for a moment, on a thread of its
+    own, and Windows then refuses an editor that wants to replace the file.
+    """
+
+    changed = Signal()
+
+    def __init__(self, path: Path, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._path = path
+        self._last = _listed(path)
+        self._timer = QTimer(self)
+        self._timer.setInterval(_LOOK_AT_FILE_MS)
+        self._timer.timeout.connect(self._look)
+        self._timer.start()
+
+    def _look(self) -> None:
+        now = _listed(self._path)
+        if now != self._last:
+            self._last = now
+            self.changed.emit()
+
+
+def _listed(path: Path) -> tuple[int, int, int] | None:
+    """Size and times of a file as its folder lists them, or ``None`` if it is not there. Does not open the file."""
+    try:
+        with os.scandir(path.parent) as entries:
+            entry = next((e for e in entries if e.name.casefold() == path.name.casefold()), None)
+            if entry is None:
+                return None
+            s = entry.stat(follow_symlinks=False)
+            return s.st_size, s.st_mtime_ns, s.st_birthtime_ns
+    except OSError:
+        return None
+
+
 class Settings(QObject):
     """The current settings. Applies edits made to the file by hand, and saves changes made in the app."""
 
@@ -799,7 +839,7 @@ class Settings(QObject):
         self.missing = not self._file.path.exists()  # nothing was ever saved here
         self.config = self._file.load()
         self._unsaved = False  # the last save failed, so the file lacks something
-        # Editors often save by replacing the file, which shows up as a change to its folder. The delay lets them end.
+        # An editor can write in several steps. The delay lets it end.
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(delay_ms)
@@ -808,14 +848,12 @@ class Settings(QObject):
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(_SAVE_AFTER_MS)
         self._save_timer.timeout.connect(self.save)
-        self._watcher = QFileSystemWatcher(self)
-        self._watcher.fileChanged.connect(self._timer.start)
-        self._watcher.directoryChanged.connect(self._timer.start)
+        self._watch = FileWatch(self._file.path, self)
+        self._watch.changed.connect(self._timer.start)
         self._retry_timer = QTimer(self)  # one, however often it is started
         self._retry_timer.setSingleShot(True)
         self._retry_timer.setInterval(_RETRY_READING_MS)
         self._retry_timer.timeout.connect(lambda: self._reload(tries=1))
-        self._watch()
         self._retry_if_unread()
 
     def _retry_if_unread(self) -> None:
@@ -828,16 +866,7 @@ class Settings(QObject):
     def path(self) -> str:
         return str(self._file.path)
 
-    def _watch(self) -> None:
-        for path, watched in (
-            (self._file.path, self._watcher.files),
-            (self._file.path.parent, self._watcher.directories),
-        ):
-            if path.exists() and path.as_posix() not in watched():
-                self._watcher.addPath(path.as_posix())
-
     def _reload(self, tries: int = 5) -> None:
-        self._watch()
         if self._save_timer.isActive():
             self.save()  # which also takes over what was edited in the file
             return
@@ -887,4 +916,3 @@ class Settings(QObject):
             log.exception("Could not save the settings")
         self._retry_if_unread()
         self._apply(wanted)
-        self._watch()

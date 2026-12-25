@@ -371,6 +371,8 @@ def parse_config(data: bytes) -> tuple[Config, list[str]]:
                 StripConfig(**_values(StripConfig, t, f"strips[{i}].", problems))
                 for i, t in enumerate(tables[:MAX_STRIPS])
             )
+            if _is_from_0_1(raw, values["strips"], tables):
+                values["strips"] = (_with_the_usual(values["strips"][0]),)
             problems += _in_two_groups(values["strips"], tables)
         else:
             problems.append("strips is ignored: expected one or more [[strips]] sections")
@@ -382,6 +384,20 @@ def parse_config(data: bytes) -> tuple[Config, list[str]]:
     for problem in problems:
         log.warning("Settings: %s", problem)
     return one_group_each(config), problems
+
+
+def _is_from_0_1(raw: dict[str, object], strips: tuple[StripConfig, ...], tables: list[dict[str, object]]) -> bool:
+    """Whether this is a file of winfo 0.1.0: nothing in it came later. winfo itself always writes every setting."""
+    later = {"name", "visible"} & tables[0].keys() or any(
+        name.startswith("claude_") or name in ("top_processes", "pinned_processes") for name in raw
+    )
+    strip = strips[0]
+    return len(tables) == 1 and not later and strip.design is not Design.WIDE and not {*strip.order} & {*CLAUDE_GADGETS}
+
+
+def _with_the_usual(strip: StripConfig) -> StripConfig:
+    """In 0.1.0 a gadget that ``order`` did not name came after the others. Since then it is off."""
+    return dataclasses.replace(strip, order=(*strip.order, *(g for g in USUAL_GADGETS if g not in strip.order)))
 
 
 def one_group_each(config: Config) -> Config:

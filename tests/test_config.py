@@ -21,6 +21,7 @@ from winfo.config import (
     Layer,
     StripConfig,
     Theme,
+    parse_config,
     to_toml,
 )
 
@@ -165,9 +166,34 @@ def test_place_along_the_edge_is_limited(value, expected):
 
 
 def test_gadgets_a_file_does_not_mention_are_off():
-    assert _strip('order = ["network", "cpu", "network"]').shown == (GadgetId.NETWORK, GadgetId.CPU)
-    assert _strip("order = []").shown == ()
+    assert _strip('name = ""\norder = ["network", "cpu", "network"]').shown == (GadgetId.NETWORK, GadgetId.CPU)
+    assert _strip('name = ""\norder = []').shown == ()
     assert _strip("blur = true").shown == USUAL_GADGETS
+
+
+def test_gadgets_a_file_of_0_1_0_does_not_mention_come_last():
+    """As they did there, so that none goes off with the update."""
+    config, problems = parse_config(b'[[strips]]\norder = ["network", "cpu"]\nhidden = ["gpu"]\n')
+    assert problems == []
+    rest = tuple(g for g in USUAL_GADGETS if g not in (GadgetId.NETWORK, GadgetId.CPU))
+    assert config.strips[0].order == (GadgetId.NETWORK, GadgetId.CPU, *rest)
+    assert GadgetId.GPU not in config.strips[0].shown
+    assert parse_config(to_toml(config).encode())[0] == config
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[[strips]]\nvisible = true\norder = ["cpu"]',
+        'top_processes = 5\n[[strips]]\norder = ["cpu"]',
+        'claude_days = 7\n[[strips]]\norder = ["cpu"]',
+        '[[strips]]\ndesign = "wide"\norder = ["cpu"]',
+        '[[strips]]\norder = ["cpu", "claude_days"]',
+        '[[strips]]\norder = ["cpu"]\n[[strips]]\norder = ["gpu"]',
+    ],
+)
+def test_a_file_of_1_0_has_only_the_gadgets_it_names(text):
+    assert len([g for s in parse_config(text.encode())[0].strips for g in s.order]) <= 2
 
 
 FROM_0_1_0 = """

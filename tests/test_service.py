@@ -3,10 +3,11 @@ from datetime import datetime
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import QFileSystemWatcher
 
 from tests import fake_pcs
 from winfo import paths
-from winfo.config import Config, Edge, StripConfig
+from winfo.config import Config, Edge, StripConfig, retry
 from winfo.processes import ProcessWatch
 from winfo.sensors.processes import Process
 from winfo.sensors.sampler import Sampler
@@ -91,8 +92,27 @@ def test_edits_by_hand_are_applied(qtbot):
     replacement = path.with_name("new.toml")  # how many editors save
     replacement.write_text('gpu = "A"\n', encoding="utf-8")
     with qtbot.waitSignal(settings.changed, timeout=3000):
-        replacement.replace(path)
+        retry(lambda: replacement.replace(path))  # another program can have it open, see below for winfo
     assert settings.config.gpu == "A"
+    path.unlink()
+    path.write_text('gpu = "B"\n', encoding="utf-8")
+    qtbot.waitUntil(lambda: settings.config.gpu == "B", timeout=3000)
+
+
+def test_watching_the_settings_does_not_open_them(qtbot, monkeypatch):
+    """Windows refuses to replace a file that anybody has open, so an editor's save would fail now and then."""
+    settings = Settings(delay_ms=20)
+    settings.save()
+    assert settings.findChildren(QFileSystemWatcher) == []  # it opens what it watches, on a thread of its own
+    with monkeypatch.context() as m:
+        for name in ("open", "stat"):
+            m.setattr(f"os.{name}", lambda *_a, **_k: pytest.fail("opened"))
+        settings._watch._look()
+    seen = []
+    settings._watch.changed.connect(lambda: seen.append(1))
+    (paths.config_path().parent / "winfo.log").write_text("something else", encoding="utf-8")
+    settings._watch._look()
+    assert seen == []
 
 
 def test_changes_in_the_app_are_saved_and_keep_edits_by_hand(qtbot):
