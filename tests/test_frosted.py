@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING
 
 import pytest
+import shiboken6
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QVBoxLayout, QWidget
@@ -102,6 +103,15 @@ def test_focus_shows_for_the_keyboard_only(window, qtbot):
     qtbot.waitUntil(window.ring.isVisible)
     assert window.ring.on is window.focusWidget()
     assert window.ring.on is not window.check
+
+
+def test_control_that_is_destroyed_while_it_has_the_focus(window):
+    button = Button("Button")
+    window.ring._focus_changed(None, None)
+    window.ring.on = button
+    shiboken6.delete(button)
+    window.ring._focus_changed(None, None)
+    assert window.ring.on is None
 
 
 def test_hidden_with_its_glass_on_another_virtual_desktop(window, monkeypatch):

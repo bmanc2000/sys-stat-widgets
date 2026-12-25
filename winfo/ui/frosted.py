@@ -6,6 +6,7 @@ Always frosted, whatever the strip looks like. In Windows' high contrast it is s
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
+import shiboken6
 from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
@@ -316,7 +317,8 @@ class _FocusRing(QWidget):
 
     def _focus_changed(self, before: QWidget | None, now: QWidget | None) -> None:
         if self.on is not None:
-            self.on.removeEventFilter(self)
+            if shiboken6.isValid(self.on):  # not when it is being destroyed, as at the end
+                self.on.removeEventFilter(self)
             self.on = None
         if before is not None:  # not when the window itself comes to the front
             self._by_keyboard = not QGuiApplication.mouseButtons()
