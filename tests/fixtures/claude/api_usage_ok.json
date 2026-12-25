@@ -1,0 +1,16 @@
+{
+  "five_hour": {"utilization": 0.0, "utilization_precise": 0.0, "resets_at": "2026-12-23T16:00:00+00:00", "limit_dollars": null, "used_dollars": null, "remaining_dollars": null, "locked_reason": null},
+  "seven_day": {"utilization": 80.0, "utilization_precise": 80.0, "resets_at": "2026-12-24T08:00:00+00:00", "limit_dollars": null, "used_dollars": null, "remaining_dollars": null, "locked_reason": null},
+  "seven_day_opus": null,
+  "seven_day_sonnet": null,
+  "seven_day_oauth_apps": null,
+  "seven_day_cowork": null,
+  "tangelo": null,
+  "extra_usage": {"is_enabled": true, "utilization": 24.9},
+  "limits": [{"kind": "session", "percent": 0, "resets_at": "2026-12-23T16:00:00+00:00"}],
+  "meter": {"warning": 75, "critical": 90},
+  "spend": {"percent": 25},
+  "seven_day_breakdown": null,
+  "weekly_scoped_shares": null,
+  "member_dashboard_available": false
+}

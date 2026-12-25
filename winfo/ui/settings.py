@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 from winfo import calendars
 from winfo.calendars import LinkState
 from winfo.config import CalendarApp, Config, Theme
+from winfo.ui.claude_page import ClaudePage
 from winfo.ui.form import Facts, columns, heading
 from winfo.ui.frosted import Button, CheckBox, Choices, ComboBox, FrostedWindow, Page, Tabs, note, page_title
 from winfo.ui.google_card import GoogleCard
@@ -65,11 +66,13 @@ class SettingsWindow(FrostedWindow):
 
         self.performance = PerformancePage()
         self.performance.changed.connect(self._apply)
+        self.claude = ClaudePage()
+        self.claude.changed.connect(lambda values: self._change(**values))
         self.pages: dict[Tab, Page] = {
             Tab.GROUPS: self.groups,
             Tab.PERFORMANCE: _page(Tab.PERFORMANCE, self.performance),
             Tab.CALENDAR: self._calendar_page(),
-            Tab.CLAUDE: _page(Tab.CLAUDE),
+            Tab.CLAUDE: _page(Tab.CLAUDE, self.claude),
             Tab.GENERAL: self._general_page(),
         }
         self.tabs = Tabs({tab: tab.value for tab in self.pages})
@@ -86,7 +89,7 @@ class SettingsWindow(FrostedWindow):
         line.setSpacing(0)
         line.addWidget(self.tabs)
         line.addWidget(self.stack, 1)
-        self._fill()
+        self._show(self._config)
 
     @override
     def showEvent(self, e) -> None:
@@ -113,6 +116,10 @@ class SettingsWindow(FrostedWindow):
             self.start_at_login.setChecked(facts.starts_at_login)
         self.google.set_status(facts.google)
         self.link.set_status(facts.link)
+        self.claude.set_status(facts.claude)
+        self.tabs.buttons[Tab.CLAUDE].setVisible(facts.uses_claude)
+        if not facts.uses_claude and self.tabs.buttons[Tab.CLAUDE].isChecked():
+            self.show_tab(Tab.GROUPS)
 
     def show_tab(self, tab: Tab) -> None:
         self.tabs.buttons[tab].setChecked(True)
@@ -175,7 +182,7 @@ class SettingsWindow(FrostedWindow):
 
     def _show(self, config: Config) -> None:
         self._config = config
-        for page in (self.groups, self.performance):
+        for page in (self.groups, self.performance, self.claude):
             page.set_config(config)
         self._fill()
 

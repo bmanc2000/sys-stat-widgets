@@ -191,6 +191,7 @@ class App(QObject):
     ) -> None:
         super().__init__(parent)
         # Imported after the single-instance check, so a launch that only asks the first to show skips them.
+        from winfo.claude_service import ClaudeService
         from winfo.sensors.sampler import Sampler
         from winfo.sensors.source import WindowsSource
         from winfo.service import CalendarLink, CalendarService, GoogleAccount, SamplerService, Settings
@@ -214,6 +215,7 @@ class App(QObject):
         self.calendar = CalendarService(open_url, parent=self)
         self.google = GoogleAccount(self.calendar, open_url, parent=self)
         self.link = CalendarLink(self.calendar, parent=self)
+        self.claude = ClaudeService(parent=self)
         self.appbars = AppBars(paths.reserved_space_path())
         self.appbars.recover()
         atexit.register(self.appbars.release)  # in case the app ends without closing its windows
@@ -222,7 +224,7 @@ class App(QObject):
         self.shown = False
         self.settings_window: SettingsWindow | None = None  # made when it is first opened
         self.tray = Tray(self._visible_to_user, self._on_top, autostart.is_enabled, groups=self._groups_for_tray)
-        self._spread_if_tight = False  # the groups were just made, and may not fit one below another
+        self._just_made: tuple[StripConfig, ...] = ()  # groups that may not fit one below another
 
         self.settings.changed.connect(self._apply)
         self.service.updated.connect(self._show_view)
@@ -231,6 +233,8 @@ class App(QObject):
         self.calendar.changed.connect(lambda: [c.events_changed() for c in self.controllers])
         self.google.changed.connect(self._inform_settings_window)
         self.link.changed.connect(self._inform_settings_window)
+        self.claude.updated.connect(self.service.set_claude)
+        self.claude.status_changed.connect(self._inform_settings_window)
         self.tray.toggle_requested.connect(lambda: self.set_shown(not self._visible_to_user()))
         self.tray.group_toggled.connect(self._show_group)
         self.tray.on_top_toggled.connect(self._set_on_top)
@@ -268,6 +272,8 @@ class App(QObject):
         )
         controller.settings_requested.connect(lambda: self.open_settings(self.controllers.index(controller)))
         controller.pin_toggled.connect(self._toggle_pin)
+        controller.switched.connect(lambda values: self.settings.change(replace(self.settings.config, **values)))
+        controller.refresh_requested.connect(self.claude.refresh)
         controller.processes_wanted.connect(lambda on: self.service.watch_processes(controller, on))
         controller.strip.desktop_event.connect(self._desktop_event)
         controller.strip.pointed_at.connect(lambda _gadget: self._pointed_at(controller))
@@ -284,7 +290,7 @@ class App(QObject):
         self._spread_groups()
 
     def _make_groups(self, strips: tuple[StripConfig, ...]) -> None:
-        self._spread_if_tight = True
+        self._just_made = strips
         self.settings.save(replace(self.settings.config, strips=strips))
         if not self.controllers:
             self._apply(self.settings.config)
@@ -293,10 +299,12 @@ class App(QObject):
     def _spread_groups(self) -> None:
         """New groups are one below another. If that is too tight, they go to both sides instead."""
         strips = [c.strip for c in self.controllers]
-        if not self._spread_if_tight or not self._view:
+        if not self._just_made or not self._view:
             return
-        self._spread_if_tight = False
-        if self.places.tight(strips):
+        if self._view.claude is None and self.claude.running:
+            return  # how high its gadgets are is known in a moment
+        untouched, self._just_made = self._just_made == self.settings.config.strips, ()
+        if untouched and self.places.tight(strips):
             log.info("The groups do not fit one below another")
             config = self.settings.config
             wide = groups.arranged(config.strips, _uses_claude(), spread=True)
@@ -358,6 +366,7 @@ class App(QObject):
     def _apply(self, config: Config) -> None:
         self.service.set_config(config)
         self.calendar.set_config(config)
+        self.claude.set_config(config)
         with self.places.held():
             self._match_controllers(config.strips)
             for controller, strip in zip(self.controllers, config.strips, strict=True):
@@ -399,6 +408,7 @@ class App(QObject):
             self.service.start()  # which can find a full-screen app and call this again
         else:
             self.service.stop()
+        self._follow_claude()
         wanted = any(self._wanted(c) for c in self.controllers)
         if wanted and not away and not self.service.running:
             self._covered_timer.start()
@@ -412,6 +422,13 @@ class App(QObject):
 
     def _cover_of(self, controller: StripController) -> _Cover:
         return self._covers.setdefault(controller.strip.home(), _Cover())
+
+    def _follow_claude(self) -> None:
+        """Its logs and limits are read only while one of its gadgets can be seen."""
+        if self.service.running and any(self._seen(c) and c.shows_claude for c in self.controllers):
+            self.claude.start()
+        else:
+            self.claude.stop()
 
     def _look_for_full_screen(self) -> None:
         """On every display that has groups."""
@@ -450,6 +467,7 @@ class App(QObject):
         if self.presence.away != before:
             if not before:
                 self.service.stop()
+                self.claude.stop()
                 for controller in self.controllers:
                     controller.hide_extras()
             # Not at once: Windows waits for an answer to its message.
@@ -488,6 +506,8 @@ class App(QObject):
             window.link.added.connect(self.link.add)
             window.link.canceled.connect(self.link.cancel)
             window.link.removed.connect(self.link.remove)
+            window.claude.line_wanted.connect(self.claude.connect_line)
+            window.claude.line_unwanted.connect(self.claude.disconnect_line)
             window.set_config(self.settings.config)
         window = self.settings_window
         window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
@@ -527,12 +547,12 @@ class App(QObject):
                 empty=tuple(g for g, nothing in empty.items() if nothing),
                 blur_missing=any(s.backing.missing for s in strips),
                 places=tuple(self.places.place_of(s) for s in strips),
-                claude=_uses_claude(),
                 starts_at_login=autostart.is_enabled(),
                 outlooks=self.calendar.outlooks,
                 events_refused=self.calendar.refused,
                 google=self.google.status(),
                 link=self.link.status(),
+                claude=self.claude.status(),
             )
         )
 
@@ -553,6 +573,7 @@ class App(QObject):
             self.settings_window.close()
         self._covered_timer.stop()
         self.service.close()
+        self.claude.close()
         for controller in self.controllers:
             controller.close()
         self.google.close()
@@ -564,7 +585,9 @@ class App(QObject):
 
 
 def _uses_claude() -> bool:
-    return paths.claude_code_dir().is_dir()
+    from winfo.claude import paths as claude_paths
+
+    return claude_paths.claude_dir().is_dir()
 
 
 def _log_uncaught(exc_type, exc, tb) -> None:

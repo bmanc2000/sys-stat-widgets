@@ -10,12 +10,12 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 from winfo import history
-from winfo.config import GadgetId
+from winfo.config import CLAUDE_GADGETS, Design, GadgetId
 from winfo.events import State, clock, coming
 from winfo.history import Trace, highest
 from winfo.month import Month
 from winfo.ui import theme as themes
-from winfo.ui.designs import process_list
+from winfo.ui.designs import claude, process_list
 from winfo.ui.designs.base import (
     Box,
     Browsing,
@@ -76,6 +76,8 @@ class Wide:
     thickness = _WIDTH + 2 * _PADDING
 
     def draw(self, gadget: GadgetId, vertical: bool, view: View, browsing: Browsing = Browsing()) -> Drawing | None:
+        if gadget in CLAUDE_GADGETS:
+            return claude.draw(Design.WIDE, gadget, vertical, view)
         return _GADGETS[gadget](view, vertical, browsing)
 
     def arrange(self, drawings: Sequence[tuple[GadgetId, Drawing]], vertical: bool) -> Layout:

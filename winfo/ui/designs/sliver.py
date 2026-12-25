@@ -7,8 +7,10 @@ import calendar
 import math
 from typing import TYPE_CHECKING
 
-from winfo.config import GadgetId
+from winfo.config import CLAUDE_GADGETS, GadgetId
+from winfo.config import Design as DesignId
 from winfo.month import Month
+from winfo.ui.designs import claude
 from winfo.ui.designs.base import (
     Box,
     Browsing,
@@ -50,6 +52,8 @@ class Sliver:
     thickness = 64
 
     def draw(self, gadget: GadgetId, vertical: bool, view: View, _browsing: Browsing = Browsing()) -> Drawing | None:
+        if gadget in CLAUDE_GADGETS:
+            return claude.draw(DesignId.SLIVER, gadget, vertical, view)
         return _GADGETS[gadget](view, vertical)
 
     def arrange(self, drawings: Sequence[tuple[GadgetId, Drawing]], vertical: bool) -> Layout:

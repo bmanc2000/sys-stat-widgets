@@ -1,0 +1,12 @@
+{
+  "version": 5,
+  "dailyModelTokens": [
+    {
+      "date": "2026-12-14",
+      "tokensByModel": {
+        "claude-opus-5-5": 12559498,
+        "claude-haiku-5-5": 51661
+      }
+    }
+  ]
+}

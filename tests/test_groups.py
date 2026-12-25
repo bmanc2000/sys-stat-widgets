@@ -3,7 +3,18 @@
 import pytest
 
 from winfo import groups
-from winfo.config import MAX_STRIPS, USUAL_GADGETS, Align, Design, Edge, GadgetId, Layer, StripConfig, Theme
+from winfo.config import (
+    CLAUDE_GADGETS,
+    MAX_STRIPS,
+    USUAL_GADGETS,
+    Align,
+    Design,
+    Edge,
+    GadgetId,
+    Layer,
+    StripConfig,
+    Theme,
+)
 
 CPU, MEMORY, GPU = GadgetId.CPU, GadgetId.MEMORY, GadgetId.GPU
 CLOCK, CALENDAR = GadgetId.CLOCK, GadgetId.CALENDAR
@@ -22,7 +33,7 @@ def test_names():
     assert groups.label(strips, 0) == "Group 1"
     assert groups.label(strips[:1], 0) == ""  # alone, as in 0.1.0
     assert groups.label((TIME,), 0) == "Time"
-    assert all(groups.gadget_name(g) for g in GadgetId)
+    assert set(groups.GADGET_NAMES) == set(GadgetId)
 
 
 def test_next_design_goes_round_all_of_them():
@@ -89,11 +100,11 @@ def test_first_groups():
     assert {(s.design, s.edge, s.align) for s in (performance, time)} == {(Design.PANELS, Edge.RIGHT, Align.START)}
 
 
-def test_claude_has_a_group_where_it_is_used(monkeypatch):
-    assert set(groups.CLAUDE) == {g for g in GadgetId if g not in (*groups.PERFORMANCE, *groups.TIME)}
-    monkeypatch.setattr(groups, "CLAUDE", (GadgetId.NETWORK,))  # stands for one, whichever part of winfo is built
-    monkeypatch.setattr(groups, "PERFORMANCE", (CPU,))
-    assert [s.name for s in groups.first_groups(claude=True)] == ["Performance", "Time", "Claude"]
+def test_claude_has_a_group_where_it_is_used():
+    first = groups.first_groups(claude=True)
+    assert [s.name for s in first] == ["Performance", "Time", "Claude"]
+    assert first[2].shown == CLAUDE_GADGETS
+    assert {g for s in first for g in s.shown} == set(GadgetId)
     spread = groups.arranged((StripConfig(),), claude=True, spread=True)
     places = [(s.edge, s.align) for s in spread]
     assert places == [(Edge.LEFT, Align.START), (Edge.RIGHT, Align.START), (Edge.RIGHT, Align.END)]

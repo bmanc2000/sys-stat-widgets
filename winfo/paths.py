@@ -29,12 +29,6 @@ def google_path() -> Path:
     return data_dir() / "google.dat"
 
 
-def claude_code_dir() -> Path:
-    """Claude Code's own folder, which is there if Claude Code is used on this PC. winfo only looks whether it is."""
-    override = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(override) if override else Path.home() / ".claude"
-
-
 def link_path() -> Path:
     """The link to the published Outlook calendar, kept in the same way."""
     return data_dir() / "calendar-link.dat"

@@ -45,6 +45,9 @@ Each is in one group, or off. The order within a group can be changed in setting
 | GPU | Usage and video memory (including main memory, for a GPU that shares it) | Graphs of usage and video memory, and GB used |
 | Drives | Space used per drive, and read/write speed | Free, used, read and write per drive |
 | Network | Download and upload speed, last-minute graph | Graph of both directions, current and peak speeds |
+| Claude limits | Each plan limit of Claude Code: how much is used, and when it resets | Source and age of the number, and what is wrong if it can't be renewed |
+| Claude usage | Tokens and estimated cost of today; in Wide also of 7 and 30 days | Tokens and cost by type and by model family |
+| Claude days | A bar for each day, by cost or tokens: 7, 30 or 90 days; always 14 in Sliver | The same for the day under the pointer |
 
 **Calendar:** the pop-up shows the month before, the current and the next one. Arrows move by month or year, the scroll wheel by
 month; clicking a month's name returns to today. The next time it opens at today again. In Dials and Panels the month in the
@@ -96,6 +99,22 @@ pinned ones. All processes of a program count as one. A click pins or unpins. A 
 the last one or five minutes, and shows a dash while it does not run; it is not repeated among the others. The CPU figure is a
 part of the whole PC, averaged over some seconds, and programs with nearly the same load keep their places. The list is in
 Wide, and in the CPU pop-up of the other designs. The memory pop-up lists the largest programs.
+
+**Claude:** its gadgets are offered only where Claude Code's folder exists. A first run and *Arrange in groups* then make a group
+of them; settings from 0.1.0 stay as they are. They look and work like those of
+claude-usage, whose history they share if it is on this PC.
+
+- *Limits* come from Claude Code's status line, `winfo-statusline`. The user connects and disconnects it on the Claude page of the
+  settings, or with `winfo-claude-setup --add` and `--remove`; nothing else changes it, and another program's status line is never
+  replaced. When it has said nothing for 10 minutes, winfo asks Anthropic instead, at most every 5 minutes. That can be turned off.
+  Weekly limits of single models are known only from there, and asked for every 15 minutes while there are any.
+- A limit turns amber at 60% and red at 85%, or as set. A number older than 15 minutes is dim, with an amber dot. After the time
+  of its reset a limit has no number until there is a new one.
+- *Tokens* come from Claude Code's logs, read every minute. *Cost* is an estimate at the list prices of Anthropic's API, not what
+  the plan charges. A new model of a known family counts as the newest known one of it, and the pop-up says so; a model of an
+  unknown family has no cost.
+- In Wide, switches in the chart choose cost or tokens and the days. The toolbar has a button that reads everything now.
+- Several groups share one set of these settings.
 
 **Colours:** blue is always read or download, orange is always write or upload. A load above 90% turns red.
 
@@ -187,19 +206,29 @@ Measured in a release install on the current PC (32 threads), Sliver, updating o
 
 ## Privacy
 
-No telemetry. Clicking a day opens a link, or Outlook, with nothing but the date. winfo itself uses the network for two things
-only: Google Calendar and the calendar link, if the user sets them up. Without them it makes no request at all.
+No telemetry. Clicking a day opens a link, or Outlook, with nothing but the date. winfo itself uses the network for three
+things, each only when it is used: Google Calendar, if the user connects it; the calendar link, if the user adds one; and Claude's
+limits, while a Claude gadget is shown. Without them it makes no request at all.
 
 Names of processes stay in memory only, never in the log; only pinned names are in the settings. IP addresses and names of
 networks are neither read nor shown.
 
 Events are kept in memory only, never in a file or the log. From Google, winfo asks for the list of calendars, and for the
-months that are looked at or, with the calendar in Wide, the current one and those beside it: titles, times, whether an event is private, and the user's own answer to an invitation. The
-permissions are read-only. The key, the sign-in and the names of the calendars are in `google.dat`, encrypted so that only
+months that are looked at or, with the calendar in Wide, the current one and those beside it: titles, times, whether an event is
+private, and the user's own answer to an invitation. The permissions are read-only. The key, the sign-in and the names of the calendars are in `google.dat`, encrypted so that only
 this Windows user on this PC can read it. Disconnect takes the sign-in back at Google and deletes it here. Whoever has the
 calendar link can read the calendar, so it is kept encrypted in the same way, in `calendar-link.dat`, never shown again once
 it is saved, and never logged. Remove deletes it; to end the link itself, unpublish the calendar in Outlook. From classic
 Outlook, winfo reads only what is listed under "Events from Outlook", on this PC; nothing of it goes anywhere.
+
+**Claude.** Nothing is read before a Claude gadget is turned on. Then winfo reads Claude Code's logs and `stats-cache.json` in its
+folder (`.claude`), and keeps when, with which model, in which project folder and with how many tokens each message was answered.
+What the user or Claude wrote is not kept and never in winfo's log. The status line command keeps only the limits that Claude Code
+hands it. All of this stays on this PC, in `claude.db` or in the database of claude-usage.
+
+The only request about Claude is the backup for the limits, to `api.anthropic.com`. It carries Claude Code's own sign-in, which
+winfo reads from Claude Code's file each time, sends nowhere else, and never keeps, renews, logs or shows. With *Ask Anthropic when
+that is old* turned off, that file is not even opened; the name of the plan, which is in it, is then not shown.
 
 ## Must never happen
 

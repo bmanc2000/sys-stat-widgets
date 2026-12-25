@@ -50,7 +50,7 @@ class Circle:
 
 @dataclass(frozen=True, slots=True)
 class Arc:
-    """Part of a circle with round ends. Degrees run clockwise from the top."""
+    """Part of a circle. Degrees run clockwise from the top."""
 
     x: float
     y: float
@@ -59,6 +59,7 @@ class Arc:
     end: float
     color: str
     width: float
+    round: bool = True  # the ends, which then reach past start and end by half the width
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,11 +149,29 @@ class Spot:
 
 
 @dataclass(frozen=True, slots=True)
+class Zone:
+    """A part of a gadget with a pop-up of its own, such as a day in a chart, or a switch in the strip itself."""
+
+    x: float
+    y: float
+    width: float
+    height: float
+    key: str
+    apart: bool = False  # like a gadget of its own: the pop-up opens beside it, and it is not marked
+    switch: bool = False  # a click changes a setting
+
+    def contains(self, x: float, y: float) -> bool:
+        return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
+
+
+@dataclass(frozen=True, slots=True)
 class Drawing:
     width: float
     height: float
     shapes: tuple[Shape, ...]
     spots: tuple[Spot, ...] = ()  # a gadget that has any answers clicks and the wheel itself
+    zones: tuple[Zone, ...] = ()
+    panes: tuple[Pane, ...] = ()  # the glass of its parts, where each has its own instead of one for the gadget
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,7 +231,8 @@ def paint(p: QPainter, shapes: Sequence[Shape], theme: Theme) -> None:
                 p.setPen(QPen(themes.color(theme, s.color, s.opacity), s.width, Qt.PenStyle.SolidLine, cap))
                 p.drawLine(QLineF(s.x1, s.y1, s.x2, s.y2))
             case Arc():
-                p.setPen(QPen(themes.color(theme, s.color), s.width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                cap = Qt.PenCapStyle.RoundCap if s.round else Qt.PenCapStyle.FlatCap
+                p.setPen(QPen(themes.color(theme, s.color), s.width, Qt.PenStyle.SolidLine, cap))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 box = QRectF(s.x - s.radius, s.y - s.radius, 2 * s.radius, 2 * s.radius)
                 # Qt counts sixteenths of a degree, anticlockwise from the right.
@@ -292,8 +312,13 @@ def separate_panes(
         across = max(across, width if vertical else height)
     length = max(at - PANE_GAP, 1)
     across = max(across, 1)
-    panes = tuple(Pane(p.x, p.y, p.width, p.height, radius(p.gadget)) for p in places)
-    return Layout(*((across, length) if vertical else (length, across)), tuple(places), panes)
+    panes: list[Pane] = []
+    for place, (gadget, d) in zip(places, drawings, strict=True):
+        left, top = place.x + padding, place.y + padding
+        panes += (pane._replace(x=left + pane.x, y=top + pane.y) for pane in d.panes)
+        if not d.panes:
+            panes.append(Pane(place.x, place.y, place.width, place.height, radius(gadget)))
+    return Layout(*((across, length) if vertical else (length, across)), tuple(places), tuple(panes))
 
 
 def head(width: float, label: str, value: str) -> list[Shape]:

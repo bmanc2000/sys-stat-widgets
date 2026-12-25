@@ -6,7 +6,9 @@ The mockup shows one PC. Its geometry is kept exactly for that PC; the CPU and d
 import math
 from typing import TYPE_CHECKING
 
-from winfo.config import GadgetId
+from winfo.config import CLAUDE_GADGETS, GadgetId
+from winfo.config import Design as DesignId
+from winfo.ui.designs import claude
 from winfo.ui.designs.base import (
     Arc,
     Browsing,
@@ -36,23 +38,26 @@ if TYPE_CHECKING:
 
 _SIZE, _CENTER = 96, 48
 _PADDING = 4
-_CALENDAR_RADIUS = 14
+_SQUARE_RADIUS = 14  # corners of the glass that is not round
 _RING = 43  # radius of the outer ring
 
 
 class Dials:
     thickness = _SIZE + 2 * _PADDING
 
-    def draw(self, gadget: GadgetId, _vertical: bool, view: View, browsing: Browsing = Browsing()) -> Drawing | None:
+    def draw(self, gadget: GadgetId, vertical: bool, view: View, browsing: Browsing = Browsing()) -> Drawing | None:
         """The same upright and flat."""
         if gadget is GadgetId.CALENDAR:
             return draw_compact_month(view, _SIZE, browsing)
+        if gadget in CLAUDE_GADGETS:
+            return claude.draw(DesignId.DIALS, gadget, vertical, view)
         shapes = _GADGETS[gadget](view)
         return None if shapes is None else Drawing(_SIZE, _SIZE, tuple(shapes))
 
     def arrange(self, drawings: Sequence[tuple[GadgetId, Drawing]], vertical: bool) -> Layout:
         def radius(gadget: GadgetId) -> float:
-            return _CALENDAR_RADIUS if gadget is GadgetId.CALENDAR else self.thickness / 2
+            square = gadget in (GadgetId.CALENDAR, GadgetId.CLAUDE_DAYS)
+            return _SQUARE_RADIUS if square else self.thickness / 2
 
         return separate_panes(drawings, vertical, _PADDING, radius)
 

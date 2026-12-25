@@ -1,0 +1,390 @@
+"""The service that keeps Claude's numbers current. Nothing here touches the real profile or the network."""
+
+import json
+import logging
+import sqlite3
+import threading
+import time
+from contextlib import closing
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from winfo.claude import ingest, limits_api, paths, store
+from winfo.claude.models import LimitSnapshot
+from winfo.claude.setup import Line
+from winfo.claude.view import REFRESH_FAILED_TEXT
+from winfo.claude_service import ASK, LOOK, ClaudeService
+from winfo.config import ClaudeMeasure, Config
+
+NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+CORE = ("five_hour", "seven_day")
+NO_BACKUP = Config(claude_backup_source=False)
+
+
+@pytest.fixture
+def make(qtbot, claude_dir):
+    """Services that are always closed before the environment is restored, on a clock that stands still."""
+    services = []
+
+    def build(config=None, **kwargs):
+        now = [NOW]
+        asked = []
+        kwargs.setdefault("ask", lambda _conn, _credentials, at: asked.append(at) or [])
+        service = ClaudeService(lambda: now[0], **kwargs)
+        service.set_config(config or Config())
+        service.now, service.asked, service.views = now, asked, []
+        service.updated.connect(service.views.append)
+        services.append(service)
+        return service
+
+    yield build
+    for service in services:
+        service.close()
+
+
+@pytest.fixture
+def run(qtbot):
+    """Start it if need be, or let time pass, and wait for what follows."""
+
+    def run(service, seconds=0):
+        service.now[0] += timedelta(seconds=seconds)
+        if service.running:
+            service._tick()
+        else:
+            service.start()
+        qtbot.waitUntil(lambda: not service._jobs, timeout=5000)
+
+    return run
+
+
+def save(*snaps, asked=None):
+    with closing(store.connect(paths.db_path())) as conn:
+        store.save_limit_snapshots(conn, [LimitSnapshot(w, pct, None, at, source) for w, pct, at, source in snaps])
+        if asked is not None:
+            store.record_api_status(conn, asked, None)
+
+
+def fresh_core():
+    return [(w, 10.0, NOW - timedelta(seconds=20), "statusline") for w in CORE]
+
+
+# --- when it works ----------------------------------------------------------------------------
+
+
+def test_nothing_happens_until_it_is_started(qtbot, make):
+    service = make()
+    service.refresh()
+    service.set_config(Config(claude_warn=10.0))
+    qtbot.wait(20)
+    assert (service._jobs, service.views, service.asked) == ({}, [], [])
+    assert not paths.db_path().exists()
+
+
+def test_start_reads_and_asks_at_once(make, run):
+    service = make()
+    run(service)
+    assert service.asked == [NOW]
+    assert service.views[-1].tokens_read_at == NOW
+    assert [r.key for r in service.views[-1].limits] == list(CORE)
+
+
+def test_a_view_comes_before_the_logs_are_read(qtbot, make):
+    go_on = threading.Event()
+    service = make(NO_BACKUP, read_logs=lambda *_: go_on.wait(5))
+    service.start()
+    qtbot.waitUntil(lambda: bool(service.views), timeout=5000)
+    assert service.views[-1].tokens_read_at is None
+    go_on.set()
+    qtbot.waitUntil(lambda: service.views[-1].tokens_read_at == NOW, timeout=5000)
+
+
+def test_logs_are_read_every_minute(make, run):
+    read = []
+    service = make(NO_BACKUP, read_logs=lambda *_: read.append(1))
+    run(service)
+    run(service, 30)
+    assert len(read) == 1
+    run(service, 30)
+    assert len(read) == 2
+
+
+def test_nothing_follows_after_stopping(qtbot, make, run):
+    service = make(NO_BACKUP)
+    service.start()
+    service.stop()
+    qtbot.waitUntil(lambda: not service._jobs, timeout=5000)
+    assert service.views == []
+    run(service)
+    assert service.views
+
+
+def test_without_claude_code_nothing_is_read_or_made(qtbot, make, claude_dir):
+    (claude_dir / "projects").rmdir()
+    claude_dir.rmdir()
+    service = make()
+    service.start()
+    qtbot.wait(20)
+    assert (service.available, service._jobs, service.views) == (False, {}, [])
+    assert not paths.db_path().exists()
+    assert service.status().line is Line.NO_CLAUDE
+
+
+def test_nothing_blocks_the_window(qtbot, make):
+    started = threading.Event()
+
+    def slow(*_):
+        started.set()
+        time.sleep(1)
+        return []
+
+    service = make(ask=slow)
+    before = time.perf_counter()
+    service.start()
+    service.refresh()
+    assert time.perf_counter() - before < 0.1
+    assert started.wait(5)
+
+
+def test_a_job_does_not_start_twice(qtbot, make):
+    go_on, calls = threading.Event(), []
+    service = make(NO_BACKUP, read_logs=lambda *_: calls.append(1) or go_on.wait(5))
+    service.start()
+    service.refresh()
+    service.refresh()
+    go_on.set()
+    qtbot.waitUntil(lambda: not service._jobs, timeout=5000)
+    assert len(calls) == 1
+
+
+def test_history_before_the_logs_is_read_once(make, run, monkeypatch, claude_dir):
+    calls = []
+    monkeypatch.setattr(ingest, "load_backfill", lambda _conn, path: calls.append(path) or 0)
+    service = make(NO_BACKUP)
+    run(service)
+    run(service, 60)
+    assert calls == [claude_dir / "stats-cache.json"]
+
+
+# --- the backup source ------------------------------------------------------------------------
+
+
+def test_backup_is_asked_when_one_core_window_is_old(make, run):
+    """The 5-hour row from the backup is 3 h old; the status line only reports the weekly window."""
+    long_ago = NOW - timedelta(hours=3)
+    save(("five_hour", 10.0, long_ago, "api"), ("seven_day", 20.0, NOW, "statusline"), asked=long_ago)
+    service = make()
+    run(service)
+    assert service.asked == [NOW]
+
+
+def test_backup_is_left_alone_while_the_status_line_reports(qtbot, make, run):
+    save(*fresh_core())
+    service = make()
+    run(service)
+    assert service.asked == []
+    service.refresh()  # unless the user wants it
+    qtbot.waitUntil(lambda: not service._jobs, timeout=5000)
+    assert service.asked == [NOW]
+
+
+def test_backup_that_is_turned_off_is_not_asked_and_the_sign_in_not_opened(qtbot, make, run, monkeypatch):
+    monkeypatch.setattr(limits_api, "plan_name", lambda _path: pytest.fail("opened"))
+    service = make(NO_BACKUP)
+    run(service)
+    service.refresh()
+    qtbot.waitUntil(lambda: not service._jobs, timeout=5000)
+    assert service.asked == []
+    assert service.views[-1].plan is None
+
+
+def test_plan_name(make, run, claude_dir):
+    (claude_dir / ".credentials.json").write_text('{"claudeAiOauth": {"subscriptionType": "max"}}', encoding="utf-8")
+    service = make()
+    run(service)
+    assert service.views[-1].plan == "Max plan"
+
+
+def test_failed_backup_is_not_asked_again_before_its_time(make, run, caplog):
+    """Also when the attempt could not be recorded in the database."""
+    calls = []
+
+    def broken(_conn, _credentials, at):
+        calls.append(at)
+        raise OverflowError("secret-token")
+
+    service = make(ask=broken)
+    with caplog.at_level(logging.DEBUG):
+        run(service)
+        run(service, 60)
+        assert len(calls) == 1
+        run(service, 240)
+        assert len(calls) == 2
+    assert caplog.text.count("OverflowError") == 1  # said once
+    assert "secret-token" not in caplog.text
+
+
+def seed_model_row():
+    hour_ago = NOW - timedelta(hours=1)
+    save(("seven_day_opus", 5.0, hour_ago, "api"), *fresh_core(), asked=hour_ago)
+
+
+@pytest.mark.parametrize(("returned", "asked"), [(None, 1), ({*CORE, "seven_day_opus"}, 1), (set(CORE), 0)])
+def test_limits_per_model_keep_the_backup_going_while_it_has_them(make, run, returned, asked):
+    seed_model_row()
+    service = make()
+    if returned is not None:
+        from winfo.claude.view import LastPoll
+
+        service._last_poll = LastPoll(NOW - timedelta(hours=1), frozenset(returned))
+    run(service)
+    assert len(service.asked) == asked
+
+
+PAYLOAD = {
+    "five_hour": {"utilization": 10.0, "resets_at": "2026-01-15T15:00:00+00:00"},
+    "seven_day": {"utilization": 20.0, "resets_at": "2026-01-20T15:00:00+00:00"},
+    "seven_day_opus": {"utilization": 30.0, "resets_at": "2026-01-20T15:00:00+00:00"},
+}
+
+
+@pytest.fixture
+def polling(qtbot, make, run, monkeypatch):
+    """A service whose backup goes through the real ``limits_api.poll`` with a made-up answer and token."""
+    monkeypatch.setattr(limits_api, "read_token", lambda _path, _at: "token")
+    answer = [PAYLOAD]
+    service = make(ask=lambda conn, path, at: limits_api.poll(conn, path, at, fetch=lambda _token: answer[0]))
+    run(service)
+
+    def poll(payload, seconds):
+        answer[0] = payload
+        service.now[0] += timedelta(seconds=seconds)
+        service.refresh()
+        qtbot.waitUntil(lambda: not service._jobs, timeout=5000)
+        return [r.key for r in service.views[-1].limits]
+
+    return poll
+
+
+def test_model_row_survives_two_identical_answers_close_together(polling):
+    """The second one's snapshots repeat the first's within 60 s, so they aren't saved; the row must stay."""
+    assert polling(PAYLOAD, 30) == [*CORE, "seven_day_opus"]
+    with closing(store.connect(paths.db_path())) as conn:
+        assert store.latest_limits(conn)["seven_day_opus"].captured_at == NOW  # the second copy really was skipped
+
+
+def test_model_row_that_anthropic_stops_returning_goes(polling):
+    assert polling({**PAYLOAD, "seven_day_opus": None}, 900) == list(CORE)
+
+
+def test_failed_backup_keeps_the_model_rows(polling):
+    assert polling({"unexpected": True}, 900) == [*CORE, "seven_day_opus"]
+
+
+# --- failures ---------------------------------------------------------------------------------
+
+
+def test_failed_job_does_not_stop_later_jobs(make, run, caplog):
+    calls = []
+
+    def locked_twice(*_):
+        calls.append(1)
+        if len(calls) <= 2:
+            raise sqlite3.OperationalError("database is locked")
+
+    service = make(NO_BACKUP, read_logs=locked_twice)
+    run(service)
+    run(service, 60)
+    assert service.views[-1].tokens_read_at is None
+    assert caplog.text.count("database is locked") == 1
+    run(service, 60)
+    assert service.views[-1].tokens_read_at == NOW + timedelta(seconds=120)
+
+
+def test_three_failed_looks_in_a_row_are_shown(make, run, monkeypatch):
+    import winfo.claude_service as module
+
+    real = module.build_view
+    service = make(NO_BACKUP, read_logs=lambda *_: None)
+    run(service)
+    count = len(service.views)
+
+    def broken(*_args, **_kwargs):
+        raise sqlite3.DatabaseError("file is not a database")
+
+    monkeypatch.setattr(module, "build_view", broken)
+    run(service, 1)
+    run(service, 1)
+    assert len(service.views) == count
+    run(service, 1)
+    assert service.views[-1].refresh_error == REFRESH_FAILED_TEXT
+    assert service.views[-1].limits  # the last numbers stay
+    monkeypatch.setattr(module, "build_view", real)
+    run(service, 1)
+    assert service.views[-1].refresh_error is None
+
+
+def test_a_newer_database_is_only_read(make, run, usage_db):
+    with closing(sqlite3.connect(usage_db)) as c:
+        c.execute("PRAGMA user_version = 4")
+    read = []
+    service = make(read_logs=lambda *_: read.append(1))
+    told = []
+    service.status_changed.connect(lambda: told.append(1))
+    run(service)
+    assert (read, service.asked, told) == ([], [], [1])
+    assert service.views[-1].tokens_read_at is None
+    status = service.status()
+    assert (status.shared, status.newer) == (True, True)
+
+
+# --- settings ---------------------------------------------------------------------------------
+
+
+def test_chart_settings_show_at_once(make, run):
+    service = make(NO_BACKUP)
+    run(service)
+    count = len(service.views)
+    config = replace(NO_BACKUP, claude_measure=ClaudeMeasure.TOKENS, claude_days=90)
+    service.set_config(config)
+    assert not service._jobs
+    assert [(v.measure, v.chart_days) for v in service.views[count:]] == [(ClaudeMeasure.TOKENS, 90)]
+    service.set_config(replace(config, outlook_events=False))
+    assert len(service.views) == count + 1
+
+
+def test_a_look_under_way_does_not_undo_a_change(qtbot, make, run):
+    save(("five_hour", 50.0, NOW, "statusline"), ("seven_day", 50.0, NOW, "statusline"))
+    service = make(NO_BACKUP)
+    service.start()
+    assert LOOK in service._jobs
+    service.set_config(replace(NO_BACKUP, claude_days=7, claude_warn=40.0))
+    qtbot.waitUntil(lambda: not service._jobs, timeout=5000)
+    assert service.views[-1].chart_days == 7
+    assert [r.color for r in service.views[-1].limits] == ["warn", "warn"]
+
+
+def test_turning_the_backup_on_asks(qtbot, make, run):
+    service = make(NO_BACKUP)
+    run(service)
+    assert service.asked == []
+    service.set_config(Config())
+    qtbot.waitUntil(lambda: service.asked == [NOW] and not service._jobs, timeout=5000)
+    assert ASK not in service._jobs
+
+
+def test_status_line_is_changed_only_as_asked(make, claude_dir, monkeypatch):
+    monkeypatch.setattr("winfo.claude.setup.shutil.which", lambda name: None)
+    settings = claude_dir / "settings.json"
+    service = make()
+    told = []
+    service.status_changed.connect(lambda: told.append(service.status()))
+    service.connect_line()
+    assert "does not find" in told[-1].problem
+    monkeypatch.setattr("winfo.claude.setup.shutil.which", lambda name: name)
+    service.connect_line()
+    assert (told[-1].line, told[-1].problem) == (Line.OURS, "")
+    assert "statusLine" in json.loads(settings.read_text(encoding="utf-8"))
+    service.disconnect_line()
+    assert (told[-1].line, told[-1].problem) == (Line.NONE, "")

@@ -7,11 +7,13 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
 from winfo import placement
-from winfo.config import Design, Edge, GadgetId, Layer, StripConfig
+from winfo.claude.details import gadget_details
+from winfo.config import CLAUDE_GADGETS, Design, Edge, GadgetId, Layer, StripConfig
 from winfo.groups import next_design
 from winfo.month import Month
 from winfo.placement import Rect
 from winfo.ui import graphs, theme, toolbar
+from winfo.ui.designs import claude
 from winfo.ui.displays import current_displays
 from winfo.ui.flyout import Flyout
 from winfo.ui.places import Places
@@ -27,6 +29,7 @@ if TYPE_CHECKING:
 
     from PySide6.QtWidgets import QWidget
 
+    from winfo.claude.details import Details as ClaudeDetails
     from winfo.events import Column, Kind
     from winfo.placement import Display
     from winfo.ui.designs.base import Drawing, OpenIn, Spot
@@ -54,6 +57,8 @@ class StripController(QObject):
     pin_toggled = Signal(str)  # the name of a program
     processes_wanted = Signal(bool)  # whether a list of processes can be seen here
     settings_requested = Signal()
+    switched = Signal(object)  # settings of the whole app that a switch in the strip changes, by name
+    refresh_requested = Signal()
 
     def __init__(
         self,
@@ -69,6 +74,7 @@ class StripController(QObject):
         self._config: StripConfig | None = None
         self._view: View | None = None
         self._gadget: GadgetId | None = None  # the one the flyout is about
+        self._zone = ""  # and the part of it
         self._processes_wanted = False
         self._places = places or Places(displays, appbars, self)
         self.strip = Strip(self._places)
@@ -81,6 +87,7 @@ class StripController(QObject):
         self.strip.pointed_at.connect(self._pointed_at)
         self.strip.left.connect(self._left)
         self.strip.clicked.connect(self._gadget_clicked)
+        self.strip.switch_clicked.connect(lambda key: self.switched.emit(claude.switched(key)))
         self.strip.day_clicked.connect(self._open_day)
         self.strip.event_clicked.connect(self._open_event)
         self.strip.pin_toggled.connect(self.pin_toggled)
@@ -154,6 +161,10 @@ class StripController(QObject):
     def view(self) -> View | None:
         return self._view
 
+    @property
+    def shows_claude(self) -> bool:
+        return self._config is not None and any(g in CLAUDE_GADGETS for g in self._config.shown)
+
     def float_place(self) -> tuple[str, int, int]:
         """Where a docked strip goes when it is undocked in the settings: a little away from its edge."""
         display = self.strip.display()
@@ -177,6 +188,7 @@ class StripController(QObject):
         self._config = config
         self.strip.set_config(config)
         self.toolbar.set_appearance(config.theme, theme.TOOLBAR_OPACITY, config.blur)
+        self.toolbar.set_refresh(self.shows_claude)
         self.toolbar.set_vertical(self.strip.vertical)
         self.toolbar.set_design(config.design)
         self.toolbar.set_layer(config.effective_layer)
@@ -209,8 +221,11 @@ class StripController(QObject):
         self._view = view = self._complete(view)
         self.strip.show_view(view)
         if self.flyout.isVisible() and self._gadget is not None:
-            self._fill_flyout()
-            self._place_flyout()
+            if self._gadget in CLAUDE_GADGETS and self._claude_details(self._gadget, self._zone) is None:
+                self.hide_flyout()  # such as a limit that is gone
+            else:
+                self._fill_flyout()
+                self._place_flyout()
         for window in (self.strip, self.toolbar, self.flyout):
             window.backing.refresh()
 
@@ -247,9 +262,18 @@ class StripController(QObject):
             self.show_toolbar()
         if gadget is None:  # between two gadgets: leave the flyout as it is
             return
+        zone = self.strip.zone
+        if zone is not None and zone.switch:
+            self.hide_flyout()
+            return
         self._flyout_timer.stop()
+        key = zone.key if zone else claude.default_zone(self._config.design, gadget)
         if gadget is not self._gadget:
-            self.show_flyout(gadget)
+            self.show_flyout(gadget, key)
+        elif key != self._zone and self._claude_details(gadget, key) is not None:
+            self._zone = key
+            self._fill_flyout()
+            self._place_flyout()
 
     def _hide_toolbar(self) -> None:
         self._toolbar_stays = False
@@ -272,13 +296,15 @@ class StripController(QObject):
         strip = _rect(self.strip)
         return placement.place_toolbar(strip, size.width(), size.height(), display.work, self.strip.vertical)
 
-    def show_flyout(self, gadget: GadgetId) -> None:
+    def show_flyout(self, gadget: GadgetId, zone: str = "") -> None:
         display = self.strip.display()
         place = self.strip.gadget_rect(gadget)
         if self._view is None or display is None or place is None:
             return
         self.hide_flyout()
-        self._gadget = gadget
+        if gadget in CLAUDE_GADGETS and self._claude_details(gadget, zone) is None:
+            return  # such as the heading above the limits
+        self._gadget, self._zone = gadget, zone
         self.flyout.room = placement.flyout_room(_rect(self.strip), display.work, self.strip.vertical)
         self._fill_flyout(opened=True)
         self._place_flyout()
@@ -288,7 +314,7 @@ class StripController(QObject):
     def _place_flyout(self) -> None:
         """Beside its gadget. Also after its size changed, so that it never grows over the strip."""
         display = self.strip.display()
-        place = self.strip.gadget_rect(self._gadget)
+        place = self.strip.part_rect(self._gadget, self._zone)
         if display is None or place is None:
             return
         place.translate(self.strip.pos())
@@ -308,8 +334,16 @@ class StripController(QObject):
             self.flyout.show_graphs(self._draw_graphs)
         elif self._gadget is GadgetId.MEMORY and self._view.programs is not None and self._view.programs.count:
             self.flyout.show_graphs(self._draw_memory)
+        elif self._gadget in CLAUDE_GADGETS:
+            self.flyout.show_details(self._claude_details(self._gadget, self._zone))
         else:
             self.flyout.show_details(details(self._gadget, self._view))
+
+    def _claude_details(self, gadget: GadgetId, zone: str) -> ClaudeDetails | None:
+        if self._view is None or self._view.claude is None:
+            return None
+        days = claude.chart_days(self._config.design, self._view.claude.chart_days)
+        return gadget_details(gadget, zone, self._view.claude, days)
 
     def _show_months(self, month: Month, opened: bool = False) -> None:
         if opened:
@@ -356,7 +390,7 @@ class StripController(QObject):
         self._flyout_timer.stop()
         if self._gadget is GadgetId.CALENDAR:  # another group's can be open
             self._calendar.rest()
-        self._gadget = None
+        self._gadget, self._zone = None, ""
         self.flyout.hide()
         self.flyout.clear()
         self._ask_for_processes()
@@ -406,6 +440,8 @@ class StripController(QObject):
                 layers.remove(Layer.RESERVE)
             after = layers.index(self._config.effective_layer) + (-1 if back else 1)
             self._change_from_toolbar(replace(self._config, layer=layers[after % len(layers)]))
+        elif button == toolbar.REFRESH:
+            self.refresh_requested.emit()
         elif button == toolbar.SETTINGS:
             self.settings_requested.emit()
 

@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from winfo.calendar_link import LinkEvents
+    from winfo.claude.view import ClaudeView
     from winfo.config import StripConfig
     from winfo.events import EventSource
     from winfo.google import Account, GoogleEvents, Servers, SignIn
@@ -61,16 +62,25 @@ class SamplerService(QObject):
         self._processes = processes or ProcessWatch()
         self._watchers: set[object] = set()  # those who show processes now
         self._failed = False
+        self._view: View | None = None  # the last that was sent
+        self._claude: ClaudeView | None = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._tick)
+
+    def set_claude(self, claude: ClaudeView | None) -> None:
+        """Part of every view from now on; at once if there is one, as it may follow a click."""
+        self._claude = claude
+        if self.running and self._view is not None:
+            self._view = replace(self._view, claude=claude)
+            self.updated.emit(self._view)
 
     def set_config(self, config: Config) -> None:
         self._config = config
         self._sampler.pinned_gpu = config.gpu
         self._sampler.pinned_network = config.network
         if self._processes.choose(config.top_processes, config.pinned_processes) and self.running:
-            self.updated.emit(self._view())  # at once, as an answer to a click
+            self._send()  # at once, as an answer to a click
 
     def watch_processes(self, who: object, on: bool) -> None:
         """Processes are read only while somebody shows them."""
@@ -107,17 +117,19 @@ class SamplerService(QObject):
         self._trace.add(reading, self._sampler.topology)
         if self._watchers:
             self._processes.sample()
-        self.updated.emit(self._view())
+        self._send()
 
-    def _view(self) -> View:
-        return View(
+    def _send(self) -> None:
+        self._view = View(
             now=self._now(),
             topology=self._sampler.topology,
             history=self._history,
             drive_letters=self._config.drives,
             trace=self._trace,
             programs=self._processes.programs(),
+            claude=self._claude,
         )
+        self.updated.emit(self._view)
 
     def _sample(self) -> Reading:
         try:

@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import datetime
 
+    from winfo.claude.view import ClaudeView
     from winfo.events import Column
     from winfo.history import Trace
     from winfo.processes import Programs
@@ -41,6 +42,7 @@ class View:
     programs: Programs | None = None  # None: the user wants no list of them
     minutes: int = 1  # how far back the graphs go, where a design can show more than one
     calendars: tuple[Column, ...] = ()  # for a design that lists the next events; empty if none is connected
+    claude: ClaudeView | None = None  # while a Claude gadget is shown
 
     @property
     def reading(self) -> Reading:

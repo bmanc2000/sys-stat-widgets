@@ -1,0 +1,146 @@
+"""The Claude page of the settings, and its part of the settings window."""
+
+from dataclasses import replace
+
+import pytest
+from PySide6.QtWidgets import QApplication, QVBoxLayout
+
+from winfo.claude.setup import ClaudeStatus, Line
+from winfo.config import CLAUDE_GADGETS, ClaudeMeasure, Config, Design, GadgetId, StripConfig
+from winfo.ui.claude_page import ClaudePage
+from winfo.ui.frosted import FrostedWindow
+from winfo.ui.settings import Facts, SettingsWindow, Tab
+
+
+@pytest.fixture
+def page(qtbot):
+    p = ClaudePage()
+    qtbot.addWidget(p)
+    p.changes = []
+    p.changed.connect(p.changes.append)
+    return p
+
+
+def test_settings_are_shown_without_changing_them(page):
+    page.set_config(
+        Config(
+            claude_measure=ClaudeMeasure.TOKENS,
+            claude_days=7,
+            claude_warn=72.5,
+            claude_critical=90,
+            claude_backup_source=False,
+        )
+    )
+    assert page.measure.buttons[ClaudeMeasure.TOKENS].isChecked()
+    assert page.days.buttons[7].isChecked()
+    assert (page.warn.value(), page.critical.value()) == (72, 90)
+    assert page.limits_title.text() == "Limits turn amber at 72%, red at 90%"
+    assert not page.backup.isChecked()
+    assert page.changes == []
+
+
+def test_changes(page):
+    page.measure.buttons[ClaudeMeasure.TOKENS].click()
+    page.days.buttons[90].click()
+    page.backup.click()
+    assert page.changes == [
+        {"claude_measure": ClaudeMeasure.TOKENS},
+        {"claude_days": 90},
+        {"claude_backup_source": False},
+    ]
+
+
+def test_red_never_comes_before_amber(page):
+    page.warn.setValue(95)
+    page.critical.setValue(20)
+    assert page.changes == [
+        {"claude_warn": 95.0, "claude_critical": 95.0},
+        {"claude_critical": 20.0, "claude_warn": 20.0},
+    ]
+
+
+@pytest.mark.parametrize("line", Line)
+def test_status_line(page, line):
+    page.set_status(ClaudeStatus(line, "A problem"))
+    assert page.line.text()
+    assert page.connect_button.isHidden() == (line is not Line.NONE)
+    assert page.disconnect_button.isHidden() == (line is not Line.OURS)
+    assert page.problem.text() == "A problem"
+
+
+def test_buttons_only_ask(page):
+    asked = []
+    page.line_wanted.connect(lambda: asked.append("on"))
+    page.line_unwanted.connect(lambda: asked.append("off"))
+    page.connect_button.click()
+    page.disconnect_button.click()
+    assert asked == ["on", "off"]
+
+
+def test_history(page):
+    def text(**status):
+        page.set_status(ClaudeStatus(Line.OURS, **status))
+        return page.history.text()
+
+    assert "on this PC, never what you" in text()
+    assert text(shared=True) == "Uses the history of claude-usage on this PC."
+    assert "only read" in text(shared=True, newer=True)
+
+
+@pytest.mark.parametrize(("width", "beside"), [(390, False), (560, True)])
+def test_two_columns_where_there_is_room(real_fonts, qtbot, page, width, beside):
+    window = FrostedWindow("Claude", width, 400)
+    window.setMinimumSize(0, 0)
+    window.resize(width, 400)
+    qtbot.addWidget(window)
+    QVBoxLayout(window.content).addWidget(page)
+    window.show()
+    qtbot.waitUntil(lambda: page.width() > 300)
+    QApplication.processEvents()  # the layout follows the new direction
+    assert (page.line.x() > page.measure.x()) == beside
+
+
+# --- in the window ----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def window(qtbot):
+    w = SettingsWindow(lambda _group: ("", 0, 0))
+    qtbot.addWidget(w)
+    w.saved = []
+    w.changed.connect(w.saved.append)
+    return w
+
+
+def test_gadgets_are_offered_where_claude_code_is(window):
+    def offered():
+        items = [window.groups.gadgets.item(n) for n in range(window.groups.gadgets.count())]
+        return [i.text() for i in items if not i.isHidden() and "Claude" in i.text()]
+
+    window.set_facts(Facts(claude=ClaudeStatus(Line.NO_CLAUDE)))
+    window.set_config(Config())
+    assert offered() == []
+    without = window.groups.gadgets.height()
+    window.set_facts(Facts(claude=ClaudeStatus(Line.OTHER)))
+    assert len(offered()) == 3
+    assert window.groups.gadgets.height() > without
+
+
+def test_the_tab_is_there_where_claude_code_is(window):
+    tab = window.tabs.buttons[Tab.CLAUDE]
+    assert tab.isHidden()
+    window.set_facts(Facts(claude=ClaudeStatus(Line.NONE)))
+    assert not tab.isHidden()
+    window.show_tab(Tab.CLAUDE)
+    window.set_facts(Facts())
+    assert tab.isHidden()
+    assert window.stack.currentWidget() is window.groups
+
+
+def test_changes_go_into_the_whole_config(window):
+    config = Config(strips=(StripConfig(design=Design.WIDE, order=tuple(GadgetId)),))
+    window.set_config(config)
+    assert set(CLAUDE_GADGETS) <= set(config.strips[0].shown)
+    window.claude.days.buttons[7].click()
+    assert window.saved == [replace(config, claude_days=7)]
+    assert window.claude.days.buttons[7].isChecked()

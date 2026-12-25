@@ -72,6 +72,13 @@ class CalendarApp(StrEnum):
     OUTLOOK_WEB = "outlook_web"
 
 
+class ClaudeMeasure(StrEnum):
+    """What the chart of Claude's days shows."""
+
+    COST = "cost"
+    TOKENS = "tokens"
+
+
 class GadgetId(StrEnum):
     CLOCK = "clock"
     CALENDAR = "calendar"
@@ -80,6 +87,9 @@ class GadgetId(StrEnum):
     GPU = "gpu"
     DRIVES = "drives"
     NETWORK = "network"
+    CLAUDE_LIMITS = "claude_limits"
+    CLAUDE_USAGE = "claude_usage"
+    CLAUDE_DAYS = "claude_days"
 
 
 # On in a new strip. Gadgets that came after 0.1.0 are only shown where the settings name them.
@@ -92,11 +102,19 @@ USUAL_GADGETS = (
     GadgetId.DRIVES,
     GadgetId.NETWORK,
 )
+CLAUDE_GADGETS = (GadgetId.CLAUDE_LIMITS, GadgetId.CLAUDE_USAGE, GadgetId.CLAUDE_DAYS)
 OPACITY_RANGE = (0.05, 0.9)  # the mockup's transparency slider, 10 to 95%
-_RANGES = {"opacity": OPACITY_RANGE, "along": (0.0, 1.0)}
+_RANGES = {
+    "opacity": OPACITY_RANGE,
+    "along": (0.0, 1.0),
+    "claude_warn": (0.0, 100.0),
+    "claude_critical": (0.0, 100.0),
+}
 GRAPH_MINUTES = (1, 5)
 TOP_PROCESSES = (0, 5, 10)
 MAX_PINNED = 5
+CLAUDE_DAYS = (7, 30, 90)
+_CHOICES = {"graph_minutes": GRAPH_MINUTES, "top_processes": TOP_PROCESSES, "claude_days": CLAUDE_DAYS}
 MAX_STRIPS = 8
 _TRIES = 5  # another program, such as a virus scanner, may hold the file for a moment
 _RETRY_S = 0.1
@@ -149,6 +167,11 @@ class Config:
     outlook_events: bool = True  # only where dates open in Outlook, and classic Outlook is installed
     top_processes: int = 5
     pinned_processes: tuple[str, ...] = ()  # names of programs, without .exe
+    claude_measure: ClaudeMeasure = ClaudeMeasure.COST
+    claude_days: int = 30
+    claude_warn: float = 60.0  # percent
+    claude_critical: float = 85.0
+    claude_backup_source: bool = True
     strips: tuple[StripConfig, ...] = (StripConfig(),)
 
 
@@ -162,6 +185,11 @@ _HELP = {
     "visible": "Whether this group is shown; the tray menu turns it on and off",
     "top_processes": "How many of the busiest programs to list: 0, 5 or 10",
     "pinned_processes": f'Programs that are always listed, such as ["chrome"]. At most {MAX_PINNED}',
+    "claude_measure": "What the chart of Claude's days shows: cost or tokens",
+    "claude_days": "Days in that chart: 7, 30 or 90",
+    "claude_warn": "Claude's limits turn amber at this percentage (0 to 100, at most claude_critical)",
+    "claude_critical": "Claude's limits turn red at this percentage (0 to 100)",
+    "claude_backup_source": "Ask Anthropic for the limits when Claude Code's status line has not told them lately",
     "design": "sliver, dials, panels or wide",
     "display": "Which display, by hardware identity. Empty: the main display",
     "edge": "left, right, top, bottom or float",
@@ -346,9 +374,14 @@ def parse_config(data: bytes) -> tuple[Config, list[str]]:
             problems += _in_two_groups(values["strips"], tables)
         else:
             problems.append("strips is ignored: expected one or more [[strips]] sections")
+    config = Config(**values)
+    if config.claude_warn > config.claude_critical:
+        problems.append("claude_warn is above claude_critical; the usual values are used for both")
+        usual = Config()
+        config = dataclasses.replace(config, claude_warn=usual.claude_warn, claude_critical=usual.claude_critical)
     for problem in problems:
         log.warning("Settings: %s", problem)
-    return one_group_each(Config(**values)), problems
+    return one_group_each(config), problems
 
 
 def one_group_each(config: Config) -> Config:
@@ -470,7 +503,7 @@ def _convert(name: str, default: object, value: object) -> object:
         return float(min(max(value, lowest), highest))
     if type(value) is not type(default):  # exact, so true is not taken for 1
         raise TypeError(value)
-    if value not in {"graph_minutes": GRAPH_MINUTES, "top_processes": TOP_PROCESSES}.get(name, (value,)):
+    if name in _CHOICES and value not in _CHOICES[name]:
         raise ValueError(value)
     if isinstance(value, int) and not isinstance(value, bool) and not -(2**31) <= value < 2**31:
         raise ValueError(value)  # Windows coordinates are 32-bit

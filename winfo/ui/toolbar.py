@@ -1,4 +1,7 @@
-"""The small toolbar that appears beside the strip: the group's name, move, design, layer, settings."""
+"""The small toolbar that appears beside the strip: the group's name, move, design, layer, refresh, settings.
+
+Refresh is only there where it does something: with Claude's gadgets.
+"""
 
 import math
 from typing import TYPE_CHECKING, override
@@ -20,8 +23,7 @@ if TYPE_CHECKING:
 _BUTTON, _PADDING, _RADIUS = 26, 3, 8
 _ICON_INSET = 5
 _NAME_SIZE, _NAME_LONGEST, _NAME_MARGIN = 12, 110, 7
-GRIP, DESIGN, LAYER, SETTINGS = "grip", "design", "layer", "settings"
-_BUTTONS = (GRIP, DESIGN, LAYER, SETTINGS)
+GRIP, DESIGN, LAYER, REFRESH, SETTINGS = "grip", "design", "layer", "refresh", "settings"
 LAYER_NAMES = {
     Layer.TOP: "On top of windows",
     Layer.BEHIND: "Behind windows",
@@ -43,9 +45,11 @@ class Toolbar(GlassWindow):
     def __init__(self) -> None:
         super().__init__("winfo toolbar", shadow=True)
         self._vertical = True
+        self._buttons = (GRIP, DESIGN, LAYER, SETTINGS)
         self._under_pointer = ""
         self._pressed = self._pressed_right = ""
-        self._tips = {GRIP: "Drag to move", DESIGN: "", LAYER: "", SETTINGS: "Settings"}
+        self._tips = {GRIP: "Drag to move", DESIGN: "", LAYER: "", REFRESH: "Read Claude's numbers now"}
+        self._tips[SETTINGS] = "Settings"
         self.name = ""
         self._name_length = 0  # along the toolbar, with the space around it
         self.set_vertical(True)
@@ -63,10 +67,17 @@ class Toolbar(GlassWindow):
 
     def set_vertical(self, vertical: bool) -> None:
         self._vertical = vertical
-        long, short = len(_BUTTONS) * _BUTTON + self._name_length + 2 * _PADDING, _BUTTON + 2 * _PADDING
+        long, short = len(self._buttons) * _BUTTON + self._name_length + 2 * _PADDING, _BUTTON + 2 * _PADDING
         width, height = (short, long) if vertical else (long, short)
         self.setFixedSize(width, height)
         self.set_panes((Shape(0, 0, width, height, _RADIUS),))
+
+    def set_refresh(self, offered: bool) -> None:
+        buttons = (GRIP, DESIGN, LAYER, *((REFRESH,) if offered else ()), SETTINGS)
+        if buttons != self._buttons:
+            self._buttons = buttons
+            self.set_vertical(self._vertical)
+            self.update()
 
     def set_design(self, design: Design) -> None:
         self._tips[DESIGN] = f"Design: {design_name(design)}. Click for {design_name(next_design(design))}"
@@ -77,7 +88,7 @@ class Toolbar(GlassWindow):
         self._point_at(self._under_pointer)
 
     def button_rect(self, button: str) -> QRectF:
-        at = _PADDING + self._name_length + _BUTTONS.index(button) * _BUTTON
+        at = _PADDING + self._name_length + self._buttons.index(button) * _BUTTON
         x, y = (_PADDING, at) if self._vertical else (at, _PADDING)
         return QRectF(x, y, _BUTTON, _BUTTON)
 
@@ -85,7 +96,7 @@ class Toolbar(GlassWindow):
         along = position.y() if self._vertical else position.x()
         if self._name_length and _PADDING <= along < _PADDING + self._name_length:
             return GRIP  # the name can be dragged too
-        return next((b for b in _BUTTONS if self.button_rect(b).contains(position)), "")
+        return next((b for b in self._buttons if self.button_rect(b).contains(position)), "")
 
     def _point_at(self, button: str) -> None:
         self._under_pointer = button
@@ -98,7 +109,7 @@ class Toolbar(GlassWindow):
         with painting(self) as p:
             self.paint_glass(p)
             self._paint_name(p)
-            for button in _BUTTONS:
+            for button in self._buttons:
                 rect = self.button_rect(button)
                 if button == self._under_pointer:
                     p.setPen(Qt.PenStyle.NoPen)
@@ -193,6 +204,9 @@ def _paint_icon(p: QPainter, button: str, theme: Theme) -> None:
     elif button == LAYER:
         p.drawPolygon(QPolygonF([QPointF(8, 2), QPointF(2, 5.5), QPointF(8, 9), QPointF(14, 5.5)]))
         p.drawPolyline(QPolygonF([QPointF(2, 9.5), QPointF(8, 13), QPointF(14, 9.5)]))
+    elif button == REFRESH:
+        p.drawArc(QRectF(2.5, 2.5, 11, 11), 0, round(-313.5 * 16))
+        p.drawPolyline(QPolygonF([QPointF(13.5, 1.8), QPointF(13.5, 4.8), QPointF(10.5, 4.8)]))
     else:
         for x1, x2, y in ((2, 8, 5), (12, 14, 5), (2, 4, 11), (8, 14, 11)):
             p.drawLine(QPointF(x1, y), QPointF(x2, y))

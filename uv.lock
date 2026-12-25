@@ -820,6 +820,7 @@ dev = [
     { name = "pytest-qt" },
     { name = "python-dateutil" },
     { name = "ruff" },
+    { name = "tzdata" },
 ]
 
 [package.metadata]
@@ -835,4 +836,5 @@ dev = [
     { name = "pytest-qt", specifier = ">=4.5.0" },
     { name = "python-dateutil", specifier = ">=4.0.0" },
     { name = "ruff", specifier = ">=0.17.8" },
+    { name = "tzdata", specifier = ">=2026.6" },
 ]

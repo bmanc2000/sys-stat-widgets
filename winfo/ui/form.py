@@ -7,6 +7,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
 
 from winfo.calendars import GoogleStatus, LinkStatus, Outlooks
+from winfo.claude.setup import ClaudeStatus, Line
 from winfo.ui.frosted import FONT_SIZE, heading, label
 from winfo.ui.theme import font_for
 
@@ -33,12 +34,17 @@ class Facts:
     empty: tuple[GadgetId, ...] = ()  # this PC has nothing to show in them
     blur_missing: bool = False
     places: tuple[tuple[str, Rect] | None, ...] = ()  # of each group: its display and where it is
-    claude: bool = False  # Claude Code is used on this PC
     starts_at_login: bool = False
     outlooks: Outlooks = field(default_factory=Outlooks)
     events_refused: bool = False
     google: GoogleStatus = field(default_factory=GoogleStatus)
     link: LinkStatus = field(default_factory=LinkStatus)
+    claude: ClaudeStatus = field(default_factory=ClaudeStatus)
+
+    @property
+    def uses_claude(self) -> bool:
+        """Whether Claude Code is on this PC, without which its gadgets are not offered."""
+        return self.claude.line is not Line.NO_CLAUDE
 
 
 def row(name: str, widget: QWidget, *more: QWidget) -> QWidget:

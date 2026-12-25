@@ -6,7 +6,7 @@ A group is a ``StripConfig``. Everything here takes the strips of a ``Config`` a
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from winfo.config import MAX_STRIPS, Align, Design, Edge, GadgetId, StripConfig
+from winfo.config import CLAUDE_GADGETS, MAX_STRIPS, Align, Design, Edge, GadgetId, StripConfig
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -15,7 +15,6 @@ type Strips = tuple[StripConfig, ...]
 
 PERFORMANCE = (GadgetId.CPU, GadgetId.MEMORY, GadgetId.GPU, GadgetId.DRIVES, GadgetId.NETWORK)
 TIME = (GadgetId.CLOCK, GadgetId.CALENDAR)
-CLAUDE = tuple(g for g in GadgetId if g.value.startswith("claude"))
 MAX_NAME = 30
 
 GADGET_NAMES = {
@@ -26,11 +25,10 @@ GADGET_NAMES = {
     GadgetId.GPU: "GPU",
     GadgetId.DRIVES: "Drives",
     GadgetId.NETWORK: "Network",
+    GadgetId.CLAUDE_LIMITS: "Claude limits",
+    GadgetId.CLAUDE_USAGE: "Claude usage today",
+    GadgetId.CLAUDE_DAYS: "Claude daily chart",
 }
-
-
-def gadget_name(gadget: GadgetId) -> str:
-    return GADGET_NAMES.get(gadget) or gadget.value.replace("_", " ").capitalize()
 
 
 def design_name(design: Design) -> str:
@@ -137,8 +135,8 @@ def arranged(old: Sequence[StripConfig], claude: bool, spread: bool = False) -> 
     known = {g for s in old for g in s.order}
     shown = {g for s in old for g in s.shown}
     parts = [("Performance", PERFORMANCE), ("Time", TIME)]
-    if claude and CLAUDE:
-        parts.append(("Claude", CLAUDE))
+    if claude:
+        parts.append(("Claude", CLAUDE_GADGETS))
     places = {"Performance": (Edge.LEFT, Align.START), "Time": (Edge.RIGHT, Align.START)}
     result = []
     for name, gadgets in parts:

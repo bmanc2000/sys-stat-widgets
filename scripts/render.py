@@ -25,8 +25,8 @@ from winfo.config import Config, Design, Edge, GadgetId, StripConfig, Theme
 from winfo.google import Calendar
 from winfo.placement import Display, Rect
 from winfo.ui.controller import StripController
-from winfo.ui.settings import Facts, SettingsWindow, Tab
 from winfo.ui.places import Places
+from winfo.ui.settings import Facts, SettingsWindow, Tab
 from winfo.ui.strip import Strip
 
 if TYPE_CHECKING:
@@ -142,6 +142,8 @@ def settings_window(theme: Theme, google: GoogleStatus | None = None, tab: Tab =
     width = window.width() - window.tabs.width()
     wanted = layout.heightForWidth(width) if layout.hasHeightForWidth() else layout.sizeHint().height()
     window.resize(window.width(), max(wanted + window.title.height() + margins.top() + margins.bottom(), 600))
+    window.grab()  # lays it out, so that it is known what still does not fit
+    window.resize(window.width(), window.height() + window.pages[tab].verticalScrollBar().maximum())
     return window
 
 

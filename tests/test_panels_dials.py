@@ -7,7 +7,7 @@ import pytest
 
 from tests import fake_pcs
 from tests.fake_pcs import GB
-from tests.test_sliver import NOW, make_view, texts, uniform
+from tests.test_sliver import GADGETS, NOW, make_view, texts, uniform
 from winfo.config import Design, GadgetId
 from winfo.model import History, Memory, Reading, Topology
 from winfo.month import Month
@@ -27,7 +27,7 @@ def draw(design, gadget, vertical=True, browsing=BROWSING, **kwargs):
 
 
 def layout_of(design, vertical):
-    return design.arrange([(g, draw(design, g, vertical)) for g in GadgetId], vertical)
+    return design.arrange([(g, draw(design, g, vertical)) for g in GADGETS], vertical)
 
 
 @pytest.mark.parametrize(
@@ -187,6 +187,6 @@ def test_clock_only_changes_with_the_minute(design):
 
 
 def test_graphs_stay_inside():
-    for gadget, vertical in itertools.product(GadgetId, (True, False)):
+    for gadget, vertical in itertools.product(GADGETS, (True, False)):
         d = draw(PANELS, gadget, vertical)
         assert all(0 <= y <= d.height for s in d.shapes if isinstance(s, Path) for _, y in s.points)

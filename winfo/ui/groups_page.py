@@ -7,8 +7,19 @@ from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import QAbstractItemView, QHBoxLayout, QListWidgetItem, QVBoxLayout, QWidget
 
 from winfo import groups, placement
-from winfo.config import MAX_STRIPS, OPACITY_RANGE, Align, Config, Design, Edge, GadgetId, Layer, StripConfig
-from winfo.groups import GADGET_NAMES, gadget_name
+from winfo.config import (
+    CLAUDE_GADGETS,
+    MAX_STRIPS,
+    OPACITY_RANGE,
+    Align,
+    Config,
+    Design,
+    Edge,
+    GadgetId,
+    Layer,
+    StripConfig,
+)
+from winfo.groups import GADGET_NAMES
 from winfo.ui.designs import get_design
 from winfo.ui.form import Facts, columns, fill_box, heading, row, stacked
 from winfo.ui.frosted import (
@@ -244,7 +255,7 @@ class GroupsPage(Page):
         self.notice.yes.setFocus()
 
     def _ask_to_arrange(self) -> None:
-        names = ["Performance", "Time", *(["Claude"] if self._facts.claude and groups.CLAUDE else [])]
+        names = ["Performance", "Time", *(["Claude"] if self._facts.uses_claude else [])]
         text = f"Replace your groups with {', '.join(names[:-1])} and {names[-1]}, in the look of the first one? "
         text += "A copy of the settings file is kept."
         self.notice.tell(text, "Arrange", self.arrange_requested.emit, no="Cancel")
@@ -352,14 +363,14 @@ class GroupsPage(Page):
 
     def _fill_gadgets(self) -> None:
         strips, strip, facts = self._config.strips, self._strip, self._facts
-        offered = [g for g in GadgetId if facts.claude or g not in groups.CLAUDE]
+        offered = [g for g in GadgetId if facts.uses_claude or g not in CLAUDE_GADGETS]
         listed = groups.listed(strips, self.group, offered)
         if self._listed_gadgets() != listed:
             current = self.gadgets.currentItem()
             chosen = current.data(Qt.ItemDataRole.UserRole) if current else None
             self.gadgets.clear()
             for gadget, on in listed:
-                item = QListWidgetItem(gadget_name(gadget))
+                item = QListWidgetItem(GADGET_NAMES[gadget])
                 item.setData(Qt.ItemDataRole.UserRole, gadget)
                 item.setFlags(
                     Qt.ItemFlag.ItemIsEnabled
@@ -377,7 +388,7 @@ class GroupsPage(Page):
         self.others_row.setVisible(bool(elsewhere))
         if elsewhere:
             names = [
-                (f"{gadget_name(g)} ({groups.title(strips, groups.owner(strips, g))})", g.value) for g in elsewhere
+                (f"{GADGET_NAMES[g]} ({groups.title(strips, groups.owner(strips, g))})", g.value) for g in elsewhere
             ]
             chosen = self.others.currentData()
             fill_box(self.others, names, chosen if chosen in elsewhere else names[0][1], "")
@@ -386,7 +397,7 @@ class GroupsPage(Page):
             notes.append("This group has no gadgets, so nothing of it shows on the desktop.")
         if left_out := [g for g in facts.left_out if g in strip.shown]:
             where = "on this display" if strip.edge is Edge.FLOAT else "along this edge"
-            notes.append(f"Left out because there is no room {where}: {', '.join(map(gadget_name, left_out))}.")
+            notes.append(f"Left out because there is no room {where}: {', '.join(GADGET_NAMES[g] for g in left_out)}.")
         self.gadget_note.setText("\n".join(notes))
         self.gadget_note.setVisible(bool(notes))
         self._sync_move_buttons()

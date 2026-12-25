@@ -17,7 +17,9 @@ def winfo_home(tmp_path, monkeypatch):
     startup = tmp_path / "Startup"
     startup.mkdir()
     monkeypatch.setenv("WINFO_STARTUP_DIR", str(startup))
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-claude"))
+    # Nor may a test read Claude Code's logs and sign-in, or the history of claude-usage.
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "dot-claude"))
+    monkeypatch.setenv("CLAUDE_USAGE_HOME", str(tmp_path / "claude-usage-home"))
     return home
 
 

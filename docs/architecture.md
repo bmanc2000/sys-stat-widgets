@@ -7,7 +7,8 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
 - Python 3.14, uv, Taskfile, hatchling, ruff, pytest and pytest-qt, laid out like `claude-usage`.
 - PySide6-Essentials (Qt Widgets), with all gadgets drawn by `QPainter`. No web engine.
 - Windows APIs through `ctypes`. No other runtime dependency.
-- **No database.** The last five minutes of readings live in memory; settings are a TOML file.
+- **No database** for readings: the last five minutes live in memory. Settings are a TOML file. Only what is read about Claude is
+  in SQLite.
 - Installed with `uv tool install` by `scripts/install.ps1`, so each PC needs only uv. An old uv is left alone and only used
   to run a newer one. One script serves three ways: `irm ... | iex`, a script block (for options) and a file beside a wheel.
   The release workflow stamps its version into it, so a release's script installs that release's wheel, taking it from
@@ -58,6 +59,7 @@ winfo/
   ics.py            reads the iCalendar format: time zones, recurring events
   vault.py          files that only this Windows user can read
   view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
+  claude/           limits, logs, prices, database, status line and what is said about them; ported from claude-usage
   win32/
     glass.py        blurred panes behind a window
     messages.py     lock, sleep, display, taskbar and settings messages; whether anybody can see the desktop
@@ -77,21 +79,24 @@ winfo/
     displays.py     Qt's screens as placement displays
     guide.py        where a dragged strip will land
     graphs.py  tables.py  months.py  what the flyout shows: graphs, words, three months with events
-    settings.py     the settings window; groups_page.py, group_map.py, performance_page.py and form.py are parts of it,
-                    frosted.py is its glass and controls
+    settings.py     the settings window; groups_page.py, group_map.py, performance_page.py, claude_page.py and form.py are parts
+                    of it, frosted.py is its glass and controls
     program_lists.py  the list of processes at the foot of the CPU and memory pop-ups
-    toolbar.py  flyout.py  google_card.py  tray.py  theme.py
+    claude_tables.py  the pop-ups about Claude
+    toolbar.py  flyout.py  google_card.py  link_card.py  tray.py  theme.py
     setup_steps.py  `google-calendar-setup.md`, which is in the package, as a page for the browser
     designs/
       base.py       Design interface, shapes and their painting
       compact_month.py  the calendar of Dials and Panels, used in the strip itself
       sliver.py  dials.py  panels.py  wide.py
       process_list.py  rows of programs, for Wide and the pop-ups
+      claude.py     Claude's gadgets for every design, with claude_<design>.py and claude_parts.py
   service.py        timer that connects sampler to UI; events; settings that follow edits of the file
-  cli_tools/        launcher, app, and the helper that talks to Outlook
+  claude_service.py keeps Claude's numbers current on worker threads
+  cli_tools/        launcher, app, the helper that talks to Outlook, and `winfo-statusline` and `winfo-claude-setup`
 ```
 
-Everything outside `ui/`, `service.py` and `cli_tools/` is Qt-free, so it can be tested without a window.
+Everything outside `ui/`, `service.py`, `claude_service.py` and `cli_tools/` is Qt-free, so it can be tested without a window.
 
 ## Data flow
 
@@ -242,6 +247,29 @@ of winfo, 45 s each: Wide 0.027% of the PC and 87 MB, Sliver 0.014% and 82 MB, S
 The next events in Wide come from `CalendarService.follow`. It reads the months the pop-up opens with, so both use one answer.
 While the pop-up is open it decides what is read, and Wide shows what it had.
 
+## Claude
+
+`ClaudeService` runs three kinds of jobs, each on a thread and a connection of its own and never two of a kind at once: look at the
+database (every 30 s), read the logs (60 s), ask the backup source (when due). It runs only while a group with a
+Claude gadget can be seen. Its `ClaudeView` is a field of `View`. Switches change `Config` and the last view at once, without a new look.
+
+- **Database:** `usage.db` in claude-usage's folder if it exists, otherwise `claude.db` beside the settings. winfo never makes that
+  folder. Both apps write at once: WAL, a busy timeout of 5 s (0.2 s in the status line), `BEGIN IMMEDIATE`, and messages saved by
+  their ids, so that reading a log twice counts nothing twice. The schema stays at claude-usage's version 3. A file with a higher
+  number is only read, which is checked again under the lock of every write. A winfo started with `WINFO_HOME` ignores the real
+  `usage.db`, unless `CLAUDE_USAGE_HOME` names it.
+- **Logs** are read on from where they ended the last time; from the start if one shrank or was replaced. A last line without its
+  end waits. Days before the oldest log come from `stats-cache.json`, which knows no types and so has no cost.
+- **Status line:** `winfo-statusline` prints first and saves then, always ends with 0 and never loads Qt; it takes about 0.1 s.
+- **Setup** changes only `statusLine` in `settings.json`: a copy first (`settings.json.bak-winfo`, never overwritten), then a new
+  file in place of the old, unless that changed meanwhile. claude-usage's own status line serves winfo as well and is left alone.
+- **Backup source:** `limits_api.py` alone knows the undocumented `GET /api/oauth/usage` and the sign-in. Redirects don't get the
+  sign-in, and of an error only its kind is logged. An expired sign-in is said, never renewed. A limit of a single model goes when
+  the last good answer no longer has it; the two main limits always stay.
+- **Prices** are a table in `pricing.py`, with the date they were checked.
+- **Cost of running**, with 100,000 made-up messages: 0.024% of the PC and 92 MB, against 0.020% and 83 MB without
+  (`task perf -- --design panels --claude`).
+
 ## Designs
 
 A design turns readings into a list of shapes and knows nothing about docking or painting:
@@ -259,6 +287,10 @@ positions without comparing pixels.
 
 A drawing can also have spots that answer clicks: the calendars of Dials, Panels and Wide, and its events and processes. The strip then handles the pointer
 itself. `Browsing` tells the design which month is shown and what is under the pointer.
+
+A drawing can have `zones` too: parts with a pop-up of their own (a day, a column, a limit) or switches. The strip marks the one under
+the pointer and the controller fills the pop-up for it. A drawing with `panes` has glass for each part instead of one: the limits
+in Panels and Dials, which are one gadget however many there are.
 
 Adding a design or gadget means adding one drawing function per design, with no change to the strip.
 
@@ -309,8 +341,8 @@ A group is a `StripConfig`. `App` has one `StripController` for each; they share
 - **Reserved space.** `AppBars` has one `AppBar` for each edge of a display. One strip's window holds it for all, and another
   takes over only when that one is hidden, moved or closed. `reserved-space.txt` lists all these windows, for after a crash.
 - **Full screen** is looked for once per display with groups. A covered strip keeps its place and space.
-- **Settings pages of other parts** go in with `SettingsWindow.put(slot, widget)`; `Slot` names the places. The tab Claude shows once
-  its place is filled.
+- **Settings window.** It holds the settings. Its pages get every change and report theirs, so that they always agree. The tab
+  Claude shows where Claude Code's folder exists.
 
 ## Docking and displays
 

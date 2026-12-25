@@ -16,7 +16,7 @@ from tests.fake_pcs import GB
 from tests.test_months import QUICK
 from tests.test_sliver import NOW, make_view, uniform
 from tests.test_ui import desk, hover, picture  # noqa: F401
-from winfo.config import Design, Edge, GadgetId, StripConfig
+from winfo.config import USUAL_GADGETS, Design, Edge, GadgetId, StripConfig
 from winfo.events import CalendarEvent, Column, Events, Kind, State, coming
 from winfo.model import Drive, Gpu, Memory, Network
 from winfo.month import Month
@@ -100,7 +100,7 @@ def test_sizes_are_those_of_the_mockup():
         "programs": programs(5, 1),
         "calendars": (column(event("a")), column(event("b"), kind=Kind.OUTLOOK)),
     }
-    drawings = [(g, draw(g, change=change, drives=3)) for g in GadgetId]
+    drawings = [(g, draw(g, change=change, drives=3)) for g in USUAL_GADGETS]
     assert [(d.width, d.height) for _, d in drawings] == [(284, h) for h in (84, 196, 264, 46, 79, 89, 120)]
     layout = WIDE.arrange(drawings, True)
     assert layout.width == WIDE.thickness == 300
@@ -113,7 +113,7 @@ def test_sizes_are_those_of_the_mockup():
 def test_everything_fits_in_its_pane(vertical, drives, listed):
     busy = [column(*(event("x" * 90, d) for d in range(9)), kind=k, late="Offline, updated 2 hours ago") for k in Kind]
     pcs = (fake_pcs.hybrid_32_threads(), fake_pcs.four_threads_no_gpu(), fake_pcs.workstation_128_threads())
-    for pc, gadget, calendars in itertools.product(pcs, GadgetId, ((), tuple(busy))):
+    for pc, gadget, calendars in itertools.product(pcs, USUAL_GADGETS, ((), tuple(busy))):
         d = draw(gadget, vertical, pc=pc, drives=drives, change={"programs": listed, "calendars": calendars})
         if d is not None:
             inside(d)
@@ -123,7 +123,7 @@ def test_everything_fits_in_its_pane(vertical, drives, listed):
 
 @BOTH_WAYS
 def test_nothing_known_is_dashes(vertical):
-    for gadget in GadgetId:
+    for gadget in USUAL_GADGETS:
         d = draw(gadget, vertical, known=False)
         if gadget in (GadgetId.CPU, GadgetId.MEMORY, GadgetId.GPU, GadgetId.NETWORK):
             assert any(UNKNOWN in t for t in texts(d))
