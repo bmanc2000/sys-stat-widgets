@@ -83,6 +83,10 @@ the end they are left out, so that every core fits on the display.
 - **Glass:** transparency, blur on or off, dark or light. Text stays solid. Blur has no strength setting because
   Windows does not offer one through the method used.
   Blur needs Windows 11 with transparency effects turned on; otherwise the tint is stronger instead.
+- **Settings window:** frosted glass too, dark or light like the strip, with a tint of 80% whatever the strip's transparency and
+  blur are. Otherwise an ordinary window: in the taskbar, moved by its title row, closed with its button, Alt+F4 or Esc, and
+  usable with the keyboard alone. It scrolls when the display is low. Without blur it is nearly solid (97%); in high contrast it
+  is solid and in the colours of the contrast theme. Text has a contrast of at least 4.5 over anything.
 - **Tray icon:** show or hide, on top of windows (so a strip behind windows can be brought back), settings, start at
   login, quit.
 

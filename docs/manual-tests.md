@@ -39,7 +39,12 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 - [ ] Every setting applies at once, and is still there after a restart. Dragging the transparency slider is smooth.
 - [ ] Dragging a gadget in the list changes the order in the strip.
 - [ ] An edit in `config.toml` shows in the open window on saving.
-- [ ] The window looks right with Windows in dark mode, and at 150% scaling.
+- [ ] The window looks right with Windows in dark and in light mode, and at 150% scaling. The lists that drop down match it.
+- [ ] It is in the taskbar and in Alt+Tab. Its glass follows when it is dragged, also to a display with other scaling, and is gone
+      when it is minimized, closed or left behind on another virtual desktop.
+- [ ] Tab goes through every control and a ring shows where; Esc and Alt+F4 close it.
+- [ ] With transparency effects off it is nearly solid. With a contrast theme (Left Alt+Left Shift+Print Screen) it takes over
+      those colours, and goes back afterwards.
 
 ## Calendar
 

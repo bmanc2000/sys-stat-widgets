@@ -15,11 +15,11 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
-from winfo.config import Design, GadgetId, StripConfig, Theme
+from winfo.config import Config, Design, GadgetId, StripConfig, Theme
 from winfo.placement import Display, Rect
 from winfo.sensors.sampler import Sampler
 from winfo.sensors.source import WindowsSource
@@ -27,6 +27,7 @@ from winfo.service import CalendarService, SamplerService
 from winfo.ui.controller import StripController
 from winfo.ui.designs.base import Text, paint
 from winfo.ui.glass import GlassWindow
+from winfo.ui.settings import Facts, SettingsWindow
 from winfo.win32.glass import Shape
 
 if TYPE_CHECKING:
@@ -257,6 +258,30 @@ def check_strip(app: QApplication, service: SamplerService, design: Design, them
         backdrop.close()
 
 
+def check_settings(app: QApplication, theme: Theme, target: Path) -> bool:
+    """The settings window, here kept from taking the focus and in front of the backdrop."""
+    backdrop = show_backdrop(app, 510, 900)
+    window = SettingsWindow(lambda: ("", 0, 0))
+    window.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+    window.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+    window.shadow.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+    window.set_config(Config(strips=(StripConfig(theme=theme),)))
+    window.set_facts(Facts(gpus=("Graphics card",), adapters=("Ethernet",), drives=("C", "D")))
+    try:
+        window.show()
+        window.resize(window.width(), min(window.height(), backdrop.height() - 60))
+        window.move(backdrop.pos() + QPoint(40, 30))
+        wait(app, 1.2)
+        ok = report("blur is on", window.backing.active)
+        glass = window.backing._glass.hwnd
+        ok &= report("the glass is right beneath", user32.GetWindow(int(window.winId()), GW_HWNDNEXT) == glass)
+        ok &= report("it did not take the focus", user32.GetForegroundWindow() != int(window.winId()))
+        return photograph(backdrop, (window,), target) and ok
+    finally:
+        window.close()
+        backdrop.close()
+
+
 def main() -> int:
     folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("build/glass")
     app = QApplication([])
@@ -265,6 +290,9 @@ def main() -> int:
     for percent in (100, 150):
         print(f"Panes at {percent}%")
         ok &= check_panes(app, percent / 100, folder / f"glass-{percent}.png")
+    for theme in Theme:
+        print(f"Settings, {theme}")
+        ok &= check_settings(app, theme, folder / f"settings-{theme}.png")
     print("Old blur")
     ok &= check_old_blur(app)
     print("Collecting readings for a minute, so that the graphs are full")

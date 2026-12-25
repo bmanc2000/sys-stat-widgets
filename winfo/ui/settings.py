@@ -1,26 +1,17 @@
-"""The settings window: an ordinary window in Windows' own look. Every change applies at once and is saved."""
+"""The settings window, of frosted glass like the strip. Every change applies at once and is saved."""
 
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, override
 
-from PySide6.QtCore import QRectF, QSignalBlocker, QSize, Qt, Signal
-from PySide6.QtGui import QPainter, QPalette
+from PySide6.QtCore import QSignalBlocker, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
     QCheckBox,
     QComboBox,
-    QFormLayout,
-    QFrame,
     QGridLayout,
     QHBoxLayout,
-    QLabel,
-    QListWidget,
     QListWidgetItem,
-    QPushButton,
-    QRadioButton,
-    QScrollArea,
-    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -29,14 +20,26 @@ from winfo import calendars, placement
 from winfo.calendars import Outlooks
 from winfo.config import OPACITY_RANGE, Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.ui.designs import get_design
-from winfo.ui.painting import painting
+from winfo.ui.frosted import (
+    FONT_SIZE,
+    Button,
+    CheckBox,
+    CheckList,
+    Choices,
+    ComboBox,
+    FrostedWindow,
+    Pick,
+    Slider,
+    heading,
+    label,
+    note,
+)
+from winfo.ui.theme import font_for
 from winfo.ui.toolbar import LAYER_NAMES
 from winfo.view import MAX_DRIVES
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
-
-    from PySide6.QtGui import QWheelEvent
 
     from winfo.placement import Display
 
@@ -72,8 +75,7 @@ _NOTHING_TO_SHOW = {
     GadgetId.GPU: "GPU is hidden because Windows reports no graphics card.",
     GadgetId.DRIVES: "Drives is hidden because there is no drive to show.",
 }
-_WIDTH = 460
-_LARGEST = 0.9  # of the display's height
+_WIDTH = 430
 _DRIVES_PER_ROW = 6
 
 
@@ -93,23 +95,21 @@ class Facts:
     events_refused: bool = False
 
 
-class SettingsWindow(QWidget):
+class SettingsWindow(FrostedWindow):
     changed = Signal(object)  # a Config
     file_requested = Signal()
     start_at_login_toggled = Signal(bool)
 
     def __init__(self, float_place: Callable[[], tuple[str, int, int]]) -> None:
         """``float_place`` gives the display and position for a strip that is undocked here."""
-        super().__init__()
-        self.setWindowTitle("winfo settings")
+        super().__init__("winfo settings", _WIDTH)
         self._float_place = float_place
         self._config = Config()
         self._facts = Facts()
         self._drive_boxes: dict[str, QCheckBox] = {}
 
-        content = QWidget()
-        column = QVBoxLayout(content)
-        column.setContentsMargins(20, 16, 20, 20)
+        column = QVBoxLayout(self.page)
+        column.setContentsMargins(20, 8, 20, 14)
         column.setSpacing(6)
         for title, section in (
             ("Design", self._design_section()),
@@ -120,38 +120,23 @@ class SettingsWindow(QWidget):
             ("Calendar", self._calendar_section()),
             ("Readings", self._reading_section()),
         ):
-            label = QLabel(title)
-            font = label.font()
-            font.setBold(True)
-            label.setFont(font)
-            column.addWidget(label)
+            column.addWidget(heading(title))
             column.addWidget(section)
             column.addSpacing(8)
-        self.start_at_login = QCheckBox("Start winfo at login")
+        self.start_at_login = CheckBox("Start winfo at login")
         self.start_at_login.toggled.connect(self.start_at_login_toggled)
         column.addWidget(self.start_at_login)
         column.addSpacing(8)
-        self.file_button = QPushButton("Edit settings file")
+        self.file_button = Button("Edit settings file")
         self.file_button.clicked.connect(self.file_requested)
         column.addWidget(self.file_button, 0, Qt.AlignmentFlag.AlignLeft)
         column.addStretch()
-
-        scroll = QScrollArea()
-        scroll.setWidget(content)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        whole = QVBoxLayout(self)
-        whole.setContentsMargins(0, 0, 0, 0)
-        whole.addWidget(scroll)
-        self._content = content
         self._fill()
 
     @override
-    def sizeHint(self) -> QSize:
-        wanted = self._content.sizeHint()
-        room = self.screen().availableGeometry().height() * _LARGEST
-        return QSize(max(_WIDTH, wanted.width() + 20), round(min(wanted.height() + 4, room)))
+    def showEvent(self, e) -> None:
+        self.designs[self._strip.design].setFocus()
+        super().showEvent(e)
 
     # --- from the app -------------------------------------------------------------------------
 
@@ -170,34 +155,27 @@ class SettingsWindow(QWidget):
     # --- sections -----------------------------------------------------------------------------
 
     def _design_section(self) -> QWidget:
-        section = QWidget()
-        grid = QGridLayout(section)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setColumnStretch(1, 1)
-        group = QButtonGroup(section)
+        group = QButtonGroup(self)
         widest = max(get_design(d).thickness for d in Design)
-        self.designs: dict[Design, QRadioButton] = {}
-        for row, design in enumerate(sorted(Design, key=lambda d: get_design(d).thickness)):
-            button = QRadioButton(_DESIGN_NAMES[design])
+        self.designs: dict[Design, Pick] = {}
+        for design in sorted(Design, key=lambda d: get_design(d).thickness):
+            thickness = get_design(design).thickness
+            button = Pick(_DESIGN_NAMES[design], thickness / widest, f"{thickness} px")
             button.toggled.connect(lambda on, d=design: on and self._change(design=d))
             group.addButton(button)
-            thickness = get_design(design).thickness
-            grid.addWidget(button, row, 0)
-            grid.addWidget(_Bar(thickness / widest), row, 1)
-            grid.addWidget(QLabel(f"{thickness} px wide"), row, 2)
             self.designs[design] = button
-        return section
+        return _stacked(*self.designs.values(), spacing=0)
 
     def _place_section(self) -> QWidget:
-        self.display = _ComboBox()
+        self.display = ComboBox()
         self.display.setAccessibleName("Display")
         self.display.activated.connect(lambda _: self._change(display=self.display.currentData()))
-        self.edge = _Choices(_EDGE_NAMES)
+        self.edge = Choices(_EDGE_NAMES)
         self.edge.chosen.connect(self._choose_edge)
-        self.align = _Choices(_ALIGN_NAMES[True])
+        self.align = Choices(_ALIGN_NAMES[True])
         self.align.setAccessibleName("Where along the edge")
         self.align.chosen.connect(lambda align: self._change(align=align, along=0.5))
-        self.along = _Slider(Qt.Orientation.Horizontal)
+        self.along = Slider()
         self.along.setAccessibleName("Position along the edge")
         self.along.setRange(0, 100)
         self.along.setPageStep(10)
@@ -205,31 +183,31 @@ class SettingsWindow(QWidget):
         return _stacked(self.display, self.edge, self.align, _row("Position", self.along))
 
     def _layer_section(self) -> QWidget:
-        self.layer = _Choices({Layer.TOP: "On top", Layer.BEHIND: "Behind windows", Layer.RESERVE: "Reserve space"})
+        self.layer = Choices({Layer.TOP: "On top", Layer.BEHIND: "Behind windows", Layer.RESERVE: "Reserve space"})
         for layer, button in self.layer.buttons.items():
             button.setToolTip(LAYER_NAMES[layer])
         self.layer.chosen.connect(lambda layer: self._change(layer=layer))
-        self.layer_note = _note("Maximized windows stop beside the strip.")
+        self.layer_note = note("Maximized windows stop beside the strip.")
         return _stacked(self.layer, self.layer_note)
 
     def _glass_section(self) -> QWidget:
-        self.theme = _Choices(_THEME_NAMES)
-        self.theme.chosen.connect(lambda theme: self._change(theme=theme))
-        self.transparency = _Slider(Qt.Orientation.Horizontal)
+        self.tone = Choices(_THEME_NAMES)
+        self.tone.chosen.connect(lambda theme: self._change(theme=theme))
+        self.transparency = Slider()
         self.transparency.setAccessibleName("Transparency")
         self.transparency.setRange(*(round(100 - 100 * v) for v in reversed(OPACITY_RANGE)))
         self.transparency.setPageStep(5)
         self.transparency.valueChanged.connect(lambda v: self._change(opacity=round(1 - v / 100, 2)))
-        self.blur = QCheckBox("Blur")
+        self.blur = CheckBox("Blur")
         self.blur.toggled.connect(lambda on: self._change(blur=on))
-        self.blur_note = _note(
+        self.blur_note = note(
             "Windows does not show blur now. It needs Windows 11, with transparency effects turned on in "
             "Settings, Personalization, Colors."
         )
-        return _stacked(self.theme, _row("Transparency", self.transparency, self.blur), self.blur_note)
+        return _stacked(self.tone, _row("Transparency", self.transparency, self.blur), self.blur_note)
 
     def _gadget_section(self) -> QWidget:
-        self.gadgets = QListWidget()
+        self.gadgets = CheckList()
         self.gadgets.setAccessibleName("Gadgets")
         self.gadgets.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.gadgets.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -249,10 +227,10 @@ class SettingsWindow(QWidget):
         self.gadgets.itemChanged.connect(self._gadgets_changed)
         self.gadgets.model().rowsMoved.connect(self._gadgets_changed)
         self.gadgets.currentRowChanged.connect(self._sync_move_buttons)
-        self.up, self.down = QPushButton("Move up"), QPushButton("Move down")
+        self.up, self.down = Button("Move up"), Button("Move down")
         self.up.clicked.connect(lambda: self._move_gadget(-1))
         self.down.clicked.connect(lambda: self._move_gadget(1))
-        self.second_hand = QCheckBox("Second hand on clock")
+        self.second_hand = CheckBox("Second hand on clock")
         self.second_hand.toggled.connect(lambda on: self._change(second_hand=on))
         row = QWidget()
         line = QHBoxLayout(row)
@@ -261,42 +239,47 @@ class SettingsWindow(QWidget):
         line.addWidget(self.down)
         line.addStretch()
         line.addWidget(self.second_hand)
-        self.gadget_note = _note("")
+        self.gadget_note = note("")
         return _stacked(self.gadgets, row, self.gadget_note)
 
     def _calendar_section(self) -> QWidget:
-        self.calendar = _ComboBox()
+        self.calendar = ComboBox()
         self.calendar.setAccessibleName("Open dates in")
         for app, name in _CALENDAR_NAMES.items():
             self.calendar.addItem(name, app)
         self.calendar.activated.connect(
             lambda _: self._change_config(calendar=CalendarApp(self.calendar.currentData()))
         )
-        self.events = QCheckBox("Show events from Outlook")
+        self.events = CheckBox("Show events from Outlook")
         self.events.toggled.connect(lambda on: self._change_config(outlook_events=on))
-        self.calendar_note = _note("")
+        self.calendar_note = note("")
         return _stacked(_row("Open dates in", self.calendar), self.events, self.calendar_note)
 
     def _reading_section(self) -> QWidget:
-        section = QWidget()
-        form = QFormLayout(section)
-        form.setContentsMargins(0, 0, 0, 0)
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        self.gpu, self.network = _ComboBox(), _ComboBox()
+        self.gpu, self.network = ComboBox(), ComboBox()
         for box in (self.gpu, self.network, self.display):  # long names must not make the window wide
             box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             box.setMinimumContentsLength(20)
         self.gpu.activated.connect(lambda _: self._change_config(gpu=self.gpu.currentData()))
         self.network.activated.connect(lambda _: self._change_config(network=self.network.currentData()))
-        self.usual_drives = QCheckBox("The first six, also those added later")
+        self.usual_drives = CheckBox("The first six, also those added later")
         self.usual_drives.clicked.connect(self._usual_drives_clicked)
         boxes = QWidget()
         self._drive_grid = QGridLayout(boxes)
         self._drive_grid.setContentsMargins(0, 0, 0, 0)
         self._drive_grid.setColumnStretch(_DRIVES_PER_ROW, 1)
-        form.addRow("GPU", self.gpu)
-        form.addRow("Network", self.network)
-        form.addRow("Drives", _stacked(self.usual_drives, boxes))
+        section = QWidget()
+        form = QGridLayout(section)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setHorizontalSpacing(12)
+        form.setColumnStretch(1, 1)
+        for row, (title, choice) in enumerate(
+            (("GPU", self.gpu), ("Network", self.network), ("Drives", _stacked(self.usual_drives, boxes)))
+        ):
+            name = label(title)
+            name.setFixedHeight(min(choice.sizeHint().height(), 32))
+            form.addWidget(name, row, 0, Qt.AlignmentFlag.AlignTop)
+            form.addWidget(choice, row, 1)
         return section
 
     # --- what the user does -------------------------------------------------------------------
@@ -373,6 +356,7 @@ class SettingsWindow(QWidget):
 
     def _fill(self) -> None:
         """Show the settings as they are, without taking that for a change by the user."""
+        self.set_theme(self._strip.theme)
         strip, facts = self._strip, self._facts
         inputs = (
             *(*self.designs.values(), self.along, self.transparency, self.blur, self.second_hand),
@@ -396,7 +380,7 @@ class SettingsWindow(QWidget):
             if docked
             else "Reserve space needs a strip that is docked to an edge."
         )
-        self.theme.set_value(strip.theme)
+        self.tone.set_value(strip.theme)
         self.transparency.setValue(round(100 - 100 * strip.opacity))
         self.blur.setChecked(strip.blur)
         self.blur_note.setVisible(facts.blur_missing)
@@ -456,7 +440,7 @@ class SettingsWindow(QWidget):
                 box.deleteLater()
             self._drive_boxes = {}
             for n, letter in enumerate(letters):
-                box = QCheckBox(letter)
+                box = CheckBox(letter)
                 box.toggled.connect(lambda on, d=letter: self._drive_toggled(d, on))
                 self._drive_grid.addWidget(box, *divmod(n, _DRIVES_PER_ROW))
                 self._drive_boxes[letter] = box
@@ -475,97 +459,11 @@ class SettingsWindow(QWidget):
 # --- parts ------------------------------------------------------------------------------------
 
 
-class _ComboBox(QComboBox):
-    """Leaves the wheel to the page, unless the user is working with it."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # not by the wheel
-
-    @override
-    def wheelEvent(self, e: QWheelEvent) -> None:
-        if self.hasFocus():
-            super().wheelEvent(e)
-        else:
-            e.ignore()
-
-
-class _Slider(QSlider):
-    """The same."""
-
-    def __init__(self, orientation: Qt.Orientation) -> None:
-        super().__init__(orientation)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-
-    @override
-    def wheelEvent(self, e: QWheelEvent) -> None:
-        if self.hasFocus():
-            super().wheelEvent(e)
-        else:
-            e.ignore()
-
-
-class _Choices(QWidget):
-    """Buttons beside each other, of which one is pressed."""
-
-    chosen = Signal(object)
-
-    def __init__(self, names: dict) -> None:
-        super().__init__()
-        line = QHBoxLayout(self)
-        line.setContentsMargins(0, 0, 0, 0)
-        line.setSpacing(4)
-        self._group = QButtonGroup(self)
-        self.buttons: dict[object, QPushButton] = {}
-        for value, name in names.items():
-            button = QPushButton(name)
-            button.setCheckable(True)
-            button.clicked.connect(lambda _on, v=value: self.chosen.emit(v))
-            self._group.addButton(button)
-            line.addWidget(button, 1)
-            self.buttons[value] = button
-
-    def rename(self, names: dict) -> None:
-        for value, name in names.items():
-            self.buttons[value].setText(name)
-
-    def set_value(self, value: object) -> None:
-        """A value without a button leaves none of them pressed."""
-        self._group.setExclusive(False)
-        for each, button in self.buttons.items():
-            button.setChecked(each == value)
-        self._group.setExclusive(True)
-
-
-class _Bar(QWidget):
-    """How wide a design is, compared with the widest."""
-
-    def __init__(self, part: float) -> None:
-        super().__init__()
-        self._part = part
-        self.setMinimumSize(120, 10)
-
-    @override
-    def paintEvent(self, _event) -> None:
-        with painting(self) as p:
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(self.palette().color(QPalette.ColorRole.Accent))
-            p.drawRoundedRect(QRectF(0, self.height() / 2 - 5, self.width() * self._part, 10), 3, 3)
-
-
-def _note(text: str) -> QLabel:
-    label = QLabel(text)
-    label.setWordWrap(True)
-    label.setForegroundRole(QPalette.ColorRole.PlaceholderText)
-    return label
-
-
-def _row(label: str, widget: QWidget, *more: QWidget) -> QWidget:
+def _row(name: str, widget: QWidget, *more: QWidget) -> QWidget:
     row = QWidget()
     line = QHBoxLayout(row)
     line.setContentsMargins(0, 0, 0, 0)
-    line.addWidget(QLabel(label))
+    line.addWidget(label(name))
     line.addWidget(widget, 1)
     for each in more:
         line.addSpacing(12)
@@ -573,11 +471,11 @@ def _row(label: str, widget: QWidget, *more: QWidget) -> QWidget:
     return row
 
 
-def _stacked(*widgets: QWidget) -> QWidget:
+def _stacked(*widgets: QWidget, spacing: int = 6) -> QWidget:
     section = QWidget()
     column = QVBoxLayout(section)
     column.setContentsMargins(0, 0, 0, 0)
-    column.setSpacing(6)
+    column.setSpacing(spacing)
     for widget in widgets:
         column.addWidget(widget)
     return section
@@ -596,4 +494,5 @@ def _fill_box(box: QComboBox, items: list[tuple[str, str]], chosen: str, unknown
         box.clear()
         for text, value in items:
             box.addItem(text, value)
+        box.setFont(font_for("".join(text for text, _ in items), FONT_SIZE))  # Windows names things in its own language
     box.setCurrentIndex([value for _, value in items].index(chosen))

@@ -60,7 +60,7 @@ winfo/
     displays.py     Qt's screens as placement displays
     guide.py        where a dragged strip will land
     graphs.py  tables.py  months.py  what the flyout shows: graphs, words, three months with events
-    toolbar.py  flyout.py  settings.py  tray.py  theme.py
+    toolbar.py  flyout.py  settings.py  frosted.py  tray.py  theme.py
     designs/
       base.py       Design interface, shapes and their painting
       compact_month.py  the calendar of Dials and Panels, used in the strip itself
@@ -260,7 +260,11 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py docs
 to defaults and are logged. Writes go to a temporary file first, then replace the original. A locked file is retried for
 half a second. The file is watched, so edits by hand apply at once.
 
-`ui/settings.py` is an ordinary window with a `Config` of its own that it shows and sends on after every change. The app
+`ui/settings.py` is a window with a `Config` of its own that it shows and sends on after every change. `ui/frosted.py` has its
+glass and controls: a `GlassWindow` that is an ordinary window to Windows, styled by a style sheet, with the parts painted that
+a style sheet can't do. The glass is a separate window that Windows would leave behind when the user goes to another virtual
+desktop, and Windows sends no message about that, so while it is open the window looks five times a second whether it is
+hidden that way. The app
 applies it at once and saves it 0.4 s after the last one, because the transparency slider changes many times a second.
 
 No setting the user wrote is lost on a save. The file is read again first, and once more just before it is replaced:

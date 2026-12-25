@@ -72,7 +72,7 @@ def test_showing_settings_changes_nothing(window):
     assert window.display.currentData() == "LG/2"
     assert window.edge.buttons[Edge.TOP].isChecked()
     assert window.layer.buttons[Layer.RESERVE].isChecked()
-    assert window.theme.buttons[Theme.LIGHT].isChecked()
+    assert window.tone.buttons[Theme.LIGHT].isChecked()
     assert window.transparency.value() == 75
     assert not window.blur.isChecked()
     assert window.second_hand.isChecked()
@@ -150,7 +150,7 @@ def test_floating_strip_cannot_reserve_space(window):
 
 
 def test_glass(window):
-    window.theme.buttons[Theme.LIGHT].click()
+    window.tone.buttons[Theme.LIGHT].click()
     window.transparency.setValue(95)
     window.blur.click()
     assert (strip(window).theme, strip(window).opacity, strip(window).blur) == (Theme.LIGHT, 0.05, False)

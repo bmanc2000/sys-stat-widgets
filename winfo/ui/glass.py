@@ -34,7 +34,7 @@ class Backing:
         self.panes: tuple[Shape, ...] = ()
         self.scale = 1.0
         self.wanted = True  # blur is on in the settings
-        self.on_top = True
+        self.on_top: bool | None = True  # None: like any other window
         self.concealed = False  # the window is there but fully transparent
         self._glass = native.Glass()
         self._refused = False  # Windows can't or may not blur now
@@ -65,13 +65,14 @@ class Backing:
     def follow(self) -> None:
         """Make the glass match the window's place, size, scaling, visibility and layer."""
         hwnd = self.handle()
-        if not self._window.isVisible() or not hwnd:
+        if not self._window.isVisible() or self._window.isMinimized() or not hwnd:
             self._layer = None  # showing a window again puts it in front
             self._hide()
             return
         if self._layer != (hwnd, self.on_top):
             self._layer = (hwnd, self.on_top)
-            zorder.set_on_top(hwnd, self.on_top)
+            if self.on_top is not None:
+                zorder.set_on_top(hwnd, self.on_top)
         if not self.wanted or self.concealed:
             self._hide()
             return
@@ -147,25 +148,25 @@ class Backing:
 
 
 class GlassWindow(QWidget):
-    """A frameless window without a taskbar entry that never takes the keyboard focus."""
+    """A frameless window without a taskbar entry that never takes the keyboard focus, unless it is an ordinary one."""
 
     watches_display = False  # whether it wants to know when the display goes off or on
 
-    def __init__(self, title: str, shadow: bool = False) -> None:
+    def __init__(self, title: str, shadow: bool = False, ordinary: bool = False) -> None:
         super().__init__()
-        self.shadow = Shadow() if shadow else None
+        self.shadow = Shadow(on_top=not ordinary) if shadow else None
         self.setWindowTitle(title)
-        self.setWindowFlags(
-            Qt.WindowType.Tool
-            | Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.NoDropShadowWindowHint
-            | Qt.WindowType.WindowDoesNotAcceptFocus
-        )
+        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint
+        if ordinary:
+            flags |= Qt.WindowType.Window | Qt.WindowType.WindowSystemMenuHint | Qt.WindowType.WindowMinimizeButtonHint
+        else:
+            flags |= Qt.WindowType.Tool | Qt.WindowType.WindowDoesNotAcceptFocus
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+            self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)
+            self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            self.setMouseTracking(True)
+        self.setWindowFlags(flags)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setMouseTracking(True)
         self.theme = Theme.DARK
         self.opacity = 1.0
         self.backing = Backing(self)
@@ -176,7 +177,7 @@ class GlassWindow(QWidget):
         self._renew_timer.setInterval(_RENEW_MS)
         self._renew_timer.timeout.connect(self.backing.renew)
 
-    def set_appearance(self, theme: Theme, opacity: float, blurred: bool, on_top: bool = True) -> None:
+    def set_appearance(self, theme: Theme, opacity: float, blurred: bool, on_top: bool | None = True) -> None:
         self.theme, self.opacity = theme, opacity
         self.backing.wanted, self.backing.on_top = blurred, on_top
         self.follow()
@@ -191,7 +192,7 @@ class GlassWindow(QWidget):
         self.backing.follow()
         if self.shadow is None:
             return
-        if self.isVisible() and not self.backing.concealed:
+        if self.isVisible() and not self.isMinimized() and not self.backing.concealed:
             self.shadow.follow(self.geometry(), self._tint())
             self.shadow.show_below(self.backing.bottom())
         else:
@@ -295,6 +296,7 @@ class GlassWindow(QWidget):
 _FOLLOWED = {
     QEvent.Type.Show,
     QEvent.Type.Hide,
+    QEvent.Type.WindowStateChange,
     QEvent.Type.Move,
     QEvent.Type.Resize,
     QEvent.Type.WinIdChange,

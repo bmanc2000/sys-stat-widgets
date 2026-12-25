@@ -179,6 +179,26 @@ def effects_enabled() -> bool:
         return bool(value.value)
 
 
+class _HighContrast(ctypes.Structure):
+    _fields_ = (("cbSize", wintypes.UINT), ("dwFlags", wintypes.DWORD), ("lpszDefaultScheme", wintypes.LPWSTR))
+
+
+def high_contrast() -> bool:
+    """Whether the user has turned on one of Windows' contrast themes."""
+    state = _HighContrast(cbSize=ctypes.sizeof(_HighContrast))
+    try:
+        ask = ctypes.WinDLL("user32", use_last_error=True).SystemParametersInfoW
+    except (OSError, AttributeError) as e:
+        log.warning("Could not ask whether high contrast is on (%s)", e)
+        return False
+    ask.argtypes = (wintypes.UINT, wintypes.UINT, c_void_p, wintypes.UINT)
+    ask.restype = wintypes.BOOL
+    return bool(ask(_SPI_GET_HIGH_CONTRAST, state.cbSize, byref(state), 0)) and bool(state.dwFlags & _HIGH_CONTRAST_ON)
+
+
+_SPI_GET_HIGH_CONTRAST, _HIGH_CONTRAST_ON = 0x42, 0x1
+
+
 def window_rect(hwnd: int) -> tuple[int, int, int, int] | None:
     """Position and size of any window."""
     r = wintypes.RECT()

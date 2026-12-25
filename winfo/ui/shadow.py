@@ -22,17 +22,17 @@ _REACH = 3 * _BLUR  # beyond that nothing is visible
 
 
 class Shadow(QWidget):
-    def __init__(self) -> None:
+    def __init__(self, on_top: bool = True) -> None:
         super().__init__()
         self.setWindowTitle("winfo shadow")
         self.setWindowFlags(
             Qt.WindowType.Tool
             | Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.NoDropShadowWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.WindowTransparentForInput
             | Qt.WindowType.WindowDoesNotAcceptFocus
         )
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, on_top)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self._opacity = 1.0

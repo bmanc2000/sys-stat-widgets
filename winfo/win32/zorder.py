@@ -54,6 +54,20 @@ def place_below(hwnd: int, other: int) -> bool:
     return bool(user32.SetWindowPos(hwnd, other, 0, 0, 0, 0, _NO_SIZE | _NO_MOVE | _NO_ACTIVATE | _NO_OWNER))
 
 
+def is_cloaked(hwnd: int) -> bool:
+    """Whether Windows keeps the window from being seen though it is open, as on another virtual desktop."""
+    if not hwnd:
+        return False
+    try:
+        _, dwmapi = _load_full_screen()
+    except (OSError, AttributeError) as e:
+        log.warning("Virtual desktops can't be noticed (%s)", e)
+        return False
+    cloaked = wintypes.DWORD()
+    failed = dwmapi.DwmGetWindowAttribute(hwnd, _DWMWA_CLOAKED, cloaked, ctypes.sizeof(cloaked))
+    return not failed and bool(cloaked.value)
+
+
 # --- full-screen apps -------------------------------------------------------------------------
 
 _GWL_STYLE, _GWL_EXSTYLE = -16, -20
