@@ -14,7 +14,9 @@ def main(argv: list[str] | None = None) -> int:
     options = parser.parse_args(argv)
     state = setup.add_line() if options.add else setup.remove_line()
     print(setup.MESSAGES[state])
-    return 0 if state is (setup.Line.OURS if options.add else setup.Line.NONE) else 1
+    if options.add:
+        return 0 if state is setup.Line.OURS else 1
+    return 1 if state in (setup.Line.OURS, setup.Line.UNREADABLE, setup.Line.FAILED) else 0  # else none of ours is left
 
 
 if __name__ == "__main__":

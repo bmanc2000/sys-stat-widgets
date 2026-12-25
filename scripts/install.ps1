@@ -31,6 +31,15 @@
     $Releases = 'https://github.com/bmanc2000/winfo/releases/download'
     # The file this runs from; empty when it was piped into iex or made into a script block.
     $File = $MyInvocation.MyCommand.ScriptBlock.File
+    # How to run this again, for a message
+    $Options = ''
+    if ($Wheel) { $Options += " -Wheel `"$Wheel`"" }
+    if ($StartAtLogin) { $Options += ' -StartAtLogin' }
+    if ($NoStart) { $Options += ' -NoStart' }
+    $Web = 'irm https://github.com/bmanc2000/winfo/releases/latest/download/install.ps1'
+    if ($File) { $Again = "powershell -ExecutionPolicy Bypass -File `"$File`"$Options" }
+    elseif ($Options) { $Again = "& ([scriptblock]::Create(($Web)))$Options" }
+    else { $Again = "$Web | iex" }
     $Programs = [Environment]::GetFolderPath('Programs')
     $Startup = [Environment]::GetFolderPath('Startup')
 
@@ -138,6 +147,19 @@
         }
     }
 
+    function Disconnect-StatusLine {
+        # Takes winfo's line out of Claude Code's settings.json, after a copy. Another program's line stays.
+        $Setup = Join-Path $Bin 'winfo-claude-setup.exe'
+        if (-not (Test-Path -LiteralPath $Setup)) { return }
+        try {
+            & $Setup --remove | Write-Host
+            if ($LASTEXITCODE -eq 0) { return }
+        } catch {
+            Write-Host $_
+        }
+        Write-Host 'Claude Code still has the status line of winfo. Remove "statusLine" from .claude\settings.json in your user folder.'
+    }
+
     function New-WinfoShortcut([string]$Folder) {
         # The installed winfo makes it: WScript.Shell can't do names outside the PC's code page. Returns whether it did.
         try {
@@ -226,11 +248,11 @@
         }
 
         if ($Uninstall) {
+            Disconnect-StatusLine
             Invoke-Uv tool uninstall winfo
             if ($LASTEXITCODE -ne 0) { Stop-Install 'uv could not remove winfo; see the messages above.' }
             Remove-Item -LiteralPath "$StatusLine.paused" -ErrorAction SilentlyContinue
             Write-Host "winfo is removed. Your settings are still in $env:LOCALAPPDATA\winfo"
-            Write-Host 'If Claude Code used the status line of winfo, remove "statusLine" from .claude\settings.json in your user folder.'
             return
         }
 
@@ -242,7 +264,8 @@
                 Write-Host 'Starting the winfo that was there'
                 Start-Process $Program
             }
-            Stop-Install 'Installing failed; see the messages above.'
+            if (Test-Path -LiteralPath $Program) { Stop-Install "Installing failed; see the messages above. To try again, run:`n  $Again" }
+            Stop-Install "Installing failed; see the messages above. winfo is not installed now. Your settings are kept. To install it, run:`n  $Again"
         }
     } finally {
         Resume-StatusLine

@@ -251,6 +251,36 @@ def test_an_update_that_fails(tmp_path, fails, message):
     assert code == 1
     assert message in said
     assert ("tool install" in calls(tmp_path)) == (fails == "install")
+    assert ("winfo is not installed now" in said) == (fails == "install")
+    if fails == "install":
+        again = f'powershell -ExecutionPolicy Bypass -File "{tmp_path / "install.ps1"}" -Wheel "{wheel}" -NoStart'
+        assert again in said.replace("\n", "")
+
+
+def test_a_failed_update_that_leaves_winfo_there(tmp_path, program):
+    stand_in_for_uv(tmp_path, "install", installs=program)
+    (tmp_path / "tools" / "winfo" / "Scripts").mkdir(parents=True)
+    shutil.copy(program, tmp_path / "tools" / "winfo" / "Scripts" / "winfo.exe")
+    (tmp_path / "winfo-9-py3-none-any.whl").touch()
+    code, said = run_copy(tmp_path, "-NoStart", path=[str(tmp_path)])
+    assert code == 1
+    assert "To try again, run:" in said
+    assert "not installed now" not in said
+
+
+@pytest.mark.parametrize("result", [0, 1, None])  # done, failed, and an older winfo without the command
+def test_uninstalling_takes_the_status_line_out(tmp_path, tmp_path_factory, result):
+    stand_in_for_uv(tmp_path)
+    (tmp_path / "bin").mkdir()
+    told = tmp_path / "told.txt"
+    if result is not None:
+        code = f'System.IO.File.WriteAllText(@"{told}", a[0]); return {result};'
+        shutil.copy(compiled(tmp_path_factory, code), tmp_path / "bin" / "winfo-claude-setup.exe")
+    code, said = run_copy(tmp_path, "-Uninstall", path=[str(tmp_path)])
+    assert code == 0, said
+    assert "tool uninstall winfo" in calls(tmp_path)
+    assert (told.read_text() if told.exists() else None) == (None if result is None else "--remove")
+    assert ("still has the status line" in said) == (result == 1)
 
 
 @pytest.mark.parametrize(
