@@ -60,11 +60,11 @@ class Counter:
         self._previous: dict[str, tuple[int, int]] = {}
         self._previous_time = 0.0
 
-    def values(self) -> dict[str, float | None] | None:
+    def values(self, zeros: bool = True) -> dict[str, float | None] | None:
         """Value per instance from the last collection, or ``None`` if there is none.
 
         An instance whose own value is not valid, such as a rate seen for the first time, is listed with ``None``.
-        Two instances with the same name are added together.
+        Two instances with the same name are added together. Without ``zeros`` only instances with a value are listed.
         """
         result: dict[str, float | None] = {}
         get = self._pdh.PdhGetFormattedCounterArrayW
@@ -73,6 +73,8 @@ class Counter:
             return None
         read_name = ctypes.wstring_at
         for pointer, status, value in rows:
+            if not (zeros or (value and status <= 1)):
+                continue
             name = read_name(pointer)
             if status <= 1:  # valid data, or new data
                 result[name] = (result.get(name) or 0.0) + value

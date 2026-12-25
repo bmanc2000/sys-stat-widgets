@@ -145,3 +145,21 @@ def test_missing_windows_library_gives_an_empty_answer(monkeypatch, function):
 
     monkeypatch.setattr(topology.ctypes, "WinDLL", fail)
     assert function() == ()
+
+
+def test_idle_instances_can_be_left_out():
+    rows = {"idle": (0, 0.0), "busy": (0, 7.0), "new": (0xC0000BC6, 0.0)}
+    names = [pdh.ctypes.create_unicode_buffer(name) for name in rows]
+
+    class FormattedPdh:
+        def PdhGetFormattedCounterArrayW(self, _handle, _format, _size, count, buffer):
+            data = b"".join(
+                pdh._ITEM.pack(pdh.ctypes.addressof(name), *row) for name, row in zip(names, rows.values(), strict=True)
+            )
+            buffer[: len(data)] = data
+            count.value = len(rows)
+            return 0
+
+    counter = pdh.Counter(FormattedPdh(), None, "test")
+    assert counter.values() == {"idle": 0.0, "busy": 7.0, "new": None}
+    assert counter.values(zeros=False) == {"busy": 7.0}

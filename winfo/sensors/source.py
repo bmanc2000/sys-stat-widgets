@@ -68,7 +68,12 @@ class WindowsSource:
     def counters(self) -> Counters | None:
         if self._query is None or not self._query.collect():
             return None
-        values = {name: c.values() if c else None for name, c in self._counters.items() if name != "cpu"}
+        # Nearly all of the 1000 or so instances of GPU Engine are idle, and reading a name takes longer than a value.
+        values = {
+            name: c.values(zeros=name != "gpu_engines") if c else None
+            for name, c in self._counters.items()
+            if name != "cpu"
+        }
         cpu = self._counters["cpu"]
         return Counters(cpu=cpu.busy_percent() if cpu else None, **values)
 

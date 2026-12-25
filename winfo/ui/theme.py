@@ -3,7 +3,7 @@
 import math
 from functools import lru_cache
 
-from PySide6.QtGui import QColor, QFont, QFontMetricsF
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF
 
 from winfo.config import Theme
 
@@ -82,12 +82,19 @@ def text_colors(theme: Theme, name: str) -> tuple[QColor, ...]:
 def font(size: int, weight: int = 400, spacing: float = 0) -> QFont:
     """Treat the result as read-only: it is shared."""
     result = QFont()
-    result.setFamilies(_FAMILIES[weight])
+    # A family that is missing, as on Windows 10, would also make Qt open every font on the PC.
+    result.setFamilies([f for f in _FAMILIES[weight] if QFontDatabase.hasFamily(f)] or _FAMILIES[weight])
     result.setPixelSize(size)
     result.setWeight(QFont.Weight(weight))
     result.setFeature(QFont.Tag("tnum"), 1)  # digits of equal width, so numbers don't jump
     # Text lies on see-through glass, where coloured subpixels would show as fringes.
-    result.setStyleStrategy(QFont.StyleStrategy.PreferAntialias | QFont.StyleStrategy.NoSubpixelAntialias)
+    # Without NoFontMerging Qt opens every font on the PC to find stand-ins for characters these fonts lack, which none
+    # here are: 0.3 s and 50 MB.
+    result.setStyleStrategy(
+        QFont.StyleStrategy.PreferAntialias
+        | QFont.StyleStrategy.NoSubpixelAntialias
+        | QFont.StyleStrategy.NoFontMerging
+    )
     result.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     if spacing:
         result.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)
