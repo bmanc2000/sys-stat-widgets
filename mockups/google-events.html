@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>winfo calendar event mockups</title>
+<meta name="claude:search" content="Interactive mockup comparing three layouts for calendar events in a desktop gadget's three-month pop-up. Google Calendar and Outlook events are told apart by name, badge, colour and marker shape. Viewers point at days, switch which calendars are connected and change dark or light glass. Also shows the screens for connecting a Google account.">
+<style>
+:root{color-scheme:dark;--tint:#0c1c26;--ink:#fff;--dim:#ffffffb8;--trk:#ffffff2b;--edge:#ffffff2e;--mark:#ffd27a;--onmark:#1c1503;--g:#74d69a;--o:#5db2ff;--ong:#06200f;--ono:#04182b;--warn:#ffb36b}
+.light{color-scheme:light;--tint:#f4f8f9;--ink:#0d1f29;--dim:#0d1f29c4;--trk:#0d1f2926;--edge:#ffffff80;--mark:#0d1f29;--onmark:#fff;--g:#17713d;--o:#0b62b8;--ong:#fff;--ono:#fff;--warn:#9a4300}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font:14px/1.45 "Segoe UI Variable Text","Segoe UI",Inter,system-ui,sans-serif;color:var(--ink);background:#12303d;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}:focus-visible{outline:2px solid #ffd27a;outline-offset:1px}
+#wall{position:fixed;inset:0;width:100%;height:100%;z-index:-1;filter:brightness(.7)}
+main{padding:20px 24px 48px;max-width:1560px;margin:auto}
+.glass{background:color-mix(in srgb,var(--tint) 80%,transparent);-webkit-backdrop-filter:blur(24px) saturate(1.5);backdrop-filter:blur(24px) saturate(1.5);border-radius:10px;box-shadow:inset 0 0 0 1px var(--edge),0 3px 14px #04101866;color:var(--ink)}
+#ctl{position:sticky;top:12px;z-index:5;display:flex;flex-wrap:wrap;gap:10px 26px;align-items:center;padding:12px 18px;margin-bottom:22px}
+h1{font:600 20px/1.2 "Segoe UI Variable Display","Segoe UI",sans-serif;margin:0;flex:1 1 220px}
+.seg{display:flex;flex-wrap:wrap;gap:4px}.seg button,.btn{min-height:32px;border:0;box-shadow:inset 0 0 0 1px var(--edge);border-radius:6px;background:none;padding:4px 12px;cursor:pointer}
+.seg button:hover,.btn:hover{background:var(--trk)}.seg [aria-pressed=true],.btn.go{background:var(--ink);color:var(--tint)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,704px),1fr));gap:26px 24px;align-items:start}
+.wide{grid-column:1/-1}
+h2{font:600 16px/1.3 "Segoe UI Variable Display","Segoe UI",sans-serif;margin:0 0 2px;color:#fff;text-shadow:0 1px 3px #04101899}
+.why{margin:0 0 10px;max-width:70ch;color:#fff;text-shadow:0 1px 3px #041018cc}
+.scroll{overflow-x:auto;padding:2px 2px 16px}
+.fly{width:702px;padding:12px 14px;font-size:13px}.side{width:900px;display:grid;grid-template-columns:674px 1fr;gap:0 18px}
+.months{display:flex;gap:22px}.cal{width:210px;line-height:26px;text-align:center}
+.cal header{display:grid;grid-template-columns:52px 1fr 52px;height:28px;font-size:14px;margin-bottom:4px;white-space:nowrap}.cal header button{border:0;background:none;padding:0;min-width:26px;border-radius:4px;cursor:pointer}.cal header button:hover{background:var(--trk)}
+.days{display:grid;grid-template-columns:repeat(7,1fr)}.days i{font-style:normal;color:var(--dim);height:18px;line-height:18px;font-size:12px}.days i.gap{height:26px}
+.days button{position:relative;border:0;background:none;padding:0;height:26px;border-radius:4px;cursor:pointer}.days button:hover,.days .sel{background:var(--trk)}.days .now{background:var(--mark);color:var(--onmark);font-weight:700}
+.pips{position:absolute;left:0;right:0;bottom:2px;display:flex;justify-content:center;gap:2px}.pips s{width:4px;height:4px;background:var(--g);border-radius:50%}.pips .o{background:var(--o);border-radius:0}.now .pips s{background:var(--onmark)}
+.ev{margin-top:10px;padding-top:10px;border-top:1px solid var(--trk);min-height:150px}.side .ev{margin:0;padding:2px 0 0 18px;border:0;border-left:1px solid var(--trk)}
+.ev>b{display:block;font-weight:600;margin-bottom:6px}
+.src{display:flex;align-items:center;gap:8px;white-space:nowrap;font-weight:600;margin-bottom:4px}
+.badge{display:inline-grid;place-items:center;flex:none;width:18px;height:18px;border-radius:50%;background:var(--g);color:var(--ong);font:700 11px/1 "Segoe UI",sans-serif}.badge.o{background:var(--o);color:var(--ono);border-radius:4px}
+.src small{margin-left:auto;font-weight:400;font-size:12px;color:var(--dim)}.src .late{color:var(--warn)}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:26px}.cols.one{grid-template-columns:1fr}
+.row{display:grid;grid-template-columns:70px 1fr auto;gap:8px;padding:2px 6px;margin:0 -6px;border-radius:4px;color:inherit;text-decoration:none}.row:hover{background:var(--trk)}
+.row em,.none,.more{font-style:normal;color:var(--dim)}.row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.row small{color:var(--dim);font-size:12px;white-space:nowrap}
+.mix .row{grid-template-columns:18px 70px 1fr auto;align-items:center}.stack .row{grid-template-columns:62px 1fr}.stack .row small{display:none}.stack .src{margin-top:10px}
+.more{display:block;padding:2px 0;font-size:12px}
+.set{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:18px}.card{padding:14px 18px 16px}.card p{margin:4px 0 12px;color:var(--dim)}.card .src{font-size:14px}
+.card label{display:flex;align-items:center;gap:8px;min-height:28px}.card input{accent-color:var(--mark)}.foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px}.foot small{color:var(--dim);font-size:12px}
+.cap{margin:0 0 6px;color:#fff;text-shadow:0 1px 3px #041018cc}
+.note{margin:28px 0 0;color:#fff;text-shadow:0 1px 3px #041018cc}
+</style></head><body>
+<svg id="wall" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#174a63"/><stop offset=".45" stop-color="#6ba2a8"/><stop offset=".72" stop-color="#f3cd93"/></linearGradient><linearGradient id="lake" x2="0" y2="1"><stop stop-color="#e2b47c"/><stop offset="1" stop-color="#1d5265"/></linearGradient></defs><path fill="url(#sky)" d="M0 0h1600v700H0z"/><circle cx="1290" cy="330" r="92" fill="#fff0c9"/><path fill="#86adb0" d="M0 500 140 410l120 60 190-170 130 110 90-50 200 150 170-110 150 90 130-160 170 140 110-60v390H0z"/><path fill="#4f8391" d="M0 560 170 470l150 80 160-120 210 140 180-60 190 80 210-190 150 130 180-90v350H0z"/><path fill="#28586a" d="M0 610c200-70 330-10 520 0s300-60 520-20 360 20 560-50v220H0z"/><path fill="url(#lake)" d="M0 680h1600v220H0z"/><path fill="#0a222d" d="M0 900V840c300-30 500 10 800 0s500-20 800 6v54z"/></svg>
+<main><div id="ctl" class="glass"><h1>Google Calendar events in winfo</h1><div class="seg" id="who" aria-label="Connected calendars"></div><div class="seg" id="tone" aria-label="Glass"></div></div>
+<div class="opts">
+<section><h2>A. A column for each calendar</h2><p class="why">Google and Outlook each get a named list. With only one connected, its list uses the full width.</p><div class="scroll"><div class="glass fly" data-o="a"></div></div></section>
+<section><h2>B. One list in time order</h2><p class="why">The day reads from morning to evening. Every event is marked and named after its calendar.</p><div class="scroll"><div class="glass fly" data-o="b"></div></div></section>
+<section class="wide"><h2>C. The day beside the months</h2><p class="why">Room for a long day, stacked by calendar. It is shorter but 200 px wider.</p><div class="scroll"><div class="glass fly side" data-o="c"></div></div></section>
+<section class="wide"><h2>Connecting Google in settings</h2><p class="why">Sign-in happens on Google's own page in your browser. winfo asks only to read.</p><div class="set" id="set"></div></section>
+</div><p class="note">All events, names and times here are samples. Point at a day to see its events; click one to open Google Calendar or Outlook.</p></main>
+<script>{
+const $=i=>document.getElementById(i),st={who:'both',tone:'dark',m:0,day:new Date()};
+const WHO={both:'Google and Outlook',google:'Google only',outlook:'Outlook only',late:'Google offline'},NAME={g:'Google Calendar',o:'Outlook'};
+const EV={g:[[-1,'','Family visiting','Family'],[540,'9:00 AM','Farmers market','Personal'],[750,'12:30 PM','Lunch with Sam','Personal'],[960,'4:00 PM','Piano lesson','Family'],[1110,'6:30 PM','Dinner with the Riveras','Family'],[1230,'8:30 PM','Call Mom','Personal']],o:[[570,'9:30 AM','Team standup','Calendar'],[660,'11:00 AM','Budget review','Calendar'],[870,'2:30 PM','Design review','Calendar'],[990,'4:30 PM','One-on-one','Calendar']]};
+const same=(a,b)=>a.toDateString()==b.toDateString(),on=k=>k=='g'?st.who!='outlook':st.who!='google';
+function evs(d,k){if(!on(k))return[];const today=same(d,new Date()),n=d.getDate()*7+d.getMonth()*5+d.getFullYear(),we=d.getDay()%6==0;if(k=='o'){if(we&&!today)return[];return EV.o.filter((_,i)=>today?i!=1:(n>>i)&1)}return today?EV.g.filter((_,i)=>i!=1):n%4==0?[]:EV.g.filter((_,i)=>(n+i*3)%5<2)}
+const link=(k,d)=>k=='g'?'https://calendar.google.com/calendar/r/day/'+d.getFullYear()+'/'+(d.getMonth()+1)+'/'+d.getDate():'https://outlook.office.com/calendar';
+const badge=k=>'<span class="badge '+k+'" aria-hidden="true">'+(k=='g'?'G':'O')+'</span>',late=()=>st.who=='late';
+const src=k=>'<div class="src">'+badge(k)+NAME[k]+(k=='g'&&late()?'<small class="late">Offline, updated 2 hours ago</small>':'')+'</div>';
+const row=(e,k,mix)=>'<a class="row" target="_blank" rel="noopener" href="'+link(k,st.day)+'">'+(mix?badge(k):'')+'<em>'+(e[1]||'All day')+'</em><span>'+e[2]+'</span><small>'+(mix?NAME[k]:k=='g'?e[3]:'')+'</small></a>';
+const cutTo=(l,k,n)=>l.slice(0,n).map(e=>row(e,k)).join('')+(l.length>n?'<span class="more">'+(l.length-n)+' more in '+NAME[k]+'</span>':'')||'<div class="none">No events</div>';
+const kinds=()=>['g','o'].filter(on);
+const DAY={
+a:()=>'<div class="cols '+(kinds().length<2?'one':'')+'">'+kinds().map(k=>'<div>'+src(k)+cutTo(evs(st.day,k),k,4)+'</div>').join('')+'</div>',
+b:()=>{const l=kinds().flatMap(k=>evs(st.day,k).map(e=>[e,k])).sort((a,b)=>a[0][0]-b[0][0]),n=5;return '<div class="mix">'+(l.slice(0,n).map(x=>row(x[0],x[1],1)).join('')||'<div class="none">No events</div>')+(l.length>n?'<span class="more">'+(l.length-n)+' more</span>':'')+(late()?'<span class="more" style="color:var(--warn)">Google Calendar is offline, updated 2 hours ago</span>':'')+'</div>'},
+c:()=>'<div class="stack">'+kinds().map(k=>src(k).replace('Offline, updated 2 hours ago','Offline')+cutTo(evs(st.day,k),k,3)).join('')+'</div>'};
+function month(o){const t=new Date(),f=new Date(t.getFullYear(),t.getMonth()+st.m+o,1),n=new Date(f.getFullYear(),f.getMonth()+1,0).getDate(),b=(m,s,l)=>'<button data-m="'+m+'" aria-label="'+l+'">'+s+'</button>';
+ let s='<div class="cal"><header><span>'+(o<0?b(-12,'«','Back a year')+b(-1,'‹','Previous month'):'')+'</span><button data-m="0">'+f.toLocaleDateString('en-US',{month:'long',year:'numeric'})+'</button><span>'+(o>0?b(1,'›','Next month')+b(12,'»','Ahead a year'):'')+'</span></header><div class="days">'+[...'SMTWTFS'].map(c=>'<i>'+c+'</i>').join('')+'<i class="gap"></i>'.repeat(f.getDay());
+ for(let k=1;k<=n;k++){const d=new Date(f.getFullYear(),f.getMonth(),k),p=kinds().filter(q=>evs(d,q).length);s+='<button data-d="'+d.getTime()+'" class="'+(same(d,t)?'now':'')+(same(d,st.day)?' sel':'')+'">'+k+(p.length?'<span class="pips">'+p.map(q=>'<s class="'+q+'"></s>').join('')+'</span>':'')+'</button>'}return s+'</div></div>'}
+const title=()=>'<b>'+st.day.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric'})+'</b>';
+const days=()=>document.querySelectorAll('.fly').forEach(e=>e.querySelector('.ev').innerHTML=title()+DAY[e.dataset.o]());
+function draw(){document.body.className=st.tone=='light'?'light':'';document.querySelectorAll('.fly').forEach(e=>e.innerHTML='<div class="months">'+[-1,0,1].map(month).join('')+'</div><div class="ev"></div>');days();
+ for(const k of['who','tone'])$(k).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',st[k]==b.dataset.v))}
+const seg=(k,o)=>{$(k).innerHTML=Object.entries(o).map(([v,l])=>'<button data-v="'+v+'">'+l+'</button>').join('');$(k).onclick=e=>{const b=e.target.closest('button');if(b){st[k]=b.dataset.v;draw()}}};
+const card=(cap,body)=>'<div><p class="cap">'+cap+'</p><div class="glass card"><div class="src">'+badge('g')+NAME.g+'</div>'+body+'</div></div>';
+$('set').innerHTML=[card('Before connecting','<p>Show your Google events in the calendar pop-up. winfo can read them but never change them.</p><button class="btn go">Connect Google Calendar</button>'),
+card('While signing in','<p>Finish signing in on the Google page that opened in your browser.</p><button class="btn">Cancel</button>'),
+card('Connected','<p>you@example.com</p>'+['Personal','Family','Birthdays'].map((n,i)=>'<label><input type="checkbox" id="c'+i+'"'+(i<2?' checked':'')+'>'+n+'</label>').join('')+'<div class="foot"><small>Updated 3 minutes ago</small><button class="btn">Disconnect</button></div>'),
+card('When sign-in runs out','<p>Google needs you to sign in again. Events were last updated yesterday at 6:12 PM.</p><button class="btn go">Sign in again</button>')].join('');
+seg('who',WHO);seg('tone',{dark:'Dark',light:'Light'});
+const point=e=>{const b=e.target.closest('[data-d]');if(b){st.day=new Date(+b.dataset.d);days();document.querySelectorAll('[data-d]').forEach(x=>x.classList.toggle('sel',x.dataset.d==b.dataset.d))}};
+document.addEventListener('pointerover',point);document.addEventListener('focusin',point);
+document.addEventListener('click',e=>{const m=e.target.closest('[data-m]');if(m){st.m=+m.dataset.m?st.m+ +m.dataset.m:0;draw()}});
+draw();
+}</script></body></html>
