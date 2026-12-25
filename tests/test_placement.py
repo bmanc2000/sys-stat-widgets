@@ -11,6 +11,9 @@ ABOVE = Display("above", Rect(200, -1440, 2560, 1440), Rect(200, -1440, 2560, 14
 ALL = (MAIN, LEFT, ABOVE)
 
 
+NAMED = (Align.START, Align.MIDDLE, Align.END)
+
+
 @pytest.mark.parametrize("display", ALL)
 @pytest.mark.parametrize("edge", [Edge.LEFT, Edge.RIGHT, Edge.TOP, Edge.BOTTOM])
 def test_docked_strip_touches_the_middle_of_its_edge(display, edge):
@@ -59,30 +62,69 @@ def slide(*points):
 
 def test_the_way_into_a_corner_decides_the_direction():
     corner = (1915, 3)
-    assert slide((1900, 500), (1900, 40), corner) == Target(MAIN, Edge.RIGHT, Align.START)
-    assert slide((900, 10), (1880, 10), corner) == Target(MAIN, Edge.TOP, Align.END)
+    assert slide((1900, 500), (1900, 40), corner) == Target(MAIN, Edge.RIGHT)
+    assert slide((900, 10), (1880, 10), corner) == Target(MAIN, Edge.TOP)
     assert slide((1900, 500), (1000, 500), (1000, 10), corner).edge is Edge.TOP  # away from an edge, it is forgotten
-    assert slide((900, 1040), (10, 1079)) == Target(MAIN, Edge.BOTTOM, Align.START)  # over the taskbar
-    assert slide((10, 500), (10, 1079)) == Target(MAIN, Edge.LEFT, Align.END)
+    assert slide((900, 1040), (10, 1079)) == Target(MAIN, Edge.BOTTOM)  # over the taskbar
+    assert slide((10, 500), (10, 1079)) == Target(MAIN, Edge.LEFT)
     # Another display starts afresh, also where the two touch.
-    assert slide((10, 500), (-10, 500)) == Target(LEFT, Edge.RIGHT, Align.END)
-    assert slide((900, 20), (900, -20)) == Target(ABOVE, Edge.BOTTOM, Align.MIDDLE)
+    assert slide((10, 500), (-10, 500)) == Target(LEFT, Edge.RIGHT)
+    assert slide((900, 20), (900, -20)) == Target(ABOVE, Edge.BOTTOM)
+
+
+@pytest.mark.parametrize("display", ALL)
+@pytest.mark.parametrize("edge", [Edge.LEFT, Edge.RIGHT, Edge.TOP, Edge.BOTTOM])
+def test_strip_stays_where_it_is_dropped_along_its_edge(display, edge):
+    vertical = placement.is_vertical(edge)
+    size = (64, 542) if vertical else (730, 64)
+    length, work = max(size), display.work
+    begin, whole = (work.y, work.height) if vertical else (work.x, work.width)
+    room = whole - length
+    named = {Align.START: 0, Align.MIDDLE: room // 2, Align.END: room}
+    for at in range(-60, room + 60, 7):
+        target = placement.settle(Target(display, edge), length, begin + at)
+        place = placement.dock(work, edge, *size, target.align, target.along)
+        got = (place.y if vertical else place.x) - begin
+        clamped = min(max(at, 0), room)
+        near = [a for a, there in named.items() if abs(there - clamped) <= 16]
+        assert (target.align in near) if near else target.align is Align.FREE
+        assert got == (named[target.align] if near else clamped)
+
+
+def test_place_along_an_edge_means_the_same_at_another_size():
+    target = placement.settle(Target(MAIN, Edge.RIGHT), 542, (1032 - 542) / 4)
+    assert target.along == pytest.approx(0.25, abs=0.001)
+    for display, length in ((MAIN, 455), (LEFT, 542), (ABOVE, 300)):
+        place = placement.dock(display.work, Edge.RIGHT, 64, length, target.align, target.along)
+        assert place.y - display.work.y == pytest.approx((display.work.height - length) / 4, abs=1)
+    small = Rect(0, 0, 800, 400)
+    assert placement.dock(small, Edge.RIGHT, 64, 542, Align.FREE, 0.9).y == 0  # no room at all: its top is in view
+
+
+def test_strip_without_room_to_slide_has_one_place():
+    tight = Display("tight", Rect(0, 0, 800, 542), Rect(0, 0, 800, 542))
+    for begin in (-100, 0, 100):
+        assert placement.settle(Target(tight, Edge.LEFT), 542, begin).align is Align.START
 
 
 @pytest.mark.parametrize(
-    ("y", "align"), [(0, Align.START), (257, Align.START), (258, Align.MIDDLE), (774, Align.MIDDLE), (775, Align.END)]
+    ("edge", "away"), [(Edge.LEFT, (1, 0)), (Edge.RIGHT, (-1, 0)), (Edge.TOP, (0, 1)), (Edge.BOTTOM, (0, -1))]
 )
-def test_the_outer_quarters_of_an_edge_are_its_corners(y, align):
-    assert placement.snap(ALL, 1900, y, Target(MAIN, Edge.RIGHT)).align is align
+def test_pulling_a_strip_off_its_edge(edge, away):
+    dx, dy = away
+    assert placement.pulled_away(edge, 48 * dx, 48 * dy)
+    assert not placement.pulled_away(edge, 47 * dx, 47 * dy)
+    assert not placement.pulled_away(edge, -500 * dx, -500 * dy)  # against the edge
+    assert not placement.pulled_away(edge, 500 * dy, 500 * dx)  # along it
 
 
 @pytest.mark.parametrize("display", ALL)
 def test_docking_to_corners(display):
     work = display.work
-    upright = [placement.dock(work, Edge.RIGHT, 64, 542, a) for a in Align]
+    upright = [placement.dock(work, Edge.RIGHT, 64, 542, a) for a in NAMED]
     assert [r.y - work.y for r in upright] == [0, (work.height - 542) // 2, work.height - 542]
     assert {r.right for r in upright} == {work.right}
-    flat = [placement.dock(work, Edge.BOTTOM, 730, 64, a) for a in Align]
+    flat = [placement.dock(work, Edge.BOTTOM, 730, 64, a) for a in NAMED]
     assert [r.x - work.x for r in flat] == [0, (work.width - 730) // 2, work.width - 730]
     assert {r.bottom for r in flat} == {work.bottom}
 

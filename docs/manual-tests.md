@@ -17,6 +17,10 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
       beside the taskbar.
 - [ ] Sliding along the right edge into a corner keeps the strip upright; along the top edge it stays flat. The same in all
       four corners, with *Reserve space*, and at 150% scaling.
+- [ ] Dragging a docked strip slides it along its edge; it stays where it is dropped, also after a restart, another design and
+      another resolution. Near the middle and the ends it goes exactly there. Pulled well away, it comes off.
+- [ ] With *Reserve space*, sliding does not make a maximized window move or flicker.
+- [ ] Settings, *Position*: the arrow keys move the strip along its edge.
 - [ ] Dropped elsewhere it floats, and is there again after a restart.
 - [ ] Dragging with the toolbar's grip does the same.
 - [ ] Between displays with different scaling, the strip stays under the pointer and has the right size when dropped.

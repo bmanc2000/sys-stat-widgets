@@ -75,7 +75,8 @@ def test_saved_settings_round_trip():
                 design=Design.DIALS,
                 display="DEL-4321-ABC",
                 edge=Edge.FLOAT,
-                align=Align.END,
+                align=Align.FREE,
+                along=0.123,
                 x=-1200,
                 y=40,
                 layer=Layer.BEHIND,
@@ -120,6 +121,8 @@ def test_every_setting_is_written():
         "blur = 1",
         "display = 5",
         "opacity = nan",
+        "along = nan",
+        'along = "half"',
         "graph_minutes = 3",
         "graph_minutes = true",
         "opacity = true",
@@ -138,6 +141,22 @@ def test_bad_value_falls_back_to_its_default_and_is_logged(caplog, line):
 @pytest.mark.parametrize(("value", "expected"), [("0", 0.05), ("-3", 0.05), ("1", 0.9), ("0.5", 0.5)])
 def test_opacity_is_limited(value, expected):
     assert _strip(f"opacity = {value}").opacity == expected
+
+
+@pytest.mark.parametrize("name", ["start", "middle", "end"])
+def test_places_from_before_a_strip_could_slide_still_work(name):
+    settings = ConfigFile()
+    paths.config_path().write_text(f'[[strips]]\nedge = "left"\nalign = "{name}"\n', encoding="utf-8")
+    strip = settings.load().strips[0]
+    assert strip == StripConfig(edge=Edge.LEFT, align=Align(name))
+    settings.save(Config(strips=(strip,)))
+    assert load_config().strips[0] == strip
+    assert copies() == []
+
+
+@pytest.mark.parametrize(("value", "expected"), [("0", 0), ("-3", 0), ("1.5", 1), ("0.25", 0.25)])
+def test_place_along_the_edge_is_limited(value, expected):
+    assert _strip(f"along = {value}").along == expected
 
 
 def test_order_gains_missing_gadgets_and_drops_repeats():

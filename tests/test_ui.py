@@ -179,12 +179,12 @@ def test_edge_lights_up_and_dropping_docks_there(desk):
     assert desk.strip.dragging
     assert desk.strip.pos() == QPoint(1970, -10)
     assert desk.strip.guide.isVisible()
-    assert desk.strip.guide.geometry().getRect() == (1600 + (1200 - 730) // 2, 0, 730, 64)
+    assert desk.strip.guide.geometry().getRect() == (1960, 0, 730, 64)  # the same part is under the pointer
     desk.strip.release(QPointF(2000, 20))
     assert not desk.strip.guide.isVisible()
-    assert desk.saved == [StripConfig(display="second", edge=Edge.TOP)]
+    assert desk.saved == [StripConfig(display="second", edge=Edge.TOP, align=Align.FREE, along=0.76509)]
     assert desk.strip.size().toTuple() == (730, 64)
-    assert desk.strip.pos() == QPoint(1600 + (1200 - 730) // 2, 0)
+    assert desk.strip.pos() == QPoint(1960, 0)
 
 
 def test_strip_in_a_corner_grows_and_shrinks_from_there(desk):
@@ -321,12 +321,83 @@ def test_horizontal_strip_dropped_to_float_stays_under_the_pointer(desk, grabbed
     assert desk.strip.geometry().contains(pointer)
 
 
-def test_dropping_at_the_same_edge_puts_it_back(desk):
+def test_dropping_near_the_middle_goes_exactly_there(desk):
     desk.start(display="main")
     before = desk.strip.pos()
-    desk.drag(QPoint(30, 30), QPoint(1590, 600))
-    desk.strip.release(QPointF(1590, 600))
+    desk.drag(QPoint(30, 30), QPoint(1590, 200))
+    assert desk.strip.y() == 170
+    assert desk.strip.guide.y() == before.y()
+    desk.strip.release(QPointF(1590, 200))
     assert desk.strip.pos() == before
+
+
+@pytest.mark.parametrize("design", Design)
+@pytest.mark.parametrize("edge", [Edge.LEFT, Edge.RIGHT, Edge.TOP, Edge.BOTTOM])
+def test_docked_strip_slides_along_its_edge(desk, edge, design):
+    desk.displays = [Display("main", Rect(0, 0, 1600, 1100), Rect(0, 0, 1600, 1060), primary=True), SECOND]
+    desk.start(edge=edge, design=design)
+    before = desk.strip.geometry()
+    along = QPoint(0, -90) if desk.strip.vertical else QPoint(-90, 0)
+    grab = QPoint(30, 30)
+    start = before.topLeft() + grab
+    for step in (0.3, 1):  # some of the pointer's movement goes across the edge
+        across = QPoint(20, 0) if desk.strip.vertical else QPoint(0, 20)
+        desk.drag(grab, start + along * step + across)
+        assert desk.strip.pos() == before.topLeft() + along * step  # it stays at its edge
+    outline = desk.strip.guide.geometry()
+    desk.strip.release(QPointF(start + along))
+    (saved,) = desk.saved
+    assert (saved.edge, saved.align, saved.display) == (edge, Align.FREE, "")
+    assert desk.strip.geometry() == outline == before.translated(along)
+
+
+def test_sliding_past_the_end_stops_in_the_corner(desk):
+    desk.start()
+    at = desk.strip.pos() + QPoint(30, 30)
+    desk.drag(QPoint(30, 30), QPoint(at.x(), 5))
+    assert desk.strip.pos() == QPoint(1536, 0)
+    desk.strip.release(QPointF(at.x(), 5))
+    assert (desk.saved[0].edge, desk.saved[0].align) == (Edge.RIGHT, Align.START)
+
+
+def test_docked_strip_that_is_pulled_away_goes_to_another_edge(desk):
+    desk.start()
+    desk.drag(QPoint(30, 30), QPoint(1520, 200))  # not yet
+    assert desk.strip.x() == 1536
+    desk.strip.drag(QPointF(1400, 10))
+    assert desk.strip.pos() == QPoint(1370, -20)
+    desk.strip.release(QPointF(1400, 10))
+    assert (desk.saved[0].edge, desk.saved[0].align) == (Edge.TOP, Align.END)
+
+
+def test_place_along_the_edge_survives_changes(desk):
+    desk.start(align=Align.FREE, along=0.25)
+    room = 860 - 542
+    assert desk.strip.y() == round(room / 4)
+    for changes in ({"design": Design.PANELS}, {"hidden": (GadgetId.CPU,)}, {"layer": Layer.BEHIND}):
+        desk.start(align=Align.FREE, along=0.25, **changes)
+        assert desk.strip.y() == round((860 - desk.strip.height()) / 4)
+    desk.displays = [Display("main", Rect(0, 0, 1280, 720), Rect(0, 0, 1280, 700), primary=True)]
+    desk.start(align=Align.FREE, along=0.25)
+    assert desk.strip.y() == round((700 - desk.strip.height()) / 4)
+    desk.displays = [Display("main", Rect(0, 0, 800, 400), Rect(0, 0, 800, 400), primary=True)]
+    desk.strip.refit()
+    assert 0 <= desk.strip.y() <= 400 - desk.strip.height()
+
+
+@pytest.mark.parametrize("along", [0, 0.1, 0.4, 0.77, 1])
+@pytest.mark.parametrize("edge", [Edge.LEFT, Edge.RIGHT, Edge.TOP, Edge.BOTTOM])
+def test_pop_ups_of_a_strip_anywhere_along_its_edge(desk, edge, along):
+    desk.start(edge=edge, align=Align.FREE, along=along)
+    desk.controller.show_toolbar()
+    for gadget in GadgetId:
+        desk.controller.show_flyout(gadget)
+        flyout = desk.controller.flyout.geometry()
+        assert not flyout.intersects(desk.strip.geometry())
+        assert flyout.x() >= 0
+        assert flyout.y() >= 0
+        assert flyout.right() < 1600
+        assert flyout.bottom() < 860
 
 
 def test_strip_that_windows_resized_is_put_back(desk, qtbot):

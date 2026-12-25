@@ -48,6 +48,7 @@ class Align(StrEnum):
     START = "start"
     MIDDLE = "middle"
     END = "end"
+    FREE = "free"  # where ``along`` says
 
 
 class Layer(StrEnum):
@@ -81,6 +82,7 @@ class GadgetId(StrEnum):
 
 
 OPACITY_RANGE = (0.05, 0.9)  # the mockup's transparency slider, 10 to 95%
+_RANGES = {"opacity": OPACITY_RANGE, "along": (0.0, 1.0)}
 GRAPH_MINUTES = (1, 5)
 MAX_STRIPS = 8
 _TRIES = 5  # another program, such as a virus scanner, may hold the file for a moment
@@ -99,6 +101,7 @@ class StripConfig:
     display: str = ""  # hardware identity; empty means the main display
     edge: Edge = Edge.RIGHT
     align: Align = Align.MIDDLE  # along that edge
+    along: float = 0.5  # with Align.FREE: the part of the edge's free length that lies before the strip
     x: int = 0  # floating position from the display's top left corner
     y: int = 0
     layer: Layer = Layer.TOP
@@ -139,7 +142,8 @@ _HELP = {
     "design": "sliver, dials or panels",
     "display": "Which display, by hardware identity. Empty: the main display",
     "edge": "left, right, top, bottom or float",
-    "align": "Where along the edge: start (top or left), middle or end (bottom or right)",
+    "align": "Where along the edge: start (top or left), middle, end (bottom or right) or free",
+    "along": 'Used with align = "free": from 0 (top or left) to 1 (bottom or right)',
     "x": "Position when floating, from the display's top left corner",
     "layer": "top, behind or reserve (maximized windows stop beside the strip)",
     "theme": "dark or light",
@@ -381,8 +385,8 @@ def _values(
             except ValueError, TypeError, OverflowError:
                 problems.append(f"{where}{name} = {reprlib.repr(value)} is not an accepted value")
             else:
-                if name == "opacity" and values[name] != value:
-                    problems.append(f"{where}opacity = {value} is out of range; {values[name]} is used")
+                if name in _RANGES and values[name] != value:
+                    problems.append(f"{where}{name} = {value} is out of range; {values[name]} is used")
     return values
 
 
@@ -401,7 +405,8 @@ def _convert(name: str, default: object, value: object) -> object:
     if isinstance(default, float):
         if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
             raise ValueError(value)
-        return float(min(max(value, OPACITY_RANGE[0]), OPACITY_RANGE[1]))
+        lowest, highest = _RANGES[name]
+        return float(min(max(value, lowest), highest))
     if type(value) is not type(default):  # exact, so true is not taken for 1
         raise TypeError(value)
     if name == "graph_minutes" and value not in GRAPH_MINUTES:

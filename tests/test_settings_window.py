@@ -104,7 +104,7 @@ def test_place(window):
 
 def test_place_along_the_edge(window):
     def names():
-        return [window.align.buttons[a].text() for a in Align]
+        return [button.text() for button in window.align.buttons.values()]
 
     assert names() == ["Top", "Middle", "Bottom"]
     window.align.buttons[Align.END].click()
@@ -114,6 +114,24 @@ def test_place_along_the_edge(window):
     assert strip(window).align is Align.END
     window.edge.buttons[Edge.FLOAT].click()
     assert not window.align.isEnabled()
+
+
+def test_position_along_the_edge_by_keyboard(window):
+    assert window.along.value() == 50
+    QTest.keyClick(window.along, Qt.Key.Key_Right)
+    assert (strip(window).align, strip(window).along) == (Align.FREE, 0.51)
+    assert not any(b.isChecked() for b in window.align.buttons.values())
+    QTest.keyClick(window.along, Qt.Key.Key_Left)
+    assert strip(window).align is Align.MIDDLE
+    assert window.align.buttons[Align.MIDDLE].isChecked()
+    QTest.keyClick(window.along, Qt.Key.Key_Home)
+    assert strip(window).align is Align.START
+    window.set_config(Config(strips=(StripConfig(align=Align.FREE, along=0.337),)))
+    assert window.along.value() == 34
+    window.second_hand.click()
+    assert strip(window).along == 0.337  # not rounded by looking at it
+    window.align.buttons[Align.END].click()
+    assert (strip(window).align, window.along.value()) == (Align.END, 100)
 
 
 def test_display_that_is_not_connected_stays_chosen(window):

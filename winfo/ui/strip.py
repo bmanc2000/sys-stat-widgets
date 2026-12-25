@@ -85,6 +85,7 @@ class Strip(GlassWindow):
         self._pressed_at: QPointF | None = None
         self._grab = QPointF()  # pointer position within the strip when the drag began
         self._dragging = False
+        self._attached = False  # to its edge, along which it slides while it is dragged
         self._turned = 0
         self._second_click = False
         self.browsing = Browsing()
@@ -239,7 +240,9 @@ class Strip(GlassWindow):
             x, y = (self._config.x, self._config.y) if known else (work.width - fit.width - 24, 24)
             rect = placement.float_at(display, x, y, fit.width, fit.height)
         else:
-            rect = placement.dock(space or work, self._config.edge, fit.width, fit.height, self._config.align)
+            rect = placement.dock(
+                space or work, self._config.edge, fit.width, fit.height, self._config.align, self._config.along
+            )
         self._placed = QRect(rect.x, rect.y, rect.width, rect.height)
         self.setGeometry(self._placed)
         self.set_panes(self.layout_.panes, self.scale)
@@ -299,6 +302,7 @@ class Strip(GlassWindow):
 
     def press(self, pointer: QPointF) -> None:
         self._pressed_at = pointer
+        self._attached = self._config.edge is not Edge.FLOAT
         self._grab = pointer - QPointF(self.pos())
 
     def drag(self, pointer: QPointF) -> None:
@@ -311,31 +315,74 @@ class Strip(GlassWindow):
             self._dragging = True
             self._point_at(None)
             self.drag_started.emit()
-        self.drag_to(pointer, self._grab)
-        if displays := self._displays():
-            self._target = placement.snap(displays, pointer.x(), pointer.y(), self._target)
-            self.guide.mark(self._landing_place(self._target), self.backing)
+        displays = self._displays()
+        if not displays:
+            return
+        self._target = self._aim(displays, pointer)
+        if self._attached:
+            self.drag_to(self._on_edge(pointer, self._target.display.work), self._grab)
+        else:
+            self.drag_to(pointer, self._grab)
+        self.guide.mark(self._landing_place(self._target), self.backing)
 
-    def _landing_place(self, target: placement.Target) -> Rect | None:
-        """Exactly where a strip dropped now would dock, at its size there."""
+    def _aim(self, displays: tuple[Display, ...], pointer: QPointF) -> placement.Target:
+        """Where the strip would go if it were dropped now."""
+        edge = self._config.edge
+        if self._attached:
+            display = placement.display_at(displays, pointer.x(), pointer.y())
+            at_home = display == placement.find_display(displays, self._config.display)
+            moved = pointer - self._pressed_at
+            self._attached = at_home and not placement.pulled_away(edge, moved.x(), moved.y())
+        if self._attached:
+            target = placement.Target(display, edge)
+        else:
+            target = placement.snap(displays, pointer.x(), pointer.y(), self._target)
+        fit = self._landing_fit(target)
+        if fit is None:
+            return target
+        # The same part of the strip stays under the pointer, also when it turns.
+        part = self._grab.y() / self.height() if self.vertical else self._grab.x() / self.width()
+        if placement.is_vertical(target.edge):
+            return placement.settle(target, fit.height, pointer.y() - part * fit.height)
+        return placement.settle(target, fit.width, pointer.x() - part * fit.width)
+
+    def _on_edge(self, pointer: QPointF, work: Rect) -> QPointF:
+        """The pointer moved so that the strip only slides along its edge, and not past its ends."""
+        x, y = pointer.toTuple()
+        if self.vertical:
+            top = min(max(y - self._grab.y(), work.y), max(work.bottom - self.height(), work.y))
+            return QPointF(self._pressed_at.x(), top + self._grab.y())
+        left = min(max(x - self._grab.x(), work.x), max(work.right - self.width(), work.x))
+        return QPointF(left + self._grab.x(), self._pressed_at.y())
+
+    def _landing_fit(self, target: placement.Target) -> _Fit | None:
         display, edge = target.display, target.edge
         if edge is None or self._view is None:
             return None
         fit = self._landing.get((display.identity, edge))
         if fit is None:
             fit = self._landing[display.identity, edge] = self._fit(replace(self._config, edge=edge), display.work)
-        return placement.dock(display.work, edge, fit.width, fit.height, target.align)
+        return fit
+
+    def _landing_place(self, target: placement.Target) -> Rect | None:
+        """Exactly where a strip dropped now would dock, at its size there."""
+        fit = self._landing_fit(target)
+        if fit is None:
+            return None
+        return placement.dock(target.display.work, target.edge, fit.width, fit.height, target.align, target.along)
 
     def release(self, pointer: QPointF) -> None:
         """Dock at the marked edge, or float where the strip was dropped."""
-        dragged, before = self._dragging, self._target
-        self._end_drag()
         displays = self._displays()
-        if not dragged or not displays:
+        if not self._dragging or not displays:
+            self._end_drag()
             return
-        target = placement.snap(displays, pointer.x(), pointer.y(), before)
+        target, stayed = self._aim(displays, pointer), self._attached
+        self._end_drag()
         display, edge = target.display, target.edge
-        config = replace(self._config, display=display.identity, edge=edge or Edge.FLOAT, align=target.align)
+        config = replace(self._config, edge=edge or Edge.FLOAT, align=target.align, along=target.along)
+        if not stayed:  # one that only slid stays on "the main display", whichever that is
+            config = replace(config, display=display.identity)
         if edge is None:
             fit = self._fit(config, display.work)
             x, y = self.x(), self.y()
@@ -350,6 +397,7 @@ class Strip(GlassWindow):
 
     def _end_drag(self) -> None:
         self._dragging, self._pressed_at, self._target = False, None, None
+        self._attached = False
         self._landing.clear()
         self.guide.hide()
 

@@ -196,8 +196,13 @@ class SettingsWindow(QWidget):
         self.edge.chosen.connect(self._choose_edge)
         self.align = _Choices(_ALIGN_NAMES[True])
         self.align.setAccessibleName("Where along the edge")
-        self.align.chosen.connect(lambda align: self._change(align=align))
-        return _stacked(self.display, self.edge, self.align)
+        self.align.chosen.connect(lambda align: self._change(align=align, along=0.5))
+        self.along = _Slider(Qt.Orientation.Horizontal)
+        self.along.setAccessibleName("Position along the edge")
+        self.along.setRange(0, 100)
+        self.along.setPageStep(10)
+        self.along.valueChanged.connect(self._slide_along)
+        return _stacked(self.display, self.edge, self.align, _row("Position", self.along))
 
     def _layer_section(self) -> QWidget:
         self.layer = _Choices({Layer.TOP: "On top", Layer.BEHIND: "Behind windows", Layer.RESERVE: "Reserve space"})
@@ -217,18 +222,11 @@ class SettingsWindow(QWidget):
         self.transparency.valueChanged.connect(lambda v: self._change(opacity=round(1 - v / 100, 2)))
         self.blur = QCheckBox("Blur")
         self.blur.toggled.connect(lambda on: self._change(blur=on))
-        row = QWidget()
-        line = QHBoxLayout(row)
-        line.setContentsMargins(0, 0, 0, 0)
-        line.addWidget(QLabel("Transparency"))
-        line.addWidget(self.transparency, 1)
-        line.addSpacing(12)
-        line.addWidget(self.blur)
         self.blur_note = _note(
             "Windows does not show blur now. It needs Windows 11, with transparency effects turned on in "
             "Settings, Personalization, Colors."
         )
-        return _stacked(self.theme, row, self.blur_note)
+        return _stacked(self.theme, _row("Transparency", self.transparency, self.blur), self.blur_note)
 
     def _gadget_section(self) -> QWidget:
         self.gadgets = QListWidget()
@@ -274,15 +272,10 @@ class SettingsWindow(QWidget):
         self.calendar.activated.connect(
             lambda _: self._change_config(calendar=CalendarApp(self.calendar.currentData()))
         )
-        row = QWidget()
-        line = QHBoxLayout(row)
-        line.setContentsMargins(0, 0, 0, 0)
-        line.addWidget(QLabel("Open dates in"))
-        line.addWidget(self.calendar, 1)
         self.events = QCheckBox("Show events from Outlook")
         self.events.toggled.connect(lambda on: self._change_config(outlook_events=on))
         self.calendar_note = _note("")
-        return _stacked(row, self.events, self.calendar_note)
+        return _stacked(_row("Open dates in", self.calendar), self.events, self.calendar_note)
 
     def _reading_section(self) -> QWidget:
         section = QWidget()
@@ -328,6 +321,10 @@ class SettingsWindow(QWidget):
             self._change(edge=edge, display=display, x=x, y=y)
         else:
             self._change(edge=edge)
+
+    def _slide_along(self, percent: int) -> None:
+        align = {0: Align.START, 50: Align.MIDDLE, 100: Align.END}.get(percent, Align.FREE)
+        self._change(align=align, along=percent / 100 if align is Align.FREE else 0.5)
 
     def _listed_gadgets(self) -> list[tuple[GadgetId, bool]]:
         items = (self.gadgets.item(row) for row in range(self.gadgets.count()))
@@ -378,7 +375,7 @@ class SettingsWindow(QWidget):
         """Show the settings as they are, without taking that for a change by the user."""
         strip, facts = self._strip, self._facts
         inputs = (
-            *(*self.designs.values(), self.transparency, self.blur, self.second_hand),
+            *(*self.designs.values(), self.along, self.transparency, self.blur, self.second_hand),
             *(self.gadgets, self.display, self.gpu, self.network, self.calendar, self.events),
         )
         blockers = [QSignalBlocker(widget) for widget in inputs]
@@ -390,6 +387,9 @@ class SettingsWindow(QWidget):
         self.align.setEnabled(docked)
         self.align.rename(_ALIGN_NAMES[placement.is_vertical(strip.edge)])
         self.align.set_value(strip.align)
+        self.along.setEnabled(docked)
+        named = {Align.START: 0, Align.MIDDLE: 50, Align.END: 100}
+        self.along.setValue(named.get(strip.align, round(100 * strip.along)))
         self.layer.buttons[Layer.RESERVE].setEnabled(docked)
         self.layer_note.setText(
             "Reserve space: maximized windows stop beside the strip."
@@ -530,7 +530,11 @@ class _Choices(QWidget):
             self.buttons[value].setText(name)
 
     def set_value(self, value: object) -> None:
-        self.buttons[value].setChecked(True)
+        """A value without a button leaves none of them pressed."""
+        self._group.setExclusive(False)
+        for each, button in self.buttons.items():
+            button.setChecked(each == value)
+        self._group.setExclusive(True)
 
 
 class _Bar(QWidget):
@@ -555,6 +559,18 @@ def _note(text: str) -> QLabel:
     label.setWordWrap(True)
     label.setForegroundRole(QPalette.ColorRole.PlaceholderText)
     return label
+
+
+def _row(label: str, widget: QWidget, *more: QWidget) -> QWidget:
+    row = QWidget()
+    line = QHBoxLayout(row)
+    line.setContentsMargins(0, 0, 0, 0)
+    line.addWidget(QLabel(label))
+    line.addWidget(widget, 1)
+    for each in more:
+        line.addSpacing(12)
+        line.addWidget(each)
+    return row
 
 
 def _stacked(*widgets: QWidget) -> QWidget:

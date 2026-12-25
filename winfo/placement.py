@@ -15,7 +15,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
 SNAP = 44  # how near the pointer must be to an edge to dock there
-_CORNER = 0.25  # the part of an edge at each end where the strip docks to the corner
+PULL = 48  # how far the pointer must pull a docked strip away from its edge to undock it
+_ATTRACTS = 16  # how near the start, middle or end of an edge the strip must be to go exactly there
 MARGIN = 16  # room a docked strip leaves free along its edge before it starts to shrink
 MIN_SCALE = 0.75
 _TOOLBAR_GAP = 2
@@ -118,10 +119,11 @@ class Target:
     display: Display
     edge: Edge | None = None  # None: it floats
     align: Align = Align.MIDDLE
+    along: float = 0.5
 
 
 def snap(displays: Sequence[Display], x: float, y: float, before: Target | None = None) -> Target:
-    """The display under the pointer, and where the strip would dock if dropped here.
+    """The display under the pointer, and the edge the strip would dock to if dropped here.
 
     Edges are those of the work area. A pointer over the taskbar counts as being at that edge. ``before`` is the answer
     for the pointer's last place: its edge is kept while the pointer stays near it. So the way into a corner decides the
@@ -140,8 +142,30 @@ def snap(displays: Sequence[Display], x: float, y: float, before: Target | None 
         edge = before.edge if near[before.edge] < SNAP else edge
     if near[edge] >= SNAP:
         return Target(display)
-    along = (y - work.y) / work.height if is_vertical(edge) else (x - work.x) / work.width
-    return Target(display, edge, Align.START if along < _CORNER else Align.END if along > 1 - _CORNER else Align.MIDDLE)
+    return Target(display, edge)
+
+
+def pulled_away(edge: Edge, dx: float, dy: float) -> bool:
+    """Whether a docked strip leaves its edge, when the pointer has moved this far since it was pressed."""
+    return {Edge.LEFT: dx, Edge.RIGHT: -dx, Edge.TOP: dy, Edge.BOTTOM: -dy}[edge] >= PULL
+
+
+def settle(target: Target, length: int, begin: float) -> Target:
+    """Where along its edge a strip of this length stays, if its beginning is dropped at ``begin``.
+
+    Exactly there, unless that is near the start, middle or end. Kept as a part of the free length rather than in
+    pixels, so that it means the same place when the strip or the display gets another size.
+    """
+    if target.edge is None:
+        return target
+    work = target.display.work
+    room = max(work.height - length if is_vertical(target.edge) else work.width - length, 0)
+    at = min(max(begin - (work.y if is_vertical(target.edge) else work.x), 0), room)
+    named = {Align.START: 0, Align.MIDDLE: room // 2, Align.END: room}
+    nearest = min(named, key=lambda a: abs(named[a] - at))
+    if abs(named[nearest] - at) <= _ATTRACTS:
+        return replace(target, align=nearest, along=0.5)
+    return replace(target, align=Align.FREE, along=round(at / room, 5))
 
 
 def is_vertical(edge: Edge) -> bool:
@@ -161,13 +185,13 @@ def fit(length: Callable[[int], float], count: int, room: float) -> tuple[int, f
     return min(count, 1), MIN_SCALE
 
 
-def dock(work: Rect, edge: Edge, width: int, height: int, align: Align = Align.MIDDLE) -> Rect:
-    """Touching an edge, at its middle or in one of its corners."""
+def dock(work: Rect, edge: Edge, width: int, height: int, align: Align = Align.MIDDLE, along: float = 0.5) -> Rect:
+    """Touching an edge: at its middle, in one of its corners, or at any place between."""
 
-    def along(room: int) -> int:
-        return {Align.START: 0, Align.MIDDLE: room // 2, Align.END: room}[align]
+    def before(room: int) -> int:
+        return {Align.START: 0, Align.MIDDLE: room // 2, Align.END: room, Align.FREE: round(room * along)}[align]
 
-    x, y = work.x + along(work.width - width), work.y + along(work.height - height)
+    x, y = work.x + before(work.width - width), work.y + before(work.height - height)
     if edge is Edge.LEFT:
         x = work.x
     elif edge is Edge.RIGHT:

@@ -274,7 +274,7 @@ def test_strip_lies_in_the_space_it_reserves(desk, windows, edge, place):
         ([(2200, 5), (2795, 5)], Edge.TOP, Align.END),
         ([(1610, 400), (1605, 795)], Edge.LEFT, Align.END),
         ([(2200, 790), (1605, 795)], Edge.BOTTOM, Align.START),
-        ([(2200, 790)], Edge.BOTTOM, Align.MIDDLE),
+        ([(2000, 790)], Edge.BOTTOM, None),  # wherever that is for the design
     ],
 )
 def test_outline_shows_exactly_where_the_strip_lands(desk, layer, design, way, edge, align):
@@ -285,9 +285,27 @@ def test_outline_shows_exactly_where_the_strip_lands(desk, layer, design, way, e
     outline = desk.strip.guide.geometry()
     desk.strip.release(QPointF(*way[-1]))
     (saved,) = desk.saved
-    assert (saved.display, saved.edge, saved.align) == ("second", edge, align)
+    assert (saved.display, saved.edge) == ("second", edge)
+    assert align in (None, saved.align)
     assert desk.strip.geometry() == outline
     picture(desk.strip.guide)
+
+
+@pytest.mark.parametrize("edge", [Edge.LEFT, Edge.RIGHT, Edge.TOP, Edge.BOTTOM])
+def test_sliding_does_not_touch_the_reserved_space(desk, windows, edge):
+    """So that no other window is resized."""
+    desk.start(edge=edge, layer=Layer.RESERVE)
+    bars, before = dict(windows.bars), desk.strip.geometry()
+    windows.sent.clear()
+    start = before.topLeft() + QPoint(30, 30)
+    step = QPoint(0, -50) if desk.strip.vertical else QPoint(-50, 0)
+    desk.drag(QPoint(30, 30), start + step)
+    desk.strip.drag(QPointF(start + 2 * step))
+    assert windows.sent == []
+    desk.strip.release(QPointF(start + 2 * step))
+    assert desk.strip.geometry() == before.translated(2 * step)
+    assert windows.bars == bars
+    assert appbar.SET_POS not in windows.sent
 
 
 def test_layer_button_goes_round_and_gives_the_space_back(desk, windows):
@@ -324,7 +342,7 @@ def test_dragging_to_another_display_moves_the_space(desk, windows):
     desk.drag(desk.strip.rect().center(), at)
     desk.strip.release(at.toPointF())
     assert windows.bars == {5: (Edge.LEFT, Area(1600, 0, 1664, 800))}
-    assert rect(desk.strip) == (1600, 129, 64, 542)
+    assert rect(desk.strip) == (1600, 30, 64, 542)
 
 
 def test_scaled_display_reserves_physical_pixels(desk, windows):

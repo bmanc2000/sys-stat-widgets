@@ -47,8 +47,8 @@ With a uv older than 0.9, write `uv tool run uv@latest` in place of `uv` in the 
 
 ## Use
 
-- **Move:** drag the strip. Near an edge an outline shows where it will dock: at the middle, or in a corner. Slide along an
-  edge into the corner to keep that direction. Anywhere else it floats.
+- **Move:** drag the strip. It slides along its edge and stays where you drop it; pull it away to undock it. Near an edge an
+  outline shows where it will dock. Slide along an edge into the corner to keep that direction. Anywhere else it floats.
 - **Toolbar:** appears beside the strip while the pointer is on it: move, layer, settings.
 - **Details:** point at a gadget. CPU, GPU and network show graphs of the last 1 or 5 minutes.
 - **Calendar:** point at it for three months. Arrows or the wheel change the month, clicking its name returns to today, clicking
@@ -65,7 +65,8 @@ winfo runs. The log `winfo.log` is in the same folder.
 |---|---|---|
 | Design | `design` | `sliver`, `dials` or `panels` |
 | Dock to | `display`, `edge` | Which display, and `left`, `right`, `top`, `bottom` or `float`. If the display is not connected, the strip is on the main one until it is |
-| Top, Middle, Bottom (or Left, Middle, Right) | `align` | Where along the edge: `start`, `middle` or `end` |
+| Top, Middle, Bottom (or Left, Middle, Right) | `align` | Where along the edge: `start`, `middle` or `end`; `free` for any other place |
+| Position | `along` | The place along the edge with `free`, from 0 (top or left) to 1 (bottom or right) |
 | (by dragging) | `x`, `y` | Position of a floating strip, from its display's top left corner |
 | Layer | `layer` | `top`: above windows. `behind`: beneath them; the tray menu brings it back. `reserve`: maximized windows stop beside it |
 | Dark, Light | `theme` | Colours of glass and text |

@@ -217,7 +217,11 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py docs
   every multi-display arrangement can be tested, including negative coordinates and mixed scaling.
 - **Corners.** `snap` is given its own last answer and keeps that edge while the pointer is within 44 units of it, so the way
   into a corner decides the direction. The outline (`ui/guide.py`) is the rectangle that docking will use, from the same
-  functions. With *Reserve space* the band still takes the whole edge, since Windows knows no shorter one.
+  functions.
+- **Sliding.** While a drag of a docked strip is attached to its edge, only the pointer's movement along the edge counts.
+  `settle` turns the place it is dropped at into `start`, `middle`, `end` or `free` with a part from 0 to 1 of the free
+  length, and `dock` turns that into a rectangle; the outline uses both, so it can't differ from the result.
+- With *Reserve space* the band still takes the whole edge, since Windows knows no shorter one.
 - Displays are identified by manufacturer, model and serial number. Without a serial number the output is added: the
   monitor's device path from `EnumDisplayDevicesW`, because `QScreen.name()` is the same for two displays that are alike.
   The name does not depend on what else is connected. If the exact name is not there, a display of the same name at another
