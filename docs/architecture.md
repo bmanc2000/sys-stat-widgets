@@ -42,6 +42,7 @@ winfo/
     toolbar.py  flyout.py  settings.py  tray.py  theme.py
     designs/
       base.py       Design interface, shapes and their painting
+      compact_month.py  the calendar of Dials and Panels, used in the strip itself
       sliver.py  dials.py  panels.py
   service.py        timer that connects sampler to UI; settings that follow edits of the file
   cli_tools/        launcher and app
@@ -108,13 +109,16 @@ A design turns readings into a list of shapes and knows nothing about docking or
 ```python
 class Design(Protocol):
     thickness: int
-    def draw(self, gadget: GadgetId, vertical: bool, view: View) -> Drawing | None: ...  # None: nothing to show on this PC
+    def draw(self, gadget: GadgetId, vertical: bool, view: View, browsing: Browsing) -> Drawing | None: ...  # None: nothing to show on this PC
     def arrange(self, drawings: Sequence[tuple[GadgetId, Drawing]], vertical: bool) -> Layout: ...  # places, glass panes
 ```
 
 A `Drawing` is a size and boxes, lines, circles, paths and texts with colour names. Two drawings can be compared, which is
 how the strip knows what to repaint: a clock without a second hand once a minute, for example. It also lets tests check
 positions without comparing pixels.
+
+A drawing can also have spots that answer clicks: the calendars of Dials and Panels. The strip then handles the pointer
+itself, and that gadget has no flyout. `Browsing` tells the design which month is shown and what is under the pointer.
 
 Adding a design or gadget means adding one drawing function per design, with no change to the strip.
 
@@ -176,7 +180,8 @@ never replaced.
   128 threads, no GPU, two GPUs).
 - Drawing: each design's shapes on each PC shape, and every combination painted offscreen.
 - Look: `scripts/compare_mockup.py` draws app and mockup from the same readings and shows the
-  difference (needs Chrome): [Sliver](images/sliver-mockup-app-difference.png), mockup left, app right of it.
+  difference (needs Chrome): [Sliver](images/sliver-mockup-app-difference.png), [Panels](images/panels-mockup-app-difference.png)
+  and [Dials](images/dials-mockup-app-difference.png), mockup left, app right of it.
 - By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. The checklist
   is [manual-tests.md](manual-tests.md).
 - Performance: `task perf` runs the app for five minutes and reports CPU and memory against the spec.

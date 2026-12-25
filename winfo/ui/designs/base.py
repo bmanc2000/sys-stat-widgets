@@ -4,6 +4,7 @@ A design does not paint. It describes a gadget as a list of shapes, as the mocku
 them. Two lists can be compared, so the strip knows exactly which gadgets look different from a second ago.
 """
 
+import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
@@ -12,14 +13,17 @@ from PySide6.QtGui import QPainter, QPen, QPolygonF
 
 from winfo.ui import theme as themes
 from winfo.view import SECONDS, Series, View
+from winfo.win32.glass import Shape as Pane
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
+    from datetime import date, datetime
 
     from winfo.config import GadgetId, Theme
-    from winfo.win32.glass import Shape as Pane
+    from winfo.month import Month
 
 HOT = 0.9  # a load above this turns red
+PANE_GAP = 6  # between separate panes
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,6 +44,19 @@ class Circle:
     radius: float
     color: str
     line: float = 0  # thickness of the outline; 0 fills the circle
+
+
+@dataclass(frozen=True, slots=True)
+class Arc:
+    """Part of a circle with round ends. Degrees run clockwise from the top."""
+
+    x: float
+    y: float
+    radius: float
+    start: float
+    end: float
+    color: str
+    width: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +97,21 @@ class Text:
         return themes.text_width(self.lead + self.text, self.size, self.weight, self.spacing)
 
 
-type Shape = Box | Circle | Line | Path | Text
+type Shape = Arc | Box | Circle | Line | Path | Text
+
+
+@dataclass(frozen=True, slots=True)
+class Spot:
+    """A part of a month that can be clicked."""
+
+    x: float
+    y: float
+    width: float
+    height: float
+    action: int | date  # months to move, 0 for the current month, or a day to open
+
+    def contains(self, x: float, y: float) -> bool:
+        return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,15 +119,28 @@ class Drawing:
     width: float
     height: float
     shapes: tuple[Shape, ...]
+    spots: tuple[Spot, ...] = ()  # a gadget that has any answers clicks itself, so it needs no flyout
+
+
+@dataclass(frozen=True, slots=True)
+class Browsing:
+    """What the user is doing with a calendar that is used in the strip itself."""
+
+    month: Month | None = None  # None: the current one
+    hovered: bool = False
+    under_pointer: Spot | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Place:
+    """Where a gadget is, with the glass around it if it has its own pane."""
+
     gadget: GadgetId
     x: float
     y: float
     width: float
     height: float
+    inset: float = 0  # from there to the gadget's drawing
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,10 +151,13 @@ class Layout:
     panes: tuple[Pane, ...]  # the glass behind the gadgets
 
 
-class Design(Protocol):
-    thickness: int
+_NOT_BROWSING = Browsing()
 
-    def draw(self, gadget: GadgetId, vertical: bool, view: View) -> Drawing | None:
+
+class Design(Protocol):
+    thickness: int  # when upright
+
+    def draw(self, gadget: GadgetId, vertical: bool, view: View, browsing: Browsing = _NOT_BROWSING) -> Drawing | None:
         """The gadget's size and shapes, or ``None`` if this PC has nothing to show in it."""
         ...
 
@@ -131,6 +178,12 @@ def paint(p: QPainter, shapes: Sequence[Shape], theme: Theme) -> None:
                 cap = Qt.PenCapStyle.RoundCap if s.round else Qt.PenCapStyle.FlatCap
                 p.setPen(QPen(themes.color(theme, s.color, s.opacity), s.width, Qt.PenStyle.SolidLine, cap))
                 p.drawLine(QLineF(s.x1, s.y1, s.x2, s.y2))
+            case Arc():
+                p.setPen(QPen(themes.color(theme, s.color), s.width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                box = QRectF(s.x - s.radius, s.y - s.radius, 2 * s.radius, 2 * s.radius)
+                # Qt counts sixteenths of a degree, anticlockwise from the right.
+                p.drawArc(box, round((90 - s.start) * 16), round((s.start - s.end) * 16))
             case Circle():
                 _outline_or_fill(p, s.color, 1, s.line, theme)
                 p.drawEllipse(QPointF(s.x, s.y), s.radius, s.radius)
@@ -184,6 +237,57 @@ def _paint_words(p: QPainter, at: QPointF, text: str, color: str, theme: Theme) 
 
 
 # --- parts used by several gadgets ------------------------------------------------------------
+
+
+def separate_panes(
+    drawings: Sequence[tuple[GadgetId, Drawing]], vertical: bool, padding: float, radius: Callable[[GadgetId], float]
+) -> Layout:
+    """Each gadget on glass of its own, with gaps between them."""
+    at = across = 0.0
+    places = []
+    for gadget, d in drawings:
+        width, height = d.width + 2 * padding, d.height + 2 * padding
+        places.append(Place(gadget, 0 if vertical else at, at if vertical else 0, width, height, padding))
+        at += (height if vertical else width) + PANE_GAP
+        across = max(across, width if vertical else height)
+    length = max(at - PANE_GAP, 1)
+    across = max(across, 1)
+    panes = tuple(Pane(p.x, p.y, p.width, p.height, radius(p.gadget)) for p in places)
+    return Layout(*((across, length) if vertical else (length, across)), tuple(places), panes)
+
+
+def head(width: float, label: str, value: str) -> list[Shape]:
+    return [Text(0, 10, label, "dim"), Text(width, 10, value, weight=600, align="right")]
+
+
+def baseline(top: float, line: float, size: int) -> float:
+    """Where a browser puts the baseline of a line of Segoe UI: the text's height is centred in the line."""
+    # In half pixels, which is what the mockup was compared at.
+    ascent, descent = round(size * 2 * 1.079), round(size * 2 * 0.251)
+    return top + (math.floor((line * 2 - ascent - descent) / 2) + ascent) / 2
+
+
+def clock_face(now: datetime, x: float, y: float, radius: float, second_hand: bool) -> list[Shape]:
+    """A clock with its centre at ``x``, ``y``."""
+
+    def point(distance: float, degrees: float) -> tuple[float, float]:
+        angle = math.radians(degrees - 90)
+        return round(x + distance * math.cos(angle), 2), round(y + distance * math.sin(angle), 2)
+
+    shapes: list[Shape] = [Circle(x, y, radius, "edge", 1)]
+    for i in range(12):
+        quarter = i % 3 == 0
+        inner = radius - radius * (0.2 if quarter else 0.1)
+        ends = (*point(radius - 1, i * 30), *point(inner, i * 30))
+        shapes.append(Line(*ends, "ink", 2 if quarter else 1, 1 if quarter else 0.6))
+    hour = now.hour % 12 + now.minute / 60
+    hands = [(hour * 30, 0.5, radius * 0.085, "ink"), (now.minute * 6, 0.78, radius * 0.055, "ink")]
+    if second_hand:
+        hands.append((now.second * 6, 0.84, 1.2, "mark"))
+    for degrees, length, width, color in hands:
+        ends = (*point(radius * length * -0.16, degrees), *point(radius * length, degrees))
+        shapes.append(Line(*ends, color, width, round=True))
+    return [*shapes, Circle(x, y, radius * 0.06, "mark")]
 
 
 def load_color(load: float) -> str:

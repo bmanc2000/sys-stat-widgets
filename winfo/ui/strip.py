@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import replace
+from datetime import date
 from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import QPointF, QRect, Qt, Signal
@@ -10,9 +11,10 @@ from PySide6.QtWidgets import QWidget
 
 from winfo import placement
 from winfo.config import Edge, GadgetId, Layer, StripConfig
+from winfo.month import Month
 from winfo.ui import theme as themes
 from winfo.ui.designs import get_design
-from winfo.ui.designs.base import Drawing, Layout, paint
+from winfo.ui.designs.base import Browsing, Drawing, Layout, paint
 from winfo.ui.displays import current_displays
 from winfo.ui.flyout import wheel_steps
 from winfo.ui.glass import GlassWindow
@@ -34,6 +36,7 @@ class Strip(GlassWindow):
     pointed_at = Signal(object)  # a GadgetId, or None between gadgets
     left = Signal()
     clicked = Signal(object)  # a GadgetId
+    day_clicked = Signal(object)  # a date, in a calendar that is used in the strip itself
     wheel_turned = Signal(object, int)  # a GadgetId and the steps towards the user
     drag_started = Signal()
     dropped = Signal(object)  # the StripConfig with the new place
@@ -52,6 +55,7 @@ class Strip(GlassWindow):
         self._grab = QPointF()  # pointer position within the strip when the drag began
         self._dragging = False
         self._turned = 0
+        self.browsing = Browsing()
 
     # --- content ------------------------------------------------------------------------------
 
@@ -84,8 +88,42 @@ class Strip(GlassWindow):
 
     def _draw(self, view: View) -> dict[GadgetId, Drawing]:
         design = get_design(self._config.design)
-        drawings = ((g, design.draw(g, self.vertical, view)) for g in self._config.shown)
+        drawings = ((g, design.draw(g, self.vertical, view, self.browsing)) for g in self._config.shown)
         return {g: d for g, d in drawings if d is not None}
+
+    # --- a calendar that is used in the strip itself ------------------------------------------
+
+    def answers_clicks(self, gadget: GadgetId) -> bool:
+        """Whether the gadget is used in place, so that it needs no flyout."""
+        drawing = self._drawings.get(gadget)
+        return drawing is not None and bool(drawing.spots)
+
+    def turn(self, months: int) -> None:
+        """Show an earlier or later month; 0 goes back to the current one."""
+        if self._view is not None:
+            today = Month.of(self._view.now.date())
+            month = (self.browsing.month or today).move(months) if months else today
+            self._browse(replace(self.browsing, month=None if month == today else month))
+
+    def _browse(self, browsing: Browsing) -> None:
+        if browsing != self.browsing:
+            self.browsing = browsing
+            if self._view is not None:
+                self.show_view(self._view)
+
+    def _point_at(self, position: QPointF | None) -> None:
+        """Show the arrows, and mark what a click would do."""
+        gadget = None if position is None else self.gadget_at(position)
+        hovered = gadget is not None and self.answers_clicks(gadget)
+        spot = None
+        if hovered:
+            place = next(p for p in self.layout_.places if p.gadget is gadget)
+            x = position.x() / self.scale - place.x - place.inset
+            y = position.y() / self.scale - place.y - place.inset
+            spot = next((s for s in self._drawings[gadget].spots if s.contains(x, y)), None)
+        if spot != self.browsing.under_pointer:
+            self.setCursor(Qt.CursorShape.PointingHandCursor if spot else Qt.CursorShape.ArrowCursor)
+        self._browse(replace(self.browsing, hovered=hovered, under_pointer=spot))
 
     # --- place --------------------------------------------------------------------------------
 
@@ -157,6 +195,7 @@ class Strip(GlassWindow):
             if math.hypot(moved.x(), moved.y()) < DRAG_THRESHOLD:
                 return
             self._dragging = True
+            self._point_at(None)
             self.drag_started.emit()
         self.drag_to(pointer, self._grab)
         if displays := self._displays():
@@ -197,7 +236,7 @@ class Strip(GlassWindow):
             rect = self.gadget_rect(place.gadget).adjusted(-_SPILL, -_SPILL, _SPILL, _SPILL)
             if e.region().intersects(rect):
                 p.save()
-                p.translate(place.x, place.y)
+                p.translate(place.x + place.inset, place.y + place.inset)
                 paint(p, self._drawings[place.gadget].shapes, self.theme)
                 p.restore()
 
@@ -213,6 +252,7 @@ class Strip(GlassWindow):
             return
         if self._pressed_at is not None:
             self.cancel_drag()
+        self._point_at(e.position())
         self.pointed_at.emit(self.gadget_at(e.position()))
 
     @override
@@ -221,7 +261,16 @@ class Strip(GlassWindow):
             return
         dragged = self._dragging
         self.release(e.globalPosition())
-        if not dragged and (gadget := self.gadget_at(e.position())) is not None:
+        if dragged:
+            return
+        self._point_at(e.position())
+        if spot := self.browsing.under_pointer:
+            if isinstance(spot.action, date):
+                self.day_clicked.emit(spot.action)
+            else:
+                self.turn(spot.action)
+                self._point_at(e.position())  # there may be something else now
+        elif (gadget := self.gadget_at(e.position())) is not None and not self.answers_clicks(gadget):
             self.clicked.emit(gadget)
 
     @override
@@ -229,11 +278,17 @@ class Strip(GlassWindow):
         steps, self._turned = wheel_steps(self._turned, e)
         gadget = self.gadget_at(e.position())
         if steps and gadget is not None:
-            self.wheel_turned.emit(gadget, steps)
+            if self.answers_clicks(gadget):
+                self.turn(steps)
+                self._point_at(e.position())
+            else:
+                self.wheel_turned.emit(gadget, steps)
         e.accept()
 
     @override
     def leaveEvent(self, _event: QEvent) -> None:
+        if not self._dragging:
+            self._point_at(None)
         self.left.emit()
 
 

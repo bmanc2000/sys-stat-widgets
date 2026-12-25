@@ -11,16 +11,17 @@ from winfo.config import GadgetId
 from winfo.month import Month
 from winfo.ui.designs.base import (
     Box,
-    Circle,
+    Browsing,
     Drawing,
     Layout,
-    Line,
     Place,
     Shape,
     Text,
     area,
     bar,
+    clock_face,
     flow,
+    head,
     load_color,
 )
 from winfo.view import (
@@ -48,7 +49,7 @@ _WIDTH = 52
 class Sliver:
     thickness = 64
 
-    def draw(self, gadget: GadgetId, vertical: bool, view: View) -> Drawing | None:
+    def draw(self, gadget: GadgetId, vertical: bool, view: View, _browsing: Browsing = Browsing()) -> Drawing | None:
         return _GADGETS[gadget](view, vertical)
 
     def arrange(self, drawings: Sequence[tuple[GadgetId, Drawing]], vertical: bool) -> Layout:
@@ -64,36 +65,11 @@ class Sliver:
         return Layout(width, height, tuple(places), (Pane(0, 0, width, height, _RADIUS),))
 
 
-def _head(width: float, label: str, value: str) -> list[Shape]:
-    return [Text(0, 10, label, "dim"), Text(width, 10, value, weight=600, align="right")]
-
-
 # --- clock and calendar -----------------------------------------------------------------------
 
 
-def clock_face(now: datetime, center: float, radius: float, second_hand: bool) -> list[Shape]:
-    def point(distance: float, degrees: float) -> tuple[float, float]:
-        angle = math.radians(degrees - 90)
-        return round(center + distance * math.cos(angle), 2), round(center + distance * math.sin(angle), 2)
-
-    shapes: list[Shape] = [Circle(center, center, radius, "edge", 1)]
-    for i in range(12):
-        quarter = i % 3 == 0
-        inner = radius - radius * (0.2 if quarter else 0.1)
-        ends = (*point(radius - 1, i * 30), *point(inner, i * 30))
-        shapes.append(Line(*ends, "ink", 2 if quarter else 1, 1 if quarter else 0.6))
-    hour = now.hour % 12 + now.minute / 60
-    hands = [(hour * 30, 0.5, radius * 0.085, "ink"), (now.minute * 6, 0.78, radius * 0.055, "ink")]
-    if second_hand:
-        hands.append((now.second * 6, 0.84, 1.2, "mark"))
-    for degrees, length, width, color in hands:
-        ends = (*point(radius * length * -0.16, degrees), *point(radius * length, degrees))
-        shapes.append(Line(*ends, color, width, round=True))
-    return [*shapes, Circle(center, center, radius * 0.06, "mark")]
-
-
 def _clock(view: View, _vertical: bool) -> Drawing:
-    return Drawing(52, 52, tuple(clock_face(view.now, 26, 25, view.second_hand)))
+    return Drawing(52, 52, tuple(clock_face(view.now, 26, 26, 25, view.second_hand)))
 
 
 def _calendar(view: View, vertical: bool) -> Drawing:
@@ -141,7 +117,7 @@ def _cpu(view: View, vertical: bool) -> Drawing:
     groups = [(kind, marks) for kind, marks in enumerate((fast, efficient)) if marks]
     cells, size = _cpu_columns(groups) if vertical else _cpu_rows(groups)
     width, height = (_WIDTH, size) if vertical else (size, 52)
-    return Drawing(width, height, (*_head(width, "CPU", percent(view.reading.cpu)), *cells))
+    return Drawing(width, height, (*head(width, "CPU", percent(view.reading.cpu)), *cells))
 
 
 def _cpu_columns(groups: list[tuple[int, Series]]) -> tuple[list[Shape], float]:
@@ -196,9 +172,9 @@ def _cpu_rows(groups: list[tuple[int, Series]]) -> tuple[list[Shape], float]:
 def _memory(view: View, vertical: bool) -> Drawing:
     load = memory_load(view.reading)
     if vertical:
-        return Drawing(52, 22, (*_head(52, "Mem", percent(load)), *bar(0, 16, 52, 5, load)))
+        return Drawing(52, 22, (*head(52, "Mem", percent(load)), *bar(0, 16, 52, 5, load)))
     graph = area(view.series(memory_load), 0, 50, 64, 32, 1, "load")
-    return Drawing(64, 52, (*_head(64, "Memory", percent(load)), *graph))
+    return Drawing(64, 52, (*head(64, "Memory", percent(load)), *graph))
 
 
 def _gpu(view: View, vertical: bool) -> Drawing | None:
@@ -206,9 +182,9 @@ def _gpu(view: View, vertical: bool) -> Drawing | None:
         return None
     load, memory = gpu_load(view.reading), gpu_memory_load(view.reading)
     if vertical:
-        return Drawing(52, 31, (*_head(52, "GPU", percent(load)), *bar(0, 16, 52, 5, load), *bar(0, 25, 52, 3, memory)))
+        return Drawing(52, 31, (*head(52, "GPU", percent(load)), *bar(0, 16, 52, 5, load), *bar(0, 25, 52, 3, memory)))
     graph = area(view.series(gpu_load), 0, 42, 64, 26, 1, "load")
-    return Drawing(64, 52, (*_head(64, "GPU", percent(load)), *graph, *bar(0, 48, 64, 3, memory)))
+    return Drawing(64, 52, (*head(64, "GPU", percent(load)), *graph, *bar(0, 48, 64, 3, memory)))
 
 
 # --- drives and network -----------------------------------------------------------------------
@@ -237,11 +213,11 @@ def _drives(view: View, vertical: bool) -> Drawing | None:
         ]
     reads, writes = view.series(view.disk_read), view.series(view.disk_write)
     if vertical:
-        return Drawing(52, 86, (*_head(52, "Disk", speed), *shapes, *flow(reads, writes, 0, 74, 52, 11)))
+        return Drawing(52, 86, (*head(52, "Disk", speed), *shapes, *flow(reads, writes, 0, 74, 52, 11)))
     x = len(drives) * pitch + 10
     width = max(x + 56, 88)
     graph = flow(reads, writes, x, 34, width - x, 16)
-    return Drawing(width, 52, (*_head(width, "Disk", f"{speed} MB/s"), *shapes, *graph))
+    return Drawing(width, 52, (*head(width, "Disk", f"{speed} MB/s"), *shapes, *graph))
 
 
 def _network(view: View, vertical: bool) -> Drawing:

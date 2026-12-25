@@ -33,9 +33,9 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 
 ## Milestone 3: all designs and layers
 
-- [ ] 12. Panels
-- [ ] 13. Dials
-- [ ] 14. Top and bottom layouts for all three designs
+- [x] 12. Panels
+- [x] 13. Dials
+- [x] 14. Top and bottom layouts for all three designs
 - [ ] 15. On top, behind windows and reserve space
 - [ ] 16. Settings window
 - [ ] Review 3
@@ -60,3 +60,4 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 
 - One strip per PC. Settings store strips as a list, so more can be added later.
 - The mockup is the visual reference. Differences from it are defects unless recorded here.
+- Panels counts 1024 GB as 1 TB, as Explorer does; the mockup divides by 1000.

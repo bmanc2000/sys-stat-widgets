@@ -1,7 +1,5 @@
 """The pop-out beside a gadget: its numbers in words, or a month to browse. Laid out as ``#fly`` in the mockup."""
 
-import math
-from dataclasses import dataclass
 from datetime import date
 from typing import TYPE_CHECKING, override
 
@@ -10,7 +8,7 @@ from PySide6.QtGui import QPainter
 
 from winfo.month import Month
 from winfo.ui import theme as themes
-from winfo.ui.designs.base import Box, Drawing, Shape, Text, paint
+from winfo.ui.designs.base import Box, Drawing, Shape, Spot, Text, baseline, paint
 from winfo.ui.glass import GlassWindow
 from winfo.win32.glass import Shape as Pane
 
@@ -24,20 +22,6 @@ _LEFT, _TOP, _RADIUS = 14, 12, 10
 _SIZE = 13
 _LINE = _SIZE * 1.45
 _COLUMN = 30  # of a day in the month
-
-
-@dataclass(frozen=True, slots=True)
-class Spot:
-    """A part of the month that can be clicked."""
-
-    x: float
-    y: float
-    width: float
-    height: float
-    action: int | date  # months to move, 0 for the current month, or a day to open
-
-    def contains(self, x: float, y: float) -> bool:
-        return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
 
 
 class Flyout(GlassWindow):
@@ -141,22 +125,15 @@ def wheel_steps(before: int, e: QWheelEvent) -> tuple[int, int]:
 # --- layout -----------------------------------------------------------------------------------
 
 
-def _baseline(top: float, line: float, size: int) -> float:
-    """Where a browser puts the baseline of a line of Segoe UI: the text's height is centred in the line."""
-    # In half pixels, which is what the mockup was compared at.
-    ascent, descent = round(size * 2 * 1.079), round(size * 2 * 0.251)
-    return top + (math.floor((line * 2 - ascent - descent) / 2) + ascent) / 2
-
-
 def draw_details(details: Details, least_width: float = 0) -> Drawing:
     def width(text: str, weight: int = 400) -> float:
         return themes.text_width(text, _SIZE, weight)
 
-    shapes: list[Shape] = [Text(_LEFT, _baseline(_TOP, _LINE, _SIZE), details.title, size=_SIZE, weight=600)]
+    shapes: list[Shape] = [Text(_LEFT, baseline(_TOP, _LINE, _SIZE), details.title, size=_SIZE, weight=600)]
     inner = width(details.title, 600)
     y = _TOP + _LINE + 6
     if details.text:
-        shapes.append(Text(_LEFT, _baseline(y, _LINE, _SIZE), details.text, size=_SIZE))
+        shapes.append(Text(_LEFT, baseline(y, _LINE, _SIZE), details.text, size=_SIZE))
         inner = max(inner, width(details.text))
         y += _LINE
     if details.table:
@@ -166,7 +143,7 @@ def draw_details(details: Details, least_width: float = 0) -> Drawing:
             for i, column in enumerate(zip(*details.table, strict=True))
         ]
         for row, cells in enumerate(details.table):
-            base = _baseline(y + 2, _LINE, _SIZE)
+            base = baseline(y + 2, _LINE, _SIZE)
             for column, cell in enumerate(cells):
                 x, align = (_LEFT + sum(widths[: column + 1]), "right") if column else (_LEFT, "left")
                 shapes.append(Text(x, base, cell, "ink" if row else "dim", _SIZE, align=align))
@@ -177,7 +154,7 @@ def draw_details(details: Details, least_width: float = 0) -> Drawing:
         for column in details.columns:
             wide = max(width(label) + 10 + width(value) for label, value in column)
             for row, (label, value) in enumerate(column):
-                base = _baseline(y + row * (_LINE + 2), _LINE, _SIZE)
+                base = baseline(y + row * (_LINE + 2), _LINE, _SIZE)
                 shapes += [Text(x, base, label, "dim", _SIZE), Text(x + wide, base, value, size=_SIZE, align="right")]
             x += wide + 18
         inner = max(inner, x - 18 - _LEFT)
@@ -197,7 +174,7 @@ def draw_month(month: Month, today: date, under_pointer: Spot | None = None) -> 
         elif spot == under_pointer:
             shapes.append(Box(x, y, w, h, "track", 1, 4))
         color, weight = ("on_mark", 700) if marked else ("ink", 400)
-        shapes.append(Text(x + w / 2, _baseline(y + (h - 26) / 2, 26, size), text, color, size, weight, "center"))
+        shapes.append(Text(x + w / 2, baseline(y + (h - 26) / 2, 26, size), text, color, size, weight, "center"))
 
     full = 7 * _COLUMN
     title = min(themes.text_width(month.title, 14) + 4, full - 4 * 26)
@@ -208,7 +185,7 @@ def draw_month(month: Month, today: date, under_pointer: Spot | None = None) -> 
         x += width + gap
     y = _TOP + 28 + 4
     for i, letter in enumerate("SMTWTFS"):
-        base = _baseline(y, 18, 12)
+        base = baseline(y, 18, 12)
         shapes.append(Text(_LEFT + (i + 0.5) * _COLUMN, base, letter, "dim", 12, align="center"))
     y += 18
     for day in range(1, month.days + 1):

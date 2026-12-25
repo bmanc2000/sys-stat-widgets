@@ -10,11 +10,12 @@ from PySide6.QtWidgets import QApplication
 
 from tests import fake_pcs
 from tests.test_sliver import NOW, make_view
-from winfo.config import Edge, GadgetId, Layer, StripConfig, Theme
+from winfo.config import Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.month import Month
 from winfo.placement import Display, Rect
 from winfo.ui import toolbar
 from winfo.ui.controller import StripController
+from winfo.ui.designs.base import Browsing
 from winfo.ui.displays import current_displays
 
 MAIN = Display("main", Rect(0, 0, 1600, 900), Rect(0, 0, 1600, 860), primary=True)
@@ -135,11 +136,12 @@ def test_floating_strip_whose_display_is_gone_stays_reachable(desk):
     assert 0 <= desk.strip.x() <= 1600 - 64
 
 
-def test_everything_paints_in_both_directions_and_themes(desk):
+@pytest.mark.parametrize("design", Design)
+def test_everything_paints_in_both_directions_and_themes(desk, design):
     for pc in (fake_pcs.hybrid_32_threads(), fake_pcs.four_threads_no_gpu(), fake_pcs.workstation_128_threads()):
         for theme in Theme:
             for edge in (Edge.RIGHT, Edge.TOP):
-                desk.start(make_view(pc, second_hand=True), theme=theme, edge=edge)
+                desk.start(make_view(pc, second_hand=True), theme=theme, edge=edge, design=design)
                 image = QImage(desk.strip.size(), QImage.Format.Format_ARGB32)
                 image.fill(0)
                 desk.strip.render(image, QPoint(), desk.strip.rect(), desk.strip.RenderFlag(0))
@@ -382,6 +384,77 @@ def test_month_starts_again_at_today_next_time(desk, month):
     desk.controller.hide_flyout()
     desk.strip.pointed_at.emit(GadgetId.CALENDAR)
     assert month.month == Month(2026, 12)
+
+
+@pytest.fixture(params=[Design.PANELS, Design.DIALS])
+def in_place(desk, request):
+    """A design whose calendar is used in the strip itself."""
+    desk.start(design=request.param)
+    return desk.strip
+
+
+def spot_at(strip, action):
+    drawing = strip._drawings[GadgetId.CALENDAR]
+    spot = next(s for s in drawing.spots if s.action == action and isinstance(s.action, type(action)))
+    place = next(p for p in strip.layout_.places if p.gadget is GadgetId.CALENDAR)
+    x, y = place.x + place.inset + spot.x + spot.width / 2, place.y + place.inset + spot.y + spot.height / 2
+    return QPoint(round(x * strip.scale), round(y * strip.scale))
+
+
+def shown_title(strip):
+    """The first text is the month's name."""
+    return next(s.text for s in strip._drawings[GadgetId.CALENDAR].shapes if getattr(s, "text", "")[3:6] == " 20")
+
+
+def test_calendar_in_the_strip_has_no_flyout(desk, in_place):
+    hover(in_place, desk.middle(GadgetId.CPU))
+    assert desk.controller.flyout.isVisible()
+    hover(in_place, spot_at(in_place, 1))
+    assert not desk.controller.flyout.isVisible()
+    assert desk.controller.toolbar.isVisible()
+
+
+def test_calendar_in_the_strip_is_browsed_and_clicked_there(desk, in_place, qtbot):
+    before = in_place.geometry()
+    left = Qt.MouseButton.LeftButton
+    qtbot.mouseClick(in_place, left, pos=spot_at(in_place, 1))
+    assert shown_title(in_place) == "Jan 2027"
+    qtbot.mouseClick(in_place, left, pos=spot_at(in_place, date(2027, 1, 9)))
+    assert desk.opened == ["https://calendar.google.com/calendar/r/day/2027/1/9"]
+    wheel(in_place, desk.middle(GadgetId.CALENDAR), 240)
+    assert shown_title(in_place) == "Nov 2026"
+    qtbot.mouseClick(in_place, left, pos=spot_at(in_place, 0))
+    assert shown_title(in_place) == "Dec 2026"
+    assert in_place.browsing.month is None  # so that it follows the date
+    assert in_place.geometry() == before
+    assert len(desk.opened) == 1
+
+
+def test_arrows_and_mark_go_when_the_pointer_leaves(desk, in_place):
+    hover(in_place, spot_at(in_place, date(2026, 12, 9)))
+    assert in_place.browsing.hovered
+    assert in_place.browsing.under_pointer.action == date(2026, 12, 9)
+    assert in_place.cursor().shape() == Qt.CursorShape.PointingHandCursor
+    QApplication.sendEvent(in_place, QEvent(QEvent.Type.Leave))
+    assert in_place.browsing == Browsing()
+    assert in_place.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+
+def test_dragging_by_the_calendar_opens_nothing(desk, in_place, qtbot):
+    at = spot_at(in_place, date(2026, 12, 9))
+    qtbot.mousePress(in_place, Qt.MouseButton.LeftButton, pos=at)
+    hover(in_place, at + QPoint(-600, 40), Qt.MouseButton.LeftButton)
+    assert in_place.dragging
+    qtbot.mouseRelease(in_place, Qt.MouseButton.LeftButton, pos=at)
+    assert desk.opened == []
+
+
+def test_clicks_in_place_are_right_on_a_scaled_strip(desk, qtbot):
+    desk.displays = [Display("small", Rect(0, 0, 800, 640), Rect(0, 0, 800, 640), True)]
+    desk.start(design=Design.PANELS)
+    assert desk.strip.scale < 1
+    qtbot.mouseClick(desk.strip, Qt.MouseButton.LeftButton, pos=spot_at(desk.strip, date(2026, 12, 31)))
+    assert desk.opened == ["https://calendar.google.com/calendar/r/day/2026/12/31"]
 
 
 def test_hiding_hides_everything(desk, month):

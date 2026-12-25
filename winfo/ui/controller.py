@@ -60,6 +60,7 @@ class StripController(QObject):
         self.strip.pointed_at.connect(self._pointed_at)
         self.strip.left.connect(self._left)
         self.strip.clicked.connect(self._gadget_clicked)
+        self.strip.day_clicked.connect(self._open_day)
         self.strip.wheel_turned.connect(self._wheel_turned)
         self.strip.drag_started.connect(self._drag_started)
         self.strip.dropped.connect(self._change)
@@ -71,7 +72,7 @@ class StripController(QObject):
         self.toolbar.grip_released.connect(self._grip_released)
         self.flyout.entered.connect(self._flyout_timer.stop)
         self.flyout.left.connect(self._left)
-        self.flyout.day_clicked.connect(lambda day: self._open_url(month.day_url(day)))
+        self.flyout.day_clicked.connect(self._open_day)
 
     def _timer(self, delay: int, action: Callable[[], None]) -> QTimer:
         timer = QTimer(self)
@@ -137,7 +138,9 @@ class StripController(QObject):
         if gadget is None:  # between two gadgets: leave the flyout as it is
             return
         self._flyout_timer.stop()
-        if gadget is not self._gadget:
+        if self.strip.answers_clicks(gadget):
+            self.hide_flyout()
+        elif gadget is not self._gadget:
             self.show_flyout(gadget)
 
     def show_toolbar(self) -> None:
@@ -219,6 +222,9 @@ class StripController(QObject):
             self.show_toolbar()
         elif button == toolbar.SETTINGS:
             self.settings_requested.emit()
+
+    def _open_day(self, day: date) -> None:
+        self._open_url(month.day_url(day))
 
     def _gadget_clicked(self, gadget: GadgetId) -> None:
         if gadget is GadgetId.CALENDAR and self._view is not None:
