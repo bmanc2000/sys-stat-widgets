@@ -32,6 +32,7 @@ class Design(StrEnum):
     SLIVER = "sliver"
     DIALS = "dials"
     PANELS = "panels"
+    WIDE = "wide"
 
 
 class Edge(StrEnum):
@@ -71,6 +72,13 @@ class CalendarApp(StrEnum):
     OUTLOOK_WEB = "outlook_web"
 
 
+class ClaudeMeasure(StrEnum):
+    """What the chart of Claude's days shows."""
+
+    COST = "cost"
+    TOKENS = "tokens"
+
+
 class GadgetId(StrEnum):
     CLOCK = "clock"
     CALENDAR = "calendar"
@@ -79,11 +87,22 @@ class GadgetId(StrEnum):
     GPU = "gpu"
     DRIVES = "drives"
     NETWORK = "network"
+    CLAUDE_LIMITS = "claude_limits"
+    CLAUDE_USAGE = "claude_usage"
+    CLAUDE_DAYS = "claude_days"
 
 
+CLAUDE_GADGETS = (GadgetId.CLAUDE_LIMITS, GadgetId.CLAUDE_USAGE, GadgetId.CLAUDE_DAYS)  # off until they are chosen
 OPACITY_RANGE = (0.05, 0.9)  # the mockup's transparency slider, 10 to 95%
-_RANGES = {"opacity": OPACITY_RANGE, "along": (0.0, 1.0)}
+_RANGES = {
+    "opacity": OPACITY_RANGE,
+    "along": (0.0, 1.0),
+    "claude_warn": (0.0, 100.0),
+    "claude_critical": (0.0, 100.0),
+}
 GRAPH_MINUTES = (1, 5)
+CLAUDE_DAYS = (7, 30, 90)
+_CHOICES = {"graph_minutes": GRAPH_MINUTES, "claude_days": CLAUDE_DAYS}
 MAX_STRIPS = 8
 _TRIES = 5  # another program, such as a virus scanner, may hold the file for a moment
 _RETRY_S = 0.1
@@ -111,7 +130,7 @@ class StripConfig:
     second_hand: bool = False
     graph_minutes: int = 1  # how far back the graphs in the pop-ups go
     order: tuple[GadgetId, ...] = tuple(GadgetId)
-    hidden: tuple[GadgetId, ...] = ()
+    hidden: tuple[GadgetId, ...] = CLAUDE_GADGETS
 
     @property
     def shown(self) -> tuple[GadgetId, ...]:
@@ -130,6 +149,11 @@ class Config:
     drives: tuple[str, ...] = ()  # letters; empty means the first six
     calendar: CalendarApp = CalendarApp.AUTOMATIC
     outlook_events: bool = True  # only where dates open in Outlook, and classic Outlook is installed
+    claude_measure: ClaudeMeasure = ClaudeMeasure.COST
+    claude_days: int = 30
+    claude_warn: float = 60.0  # percent
+    claude_critical: float = 85.0
+    claude_backup_source: bool = True
     strips: tuple[StripConfig, ...] = (StripConfig(),)
 
 
@@ -139,7 +163,12 @@ _HELP = {
     "drives": 'Drives to show, such as ["C", "D"]. Empty: the first six',
     "calendar": "Where a clicked day opens: automatic (follows the PC's mail app), google, outlook or outlook_web",
     "outlook_events": "Show events of classic Outlook on this PC, when dates open in Outlook",
-    "design": "sliver, dials or panels",
+    "claude_measure": "What the chart of Claude's days shows: cost or tokens",
+    "claude_days": "Days in that chart: 7, 30 or 90",
+    "claude_warn": "Claude's limits turn amber at this percentage (0 to 100, at most claude_critical)",
+    "claude_critical": "Claude's limits turn red at this percentage (0 to 100)",
+    "claude_backup_source": "Ask Anthropic for the limits when Claude Code's status line has not told them lately",
+    "design": "sliver, dials, panels or wide",
     "display": "Which display, by hardware identity. Empty: the main display",
     "edge": "left, right, top, bottom or float",
     "align": "Where along the edge: start (top or left), middle, end (bottom or right) or free",
@@ -314,9 +343,14 @@ def parse_config(data: bytes) -> tuple[Config, list[str]]:
             )
         else:
             problems.append("strips is ignored: expected one or more [[strips]] sections")
+    config = Config(**values)
+    if config.claude_warn > config.claude_critical:
+        problems.append("claude_warn is above claude_critical; the usual values are used for both")
+        usual = Config()
+        config = dataclasses.replace(config, claude_warn=usual.claude_warn, claude_critical=usual.claude_critical)
     for problem in problems:
         log.warning("Settings: %s", problem)
-    return Config(**values), problems
+    return config, problems
 
 
 def _merge[S: (Config, StripConfig)](base: S, ours: S, edited: S) -> tuple[S, bool]:
@@ -388,7 +422,16 @@ def _values(
             else:
                 if name in _RANGES and values[name] != value:
                     problems.append(f"{where}{name} = {value} is out of range; {values[name]} is used")
+    if "hidden" in values:  # gadgets that are new since the file was written stay off
+        mentioned = (*_mentioned(raw.get("order")), *values["hidden"])
+        values["hidden"] += tuple(g for g in CLAUDE_GADGETS if g not in mentioned)
+    elif "order" in values:
+        values["hidden"] = tuple(g for g in CLAUDE_GADGETS if g not in _mentioned(raw["order"]))
     return values
+
+
+def _mentioned(order: object) -> tuple[object, ...]:
+    return tuple(order) if isinstance(order, list) else ()
 
 
 def _convert(name: str, default: object, value: object) -> object:
@@ -410,7 +453,7 @@ def _convert(name: str, default: object, value: object) -> object:
         return float(min(max(value, lowest), highest))
     if type(value) is not type(default):  # exact, so true is not taken for 1
         raise TypeError(value)
-    if name == "graph_minutes" and value not in GRAPH_MINUTES:
+    if name in _CHOICES and value not in _CHOICES[name]:
         raise ValueError(value)
     if isinstance(value, int) and not isinstance(value, bool) and not -(2**31) <= value < 2**31:
         raise ValueError(value)  # Windows coordinates are 32-bit

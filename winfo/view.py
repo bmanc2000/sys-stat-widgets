@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import datetime
 
+    from winfo.claude.view import ClaudeView
     from winfo.history import Trace
 
 SECONDS = 60
@@ -35,6 +36,7 @@ class View:
     drive_letters: tuple[str, ...] = ()  # empty: the first six
     second_hand: bool = False
     trace: Trace | None = None  # goes on growing, so it is only right for the newest view
+    claude: ClaudeView | None = None  # while a Claude gadget is shown
 
     @property
     def reading(self) -> Reading:

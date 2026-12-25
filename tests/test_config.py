@@ -8,8 +8,10 @@ import pytest
 from winfo import config as config_module
 from winfo import paths
 from winfo.config import (
+    CLAUDE_GADGETS,
     MAX_STRIPS,
     Align,
+    ClaudeMeasure,
     Config,
     ConfigFile,
     Design,
@@ -61,7 +63,7 @@ def test_defaults_match_the_mockup():
     assert strip.opacity == 0.62  # 38% transparency
     assert strip.blur is True
     assert strip.second_hand is False
-    assert strip.shown == tuple(GadgetId)
+    assert strip.shown == tuple(g for g in GadgetId if g not in CLAUDE_GADGETS)
 
 
 def test_saved_settings_round_trip():
@@ -456,3 +458,49 @@ def test_file_that_is_gone_or_broken_is_no_longer_unread(monkeypatch, content):
         paths.config_path().write_bytes(content)
     assert settings.reload() is None
     assert not settings.unread
+
+
+# --- Claude -----------------------------------------------------------------------------------
+
+USUAL = [g.value for g in GadgetId if g not in CLAUDE_GADGETS]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        f"order = {USUAL}",  # as winfo 0.1.0 wrote it
+        f"order = {USUAL}\nhidden = []",
+        'hidden = ["clock"]',
+        'order = ["cpu"]\nhidden = ["claude_days"]',
+    ],
+)
+def test_claude_gadgets_a_file_does_not_mention_are_off(text):
+    strip = _strip(text)
+    assert not set(strip.shown) & set(CLAUDE_GADGETS)
+    assert set(strip.order) == set(GadgetId)
+    save_config(Config(strips=(strip,)))
+    assert load_config().strips[0] == strip
+    assert copies() == []
+
+
+def test_claude_gadgets_that_were_chosen_stay():
+    strip = _strip('order = ["claude_days", "cpu"]\nhidden = ["cpu"]')
+    assert strip.shown[0] is GadgetId.CLAUDE_DAYS
+    assert GadgetId.CLAUDE_LIMITS not in strip.shown
+    assert _strip('order = ["claude_usage"]').shown[0] is GadgetId.CLAUDE_USAGE
+
+
+def test_claude_settings():
+    config = _load('claude_measure = "tokens"\nclaude_days = 90\nclaude_warn = 72.5\nclaude_critical = 200')
+    assert (config.claude_measure, config.claude_days) == (ClaudeMeasure.TOKENS, 90)
+    assert (config.claude_warn, config.claude_critical) == (72.5, 100)
+    assert _load('claude_measure = "euro"\nclaude_days = 8\nclaude_warn = true\nclaude_backup_source = 0') == Config()
+
+
+def test_limits_that_cross_get_their_usual_values(caplog):
+    config = _load("claude_warn = 90")
+    assert (config.claude_warn, config.claude_critical) == (60, 85)
+    assert "claude_warn is above" in caplog.text
+    ConfigFile().save(config)
+    assert _load("claude_warn = 90\nclaude_critical = 90").claude_warn == 90

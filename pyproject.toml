@@ -14,6 +14,10 @@ readme = "README.md"
 [project.gui-scripts]
 winfo = "winfo.cli_tools.launcher:main"
 
+[project.scripts]
+winfo-statusline = "winfo.cli_tools.statusline:main"
+winfo-claude-setup = "winfo.cli_tools.claude_setup:main"
+
 [dependency-groups]
 dev = [
     "hatchling>=1.33",
@@ -22,6 +26,7 @@ dev = [
     "pytest-cov>=7.0.0",
     "pytest-qt>=4.5.0",
     "ruff>=0.17.8",
+    "tzdata>=2026.6",
 ]
 
 [build-system]
@@ -99,3 +104,5 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
+# Logs are opened through \\?\ paths, as some are longer than 260 characters, which pathlib does not take.
+"winfo/claude/ingest.py" = ["PTH"]
