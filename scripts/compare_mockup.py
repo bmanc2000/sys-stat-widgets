@@ -22,10 +22,13 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
 from winfo.config import Design, Edge, GadgetId, StripConfig, Theme
+from winfo.history import SECONDS as LONG
+from winfo.history import Trace
 from winfo.model import Core, CoreKind, Drive, Gpu, GpuAdapter, History, Memory, Network, Reading, Topology
 from winfo.placement import Display, Rect
 from winfo.ui.controller import StripController
 from winfo.ui.designs.base import Browsing
+from winfo.ui.graphs import GADGETS as GRAPHS
 from winfo.view import View
 
 CHROME = Path("C:/Program Files/Google/Chrome/Application/chrome.exe")
@@ -44,27 +47,44 @@ def fixed_readings() -> dict:
         values = [math.sin(start + i * step) * math.sin(start * 2 + i * step * 0.37) for i in range(60)]
         return [round(low + (high - low) * (v + 1) / 2, 4) for v in values]
 
+    def long(last: list[float], low: float, high: float, step: float, start: float) -> list[float]:
+        """Five minutes that end with the last one."""
+        earlier = [round(low + (high - low) * (math.sin(start + i * step) + 1) / 2, 4) for i in range(LONG - 60)]
+        return [*earlier, *last]
+
     core = [round(0.35 + 0.3 * math.sin(i * 1.7), 3) for i in range(16)]
     core += [round(0.12 + 0.1 * math.sin(i * 2.3), 3) for i in range(16)]
     core[3], core[19] = 0.95, 0.02
     used = [(999, 661), (2000, 1757), (500, 466), (1000, 61)]
     speeds = [(3.4, 12.0), (0, 0.4), (0, 0), (41.0, 0)]
+    his = {
+        "cpu": [*wave(0.1, 0.5, 0.35, 1)[:-1], sum(core) / 32],
+        "mem": [*wave(0.35, 0.45, 0.1, 2)[:-1], 0.41],
+        "gpu": [*wave(0.05, 0.6, 0.3, 3)[:-1], 0.27],
+        "rd": [*wave(0, 90, 0.9, 4)[:-1], 44.4],
+        "wr": [*wave(0, 40, 0.7, 5)[:-1], 12.4],
+        "dn": [*wave(0, 210, 0.5, 6)[:-1], 87.3],
+        "up": [*wave(0, 60, 0.6, 7)[:-1], 4.26],
+    }
+    cores = [(core[i * 2] + core[i * 2 + 1]) / 2 for i in range(8)] + core[16:]
     return {
+        "far": {
+            "cpu": long(his["cpu"], 0.1, 0.4, 0.13, 1),
+            "gpu": long(his["gpu"], 0.1, 0.8, 0.05, 2),
+            "vram": long([*wave(0.25, 0.4, 0.06, 3)[:-1], 0.31], 0.2, 0.3, 0.03, 3),
+            "dn": long(his["dn"], 0, 330, 0.07, 4),
+            "up": long(his["up"], 0, 90, 0.11, 5),
+        },
+        "coreFar": [
+            long([*wave(0, 0.8, 0.3 + i / 40, i)[:-1], now], 0, 0.6, 0.1 + i / 100, i) for i, now in enumerate(cores)
+        ],
         "core": core,
         "mem": 0.41,
         "gpu": 0.27,
         "vram": 0.31,
         "drives": [{"n": n, "size": s, "free": f, "used": 1 - f / s, "r": r, "w": w}
                    for n, (s, f), (r, w) in zip("CDEF", used, speeds, strict=True)],
-        "his": {
-            "cpu": [*wave(0.1, 0.5, 0.35, 1)[:-1], sum(core) / 32],
-            "mem": [*wave(0.35, 0.45, 0.1, 2)[:-1], 0.41],
-            "gpu": [*wave(0.05, 0.6, 0.3, 3)[:-1], 0.27],
-            "rd": [*wave(0, 90, 0.9, 4)[:-1], 44.4],
-            "wr": [*wave(0, 40, 0.7, 5)[:-1], 12.4],
-            "dn": [*wave(0, 210, 0.5, 6)[:-1], 87.3],
-            "up": [*wave(0, 60, 0.6, 7)[:-1], 4.26],
-        },
+        "his": his,
     }  # fmt: skip
 
 
@@ -75,8 +95,13 @@ def view_of(raw: dict) -> View:
     adapter = GpuAdapter(1, "GPU", 12 * GB)
     his = raw["his"]
     readings = []
-    for i in range(60):
-        last = i == 59
+    topology = Topology(tuple(cores), (adapter,))
+    trace = Trace()
+    far = raw["far"]
+    for t in range(LONG):
+        last, i = t == LONG - 1, max(t - LONG + 60, 0)
+        both = [load for core in raw["coreFar"][:8] for load in (core[t], core[t])]
+        threads = raw["core"] if last else [*both, *(core[t] for core in raw["coreFar"][8:])]
         # Speeds of earlier samples count only as their sum, so they are all put on the first drive.
         drives = tuple(
             Drive(
@@ -90,22 +115,26 @@ def view_of(raw: dict) -> View:
         )
         readings.append(
             Reading(
-                time=float(i),
-                cpu=his["cpu"][i],
-                threads=tuple(raw["core"]),
+                time=float(t),
+                cpu=far["cpu"][t],
+                threads=tuple(threads),
                 memory=Memory(round(his["mem"][i] * 64 * GB), 64 * GB),
-                gpu=Gpu(adapter, his["gpu"][i], round(raw["vram"] * 12 * GB)),
+                gpu=Gpu(adapter, far["gpu"][t], round(far["vram"][t] * 12 * GB)),
+                gpus=(Gpu(adapter, far["gpu"][t], round(far["vram"][t] * 12 * GB)),),
                 drives=drives,
-                network=Network(his["dn"][i] * 1e6 / 8, his["up"][i] * 1e6 / 8),
+                network=Network(far["dn"][t] * 1e6 / 8, far["up"][t] * 1e6 / 8),
             )
         )
-    return View(NOW, Topology(tuple(cores), (adapter,)), History(tuple(readings)))
+        trace.add(readings[-1], topology)
+    return View(NOW, topology, History(tuple(readings[-60:])), trace=trace)
 
 
 # --- the mockup -------------------------------------------------------------------------------
 
 
-def mockup_page(raw: dict, design: Design, side: Edge, theme: Theme, flyout: GadgetId | None, hidden: bool) -> str:
+def mockup_page(
+    raw: dict, design: Design, side: Edge, theme: Theme, flyout: GadgetId | None, hidden: bool, minutes: int = 1
+) -> str:
     page = (ROOT / "mockups" / "index.html").read_text(encoding="utf-8")
 
     def swap(old: str, new: str) -> None:
@@ -125,13 +154,15 @@ def mockup_page(raw: dict, design: Design, side: Edge, theme: Theme, flyout: Gad
     swap("</style></head>", f"{style}</style></head>")
     swap("<script>{", f"<script>{clock}</script><script>{{")
     swap(
-        "for(let i=0;i<N;i++)step();",
+        "for(let i=0;i<LONG;i++)step();",
         f"{{const F={json.dumps(raw)};F.core.forEach((v,i)=>core[i]=v);Object.assign(his,F.his);"
+        "Object.assign(far,F.far);F.coreFar.forEach((a,i)=>coreFar[i]=a);"
         "mem=F.mem;gpu=F.gpu;vram=F.vram;F.drives.forEach((d,i)=>Object.assign(drv[i],d))}",
     )
     swap("design:'all',last:'sliver'", f"design:'{design}',last:'{design}'")
     swap("side:'right'", f"side:'{side}'")
     swap("tone:'dark'", f"tone:'{theme}'")
+    swap("span:60,", f"span:{60 * minutes},")
     if flyout is GadgetId.CALENDAR and design is not Design.SLIVER:
         swap("</style></head>", ".strip .nav{opacity:1!important}</style></head>")  # used in the strip itself
     elif flyout:
@@ -175,13 +206,20 @@ def photograph(page: str, folder: Path, scale: int) -> QImage:
 
 
 def app_picture(
-    background: QImage, view: View, design: Design, side: Edge, theme: Theme, flyout: GadgetId | None, scale: int
-) -> tuple[QImage, QRect]:
-    """The app's windows drawn over the background, and the part of the picture they are in."""
+    background: QImage,
+    view: View,
+    design: Design,
+    side: Edge,
+    theme: Theme,
+    flyout: GadgetId | None,
+    scale: int,
+    minutes: int = 1,
+) -> tuple[QImage, QRect, QRect]:
+    """The app's windows drawn over the background, the part of the picture they are in, and that of the pop-up."""
     whole = Rect(0, 0, WIDTH, HEIGHT)
     displays = (Display("mockup", whole, whole, True),)
     controller = StripController(lambda: displays)
-    controller.set_config(StripConfig(design=design, edge=side, theme=theme, blur=False))
+    controller.set_config(StripConfig(design=design, edge=side, theme=theme, blur=False, graph_minutes=minutes))
     controller.show_view(view)
     windows = [controller.strip]
     if flyout and controller.strip.answers_clicks(flyout):
@@ -207,8 +245,9 @@ def app_picture(
         p.drawImage(window.pos() * scale, _plain(layer))
         used |= QRect(window.pos() * scale, window.size() * scale)
     p.end()
+    at = controller.flyout.geometry()
     controller.close()
-    return picture, used
+    return picture, used, QRect(at.topLeft() * scale, at.size() * scale)
 
 
 def _plain(image: QImage) -> QImage:
@@ -231,6 +270,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("designs", nargs="*", type=Design, default=[Design.SLIVER])
     parser.add_argument("--scale", type=int, default=2, help="1 for a display at 100%%")
+    parser.add_argument("--popups", action="store_true", help="only the pop-ups, without the strip beside them")
     options = parser.parse_args()
     scale = options.scale
     app = QApplication([])
@@ -238,18 +278,21 @@ def main() -> int:
     view = view_of(raw)
     OUT.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=OUT))
-    plain = [(side, theme, None) for side in (Edge.RIGHT, Edge.BOTTOM) for theme in Theme]
-    flyouts = [(Edge.RIGHT, Theme.DARK, gadget) for gadget in GadgetId]
-    flyouts += [(Edge.RIGHT, Theme.LIGHT, GadgetId.CALENDAR), (Edge.BOTTOM, Theme.DARK, GadgetId.CALENDAR)]
+    plain = [(side, theme, None, 1) for side in (Edge.RIGHT, Edge.BOTTOM) for theme in Theme]
+    flyouts = [(Edge.RIGHT, Theme.DARK, gadget, 1) for gadget in GadgetId]
+    flyouts += [(Edge.RIGHT, Theme.LIGHT, gadget, 5) for gadget in (*GRAPHS, GadgetId.CALENDAR)]
+    flyouts += [(Edge.BOTTOM, Theme.DARK, GadgetId.CALENDAR, 1)]
+    if options.popups:
+        plain = []
     try:
         for design in options.designs:
             background = photograph(mockup_page(raw, design, Edge.RIGHT, Theme.DARK, None, hidden=True), folder, scale)
             # The flyouts are the same in every design.
-            hovered = [(Edge.RIGHT, Theme.DARK, GadgetId.CALENDAR)]
-            for side, theme, flyout in plain + (flyouts if design is Design.SLIVER else hovered):
-                theirs = photograph(mockup_page(raw, design, side, theme, flyout, hidden=False), folder, scale)
-                ours, used = app_picture(background, view, design, side, theme, flyout, scale)
-                part = used.adjusted(-40, -40, 40, 40) & ours.rect()
+            hovered = [(Edge.RIGHT, Theme.DARK, GadgetId.CALENDAR, 1)]
+            for side, theme, flyout, minutes in plain + (flyouts if design is Design.SLIVER else hovered):
+                theirs = photograph(mockup_page(raw, design, side, theme, flyout, False, minutes), folder, scale)
+                ours, used, popup = app_picture(background, view, design, side, theme, flyout, scale, minutes)
+                part = (popup if options.popups else used).adjusted(-40, -40, 40, 40) & ours.rect()
                 theirs, ours = theirs.copy(part), ours.copy(part)
                 diff, percent = difference(theirs, ours)
                 upright = part.height() > part.width()
@@ -261,7 +304,7 @@ def main() -> int:
                 for i, image in enumerate((theirs, ours, diff)):
                     p.drawImage(step * i, image)
                 p.end()
-                name = "-".join(str(x) for x in (design, side, theme, flyout) if x) + (
+                name = "-".join(str(x) for x in (design, side, theme, flyout, minutes if minutes > 1 else 0) if x) + (
                     "" if scale == 2 else f"-{scale}x"
                 )
                 sheet.save(str(OUT / f"{name}.png"))

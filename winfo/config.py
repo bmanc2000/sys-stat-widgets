@@ -72,6 +72,7 @@ class GadgetId(StrEnum):
 
 
 OPACITY_RANGE = (0.05, 0.9)  # the mockup's transparency slider, 10 to 95%
+GRAPH_MINUTES = (1, 5)
 MAX_STRIPS = 8
 _TRIES = 5  # another program, such as a virus scanner, may hold the file for a moment
 _RETRY_S = 0.1
@@ -96,6 +97,7 @@ class StripConfig:
     opacity: float = 0.62  # of the glass tint; text is always solid
     blur: bool = True
     second_hand: bool = False
+    graph_minutes: int = 1  # how far back the graphs in the pop-ups go
     order: tuple[GadgetId, ...] = tuple(GadgetId)
     hidden: tuple[GadgetId, ...] = ()
 
@@ -131,6 +133,7 @@ _HELP = {
     "opacity": f"Glass tint, from {OPACITY_RANGE[0]} (clearest) to {OPACITY_RANGE[1]}",
     "blur": "Blur what is behind the glass",
     "second_hand": "Second hand on the clock",
+    "graph_minutes": "Minutes shown by the graphs in the pop-ups: 1 or 5",
     "order": "Gadgets from first to last",
     "hidden": "Gadgets that are turned off",
 }
@@ -388,6 +391,8 @@ def _convert(name: str, default: object, value: object) -> object:
         return float(min(max(value, OPACITY_RANGE[0]), OPACITY_RANGE[1]))
     if type(value) is not type(default):  # exact, so true is not taken for 1
         raise TypeError(value)
+    if name == "graph_minutes" and value not in GRAPH_MINUTES:
+        raise ValueError(value)
     if isinstance(value, int) and not isinstance(value, bool) and not -(2**31) <= value < 2**31:
         raise ValueError(value)  # Windows coordinates are 32-bit
     return value

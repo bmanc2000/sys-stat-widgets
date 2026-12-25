@@ -7,7 +7,7 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
 - Python 3.14, uv, Taskfile, hatchling, ruff, pytest and pytest-qt, laid out like `claude-usage`.
 - PySide6-Essentials (Qt Widgets), with all gadgets drawn by `QPainter`. No web engine.
 - Windows APIs through `ctypes`. No other runtime dependency.
-- **No database.** The last 60 seconds of readings live in memory; settings are a TOML file.
+- **No database.** The last five minutes of readings live in memory; settings are a TOML file.
 - Installed with `uv tool install` by `scripts/install.ps1`, so each PC needs only uv. An old uv is left alone and only used
   to run a newer one. The script closes a running winfo with `winfo --quit`, which goes through the pipe of the
   single-instance check, so that settings are saved and reserved space is given back.
@@ -37,6 +37,7 @@ winfo/
     source.py       everything the sampler asks Windows for, behind one interface tests can replace
     sampler.py      one sample per tick -> Reading
   placement.py      pure geometry: edges, snapping, scaling, fallback display
+  history.py        five minutes of every graph, in compact arrays
   month.py          calendar arithmetic and Google Calendar links
   view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
   win32/
@@ -54,6 +55,7 @@ winfo/
     controller.py   strip, toolbar and flyout together: hover, layer, links
     displays.py     Qt's screens as placement displays
     guide.py        where a dragged strip will land
+    graphs.py  tables.py  what the flyout shows: graphs, and words
     toolbar.py  flyout.py  settings.py  tray.py  theme.py
     designs/
       base.py       Design interface, shapes and their painting
@@ -68,6 +70,12 @@ Everything outside `ui/`, `service.py` and `cli_tools/` is Qt-free, so it can be
 ## Data flow
 
 Timer -> `Sampler.sample()` -> `Reading` -> `History` -> `View` -> the strip repaints only gadgets whose drawing changed.
+
+The strip draws from `History`, whole readings of the last minute. The pop-ups' graphs come from `history.Trace`: one array
+of 300 four-byte numbers for each core, the total, every GPU and its memory, download and upload. That is 34,800 bytes on
+the current PC (24 cores, one GPU) and 160 KB for 128 cores. Adding a second takes 0.03 ms. A second without a reading is NaN,
+which the graphs leave open. Graphs are only worked out while their pop-up is open: 8 ms a second for the CPU pop-up with
+one minute, 26 ms with five.
 
 The timer is aimed at just after each full second, so the clock is right. The time comes from `GetLocalTime`, which follows
 time zone changes while the app runs. The timer stops while the strip is hidden, the PC is locked or asleep, or the

@@ -50,7 +50,7 @@ With a uv older than 0.9, write `uv tool run uv@latest` in place of `uv` in the 
 - **Move:** drag the strip. Near an edge an outline shows where it will dock: at the middle, or in a corner. Slide along an
   edge into the corner to keep that direction. Anywhere else it floats.
 - **Toolbar:** appears beside the strip while the pointer is on it: move, layer, settings.
-- **Details:** point at a gadget.
+- **Details:** point at a gadget. CPU, GPU and network show graphs of the last 1 or 5 minutes.
 - **Calendar:** arrows or the wheel change the month, clicking its name returns to today, clicking a day opens it in Google
   Calendar.
 - **Tray icon:** a click hides or shows the strip. Its menu has settings, start at login and quit.
@@ -73,6 +73,7 @@ winfo runs. The log `winfo.log` is in the same folder.
 | Blur | `blur` | Blur what is behind. Needs Windows 11 with transparency effects turned on |
 | Gadgets | `order`, `hidden` | Which are shown, and in what order |
 | Second hand on clock | `second_hand` | Off by default |
+| (1 min, 5 min in a pop-up) | `graph_minutes` | How far back its graphs go: 1 or 5 |
 | GPU | `gpu` | Which graphics card; empty: the busiest |
 | Network | `network` | Which adapter; empty: all connected physical ones together |
 | Drives | `drives` | Which drives, at most six; empty: the first six |

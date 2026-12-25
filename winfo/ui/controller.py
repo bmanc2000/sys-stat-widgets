@@ -10,7 +10,7 @@ from winfo import month, placement
 from winfo.config import Edge, GadgetId, Layer, StripConfig
 from winfo.month import Month
 from winfo.placement import Rect
-from winfo.ui import theme, toolbar
+from winfo.ui import graphs, theme, toolbar
 from winfo.ui.displays import current_displays
 from winfo.ui.flyout import Flyout
 from winfo.ui.strip import Strip
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from PySide6.QtWidgets import QWidget
 
     from winfo.placement import Display
+    from winfo.ui.designs.base import Drawing, Spot
     from winfo.view import View
     from winfo.win32.appbar import AppBar
 
@@ -78,6 +79,7 @@ class StripController(QObject):
         self.flyout.entered.connect(self._flyout_timer.stop)
         self.flyout.left.connect(self._left)
         self.flyout.day_clicked.connect(self._open_day)
+        self.flyout.minutes_chosen.connect(self._choose_minutes)
 
     def _timer(self, delay: int, action: Callable[[], None]) -> QTimer:
         timer = QTimer(self)
@@ -140,6 +142,7 @@ class StripController(QObject):
         self.strip.show_view(view)
         if self.flyout.isVisible() and self._gadget is not None:
             self._fill_flyout()
+            self._place_flyout()
         for window in (self.strip, self.toolbar, self.flyout):
             window.backing.refresh()
 
@@ -188,31 +191,49 @@ class StripController(QObject):
             return
         self.hide_flyout()
         self._gadget = gadget
+        self.flyout.room = placement.flyout_room(_rect(self.strip), display.work, self.strip.vertical)
         self._fill_flyout()
+        self._place_flyout()
+        self.flyout.show()
+
+    def _place_flyout(self) -> None:
+        """Beside its gadget. Also after its size changed, so that it never grows over the strip."""
+        display = self.strip.display()
+        place = self.strip.gadget_rect(self._gadget)
+        if display is None or place is None:
+            return
         place.translate(self.strip.pos())
         anchor = Rect(place.x(), place.y(), place.width(), place.height())
         size = self.flyout.size()
-        toolbar_rect = self._toolbar_rect(display)
-        _move(
-            self.flyout,
-            placement.place_flyout(
-                anchor, size.width(), size.height(), toolbar_rect, display.work, self.strip.vertical
-            ),
+        rect = placement.place_flyout(
+            anchor, size.width(), size.height(), self._toolbar_rect(display), display.work, self.strip.vertical
         )
-        self.flyout.show()
+        if (rect.x, rect.y) != self.flyout.pos().toTuple():
+            _move(self.flyout, rect)
 
     def _fill_flyout(self) -> None:
         if self._gadget is GadgetId.CALENDAR:
             today = self._view.now.date()
             self.flyout.show_month(self.flyout.month or Month.of(today), today)
+        elif self._gadget in graphs.GADGETS:
+            self.flyout.show_graphs(self._draw_graphs)
         else:
             self.flyout.show_details(details(self._gadget, self._view))
+
+    def _draw_graphs(self, under_pointer: Spot | None) -> Drawing:
+        return graphs.draw_graphs(self._gadget, self._view, self._config.graph_minutes, self.flyout.room, under_pointer)
+
+    def _choose_minutes(self, minutes: int) -> None:
+        config = replace(self._config, graph_minutes=minutes)
+        self.set_config(config)
+        self._fill_flyout()
+        self.config_changed.emit(config)
 
     def hide_flyout(self) -> None:
         self._flyout_timer.stop()
         self._gadget = None
         self.flyout.hide()
-        self.flyout.month = None
+        self.flyout.clear()
 
     def hide_extras(self) -> None:
         self._toolbar_timer.stop()

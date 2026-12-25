@@ -15,6 +15,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import datetime
 
+    from winfo.history import Trace
+
 SECONDS = 60
 MAX_DRIVES = 6
 MAX_THREAD_MARKS = 64
@@ -32,6 +34,7 @@ class View:
     history: History
     drive_letters: tuple[str, ...] = ()  # empty: the first six
     second_hand: bool = False
+    trace: Trace | None = None  # goes on growing, so it is only right for the newest view
 
     @property
     def reading(self) -> Reading:
@@ -137,16 +140,15 @@ def gigabytes(value: float) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Details:
-    """What the flyout says about a gadget."""
+    """What the flyout says about a gadget that has no graphs."""
 
     title: str
     text: str = ""
     table: tuple[tuple[str, ...], ...] = ()  # the first row holds the headings
-    columns: tuple[tuple[tuple[str, str], ...], ...] = ()  # columns of (label, value)
 
 
 def details(gadget: GadgetId, view: View) -> Details:
-    """For every gadget but the calendar, whose flyout is a month."""
+    """For the gadgets without graphs or months in their flyout."""
     reading = view.reading
     match gadget:
         case GadgetId.CLOCK:
@@ -154,14 +156,10 @@ def details(gadget: GadgetId, view: View) -> Details:
             time = f"{now.hour % 12 or 12}:{now.minute:02} {'AM' if now.hour < 12 else 'PM'}"
             day = f"{calendar.day_name[now.weekday()]}, {calendar.month_name[now.month]} {now.day}"
             return Details(time, day)
-        case GadgetId.CPU:
-            return Details(f"CPU {percent(reading.cpu)}", columns=_core_columns(view))
         case GadgetId.MEMORY:
             m = reading.memory
             text = f"{gigabytes(m.used)} GB used, {gigabytes(m.total - m.used)} GB free" if m else UNKNOWN
             return Details(f"Memory {percent(memory_load(reading))}", text)
-        case GadgetId.GPU:
-            return Details(f"GPU {percent(gpu_load(reading))}", _video_memory(reading))
         case GadgetId.DRIVES:
             rows = tuple(
                 (
@@ -174,36 +172,25 @@ def details(gadget: GadgetId, view: View) -> Details:
                 for d in view.drives
             )
             return Details("Drives", table=(("", "Free", "Used", "Read MB/s", "Write MB/s"), *rows))
-        case GadgetId.NETWORK:
-            rows = tuple(
-                (
-                    label,
-                    number(speed(reading)),
-                    number(max((v for v in view.series(speed) if v is not None), default=None)),
-                )
-                for label, speed in (("Download", download), ("Upload", upload))
-            )
-            return Details("Network, last minute", table=(("Mbps", "Now", "Peak"), *rows))
     raise ValueError(gadget)
 
 
-def _video_memory(reading: Reading) -> str:
+def video_memory(reading: Reading) -> tuple[str, str]:
+    """What the graph of a GPU's memory is called, and how much is used."""
     gpu = reading.gpu
+    label = "Video and shared memory" if gpu is not None and gpu.adapter.shares_memory else "Video memory"
     if gpu is None or gpu.memory_used is None:
-        return UNKNOWN
-    kind = "video and shared memory" if gpu.adapter.shares_memory else "video memory"
+        return label, UNKNOWN
     if not gpu.adapter.memory_total:
-        return f"{gigabytes(gpu.memory_used)} GB {kind}"
-    return f"{gigabytes(gpu.memory_used)} of {gigabytes(gpu.adapter.memory_total).removesuffix('.0')} GB {kind}"
+        return label, f"{gigabytes(gpu.memory_used)} GB"
+    return label, f"{gigabytes(gpu.memory_used)} of {gigabytes(gpu.adapter.memory_total).removesuffix('.0')} GB"
 
 
-def _core_columns(view: View) -> tuple[tuple[tuple[str, str], ...], ...]:
-    """Cores in columns of 8, or more on a large PC. Performance and efficiency cores never share a column."""
-    groups: dict[str, list[tuple[str, str]]] = {}
+def core_groups(topology: Topology) -> list[list[tuple[int, str]]]:
+    """Cores of one kind together, each with its place in the topology and its name."""
+    groups: dict[str, list[tuple[int, str]]] = {}
     labels = {CoreKind.PERFORMANCE: "P", CoreKind.EFFICIENCY: "E", CoreKind.UNIFORM: "Core "}
-    for core, load in zip(view.topology.cores, view.reading.core_loads(view.topology), strict=True):
+    for i, core in enumerate(topology.cores):
         group = groups.setdefault(labels[core.kind], [])
-        group.append((f"{labels[core.kind]}{len(group) + 1}", percent(load)))
-    count = len(view.topology.cores)
-    rows = 8 if count <= 40 else 16 if count <= 96 else 32
-    return tuple(tuple(group[i : i + rows]) for group in groups.values() for i in range(0, len(group), rows))
+        group.append((i, f"{labels[core.kind]}{len(group) + 1}"))
+    return list(groups.values())

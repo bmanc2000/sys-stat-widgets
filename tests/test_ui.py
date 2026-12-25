@@ -478,7 +478,7 @@ def month(desk):
 
 
 def click(qtbot, flyout, action):
-    spot = next(s for s in flyout.spots if s.action == action and isinstance(s.action, type(action)))
+    spot = next(s for s in flyout.drawing.spots if s.action == action and isinstance(s.action, type(action)))
     at = QPoint(round(spot.x + spot.width / 2), round(spot.y + spot.height / 2))
     qtbot.mouseClick(flyout, Qt.MouseButton.LeftButton, pos=at)
 
@@ -527,7 +527,7 @@ def test_clicking_a_day_opens_it(desk, qtbot, month):
 
 
 def test_double_click_in_the_flyout_opens_one_page(desk, qtbot, month):
-    spot = next(s for s in month.spots if s.action == date(2026, 12, 9))
+    spot = next(s for s in month.drawing.spots if s.action == date(2026, 12, 9))
     at = QPoint(round(spot.x + 5), round(spot.y + 5))
     qtbot.mouseClick(month, Qt.MouseButton.LeftButton, pos=at)
     qtbot.mouseDClick(month, Qt.MouseButton.LeftButton, pos=at)

@@ -24,7 +24,7 @@ calendar in as little screen width as possible, looks good, and costs almost not
 - Showing calendar events. The calendar only opens Google Calendar.
 - Temperatures and fan speeds, which generally need a driver or admin rights.
 - Syncing settings between PCs.
-- A long-term history of readings.
+- A history of readings longer than five minutes, or one that survives a restart.
 
 ## Gadgets
 
@@ -34,15 +34,19 @@ Each can be turned on or off. Order can be changed in settings.
 |---|---|---|
 | Clock | Round analog face; second hand optional, off by default | Time and full date |
 | Calendar | Current month, today highlighted | Sliver: the full month |
-| CPU | Total, and load for every thread | Load per core, performance and efficiency cores labelled |
+| CPU | Total, and load for every thread | Graph of the total and of every core, performance and efficiency cores labelled |
 | Memory | Used, and a graph where the design has room | Used and free |
-| GPU | Usage and video memory (including main memory, for a GPU that shares it) | Usage and video memory in GB |
+| GPU | Usage and video memory (including main memory, for a GPU that shares it) | Graphs of usage and video memory, and GB used |
 | Drives | Space used per drive, and read/write speed | Free, used, read and write per drive |
-| Network | Download and upload speed, last-minute graph | Current and peak speeds |
+| Network | Download and upload speed, last-minute graph | Graph of both directions, current and peak speeds |
 
 **Calendar:** arrows or the scroll wheel move by month, and Sliver's pop-out also moves by year. Clicking the month name returns to today.
 Clicking a day opens that day in Google Calendar in the default browser. In Sliver, clicking the compact month opens
 Google Calendar's month view. The highlight moves at midnight and after sleep.
+
+**Graphs in the pop-ups** show the last minute or the last five; the choice is remembered. They move while the pop-up is open.
+Time asleep, locked or hidden is a gap, never a line. With many cores the columns get longer, then the graphs smaller, and in
+the end they are left out, so that every core fits on the display.
 
 **Colours:** blue is always read or download, orange is always write or upload. A load above 90% turns red.
 

@@ -26,6 +26,7 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 
 - [ ] The toolbar appears beside the strip, and nothing in the strip moves.
 - [ ] Every gadget's flyout can be reached with the pointer, and never covers the toolbar.
+- [ ] CPU, GPU and network show moving graphs. 5 min stays chosen after a restart. After sleep or Win+L there is a gap.
 - [ ] Typing in another app goes on without interruption while hovering and clicking.
 - [ ] Pressing Win+L while dragging puts the strip back where it was.
 

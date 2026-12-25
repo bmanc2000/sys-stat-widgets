@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
 
 from winfo.config import Config, ConfigFile
+from winfo.history import Trace
 from winfo.model import History, Reading
 from winfo.view import View
 from winfo.win32.localtime import local_now
@@ -40,6 +41,7 @@ class SamplerService(QObject):
         self._now = now
         self._config = Config()
         self._history = History()
+        self._trace = Trace()
         self._failed = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -72,7 +74,9 @@ class SamplerService(QObject):
     def _tick(self) -> None:
         # Started first, so that an error further on can't stop the clock.
         self._timer.start(_until_next_second(self._now()))
-        self._history = self._history.add(self._sample())
+        reading = self._sample()
+        self._history = self._history.add(reading)
+        self._trace.add(reading, self._sampler.topology)
         self.updated.emit(
             View(
                 now=self._now(),
@@ -80,6 +84,7 @@ class SamplerService(QObject):
                 history=self._history,
                 drive_letters=self._config.drives,
                 second_hand=self._config.strips[0].second_hand,
+                trace=self._trace,
             )
         )
 

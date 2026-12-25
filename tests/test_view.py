@@ -6,7 +6,7 @@ from tests import fake_pcs
 from tests.fake_pcs import GB
 from winfo import month, view
 from winfo.config import GadgetId
-from winfo.model import Drive, Gpu, History, Memory, Network, Reading, Topology
+from winfo.model import Drive, Gpu, History, Memory, Reading, Topology
 from winfo.month import Month
 from winfo.view import UNKNOWN, View, details
 
@@ -106,15 +106,11 @@ def test_clock_details(hour, text):
 
 
 def test_cores_are_labelled_by_type():
-    hybrid = view_of(fake_pcs.hybrid_32_threads(), Reading(time=1, cpu=0.5, threads=(0.5,) * 32))
-    d = details(GadgetId.CPU, hybrid)
-    assert d.title == "CPU 50%"
-    assert [len(c) for c in d.columns] == [8, 8, 8]
-    assert [c[0] for c in d.columns] == [("P1", "50%"), ("E1", "50%"), ("E9", "50%")]
-    alike = details(GadgetId.CPU, view_of(fake_pcs.four_threads_no_gpu(), Reading(time=1)))
-    assert alike.columns == ((("Core 1", UNKNOWN), ("Core 2", UNKNOWN)),)
-    large = details(GadgetId.CPU, view_of(fake_pcs.workstation_128_threads(), Reading(time=1)))
-    assert [len(c) for c in large.columns] == [16] * 4
+    hybrid = view.core_groups(view_of(fake_pcs.hybrid_32_threads()).topology)
+    assert [len(group) for group in hybrid] == [8, 16]
+    assert (hybrid[0][0], hybrid[1][0], hybrid[1][-1]) == ((0, "P1"), (8, "E1"), (23, "E16"))
+    alike = view.core_groups(view_of(fake_pcs.four_threads_no_gpu()).topology)
+    assert alike == [[(0, "Core 1"), (1, "Core 2")]]
 
 
 def test_memory_and_video_memory_details():
@@ -122,15 +118,14 @@ def test_memory_and_video_memory_details():
     r = Reading(time=1, memory=Memory(16 * GB, 64 * GB), gpu=Gpu(fake_pcs.DEDICATED, 0.27, round(3.72 * GB)))
     v = view_of(pc, r)
     assert details(GadgetId.MEMORY, v).text == "16.0 GB used, 48.0 GB free"
-    assert details(GadgetId.GPU, v).text == "3.7 of 12 GB video memory"
+    assert view.video_memory(r) == ("Video memory", "3.7 of 12 GB")
     shared = view_of(pc, Reading(time=1, gpu=Gpu(fake_pcs.INTEGRATED, 0.1, 2 * GB)))
-    assert details(GadgetId.GPU, shared).text == "2.0 of 16.1 GB video and shared memory"
+    assert view.video_memory(shared.reading) == ("Video and shared memory", "2.0 of 16.1 GB")
+    assert view.video_memory(Reading(time=1)) == ("Video memory", UNKNOWN)
     assert details(GadgetId.MEMORY, shared).text == UNKNOWN
 
 
-def test_drive_and_network_details():
+def test_drive_details():
     drives = (Drive("C", 1000 * GB, 661 * GB, 3.4 * MB, None),)
-    readings = [Reading(time=float(t), network=Network(n * 125_000, 0), drives=drives) for t, n in enumerate((80, 12))]
-    v = view_of(fake_pcs.four_threads_no_gpu(), *readings)
+    v = view_of(fake_pcs.four_threads_no_gpu(), Reading(time=1, drives=drives))
     assert details(GadgetId.DRIVES, v).table[1] == ("C", "661 GB", "34%", "3.4", UNKNOWN)
-    assert details(GadgetId.NETWORK, v).table[1:] == (("Download", "12", "80"), ("Upload", "0", "0"))

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 HOT = 0.9  # a load above this turns red
 PANE_GAP = 6  # between separate panes
+_GRAPH_LINE, _GRAPH_FILLING = 1.25, 0.22
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +81,15 @@ class Path:
 
 
 @dataclass(frozen=True, slots=True)
+class Graph:
+    """One unbroken stretch of a graph: a line, and a fainter filling down (or up) to ``base``."""
+
+    points: tuple[tuple[float, float], ...]
+    base: float
+    color: str
+
+
+@dataclass(frozen=True, slots=True)
 class Text:
     x: float
     y: float  # of the baseline
@@ -97,18 +107,25 @@ class Text:
         return themes.text_width(self.lead + self.text, self.size, self.weight, self.spacing)
 
 
-type Shape = Arc | Box | Circle | Line | Path | Text
+type Shape = Arc | Box | Circle | Graph | Line | Path | Text
+
+
+@dataclass(frozen=True, slots=True)
+class Span:
+    """The action that sets how many minutes the graphs show."""
+
+    minutes: int
 
 
 @dataclass(frozen=True, slots=True)
 class Spot:
-    """A part of a month that can be clicked."""
+    """A part of a drawing that can be clicked."""
 
     x: float
     y: float
     width: float
     height: float
-    action: int | date  # months to move, 0 for the current month, or a day to open
+    action: int | date | Span  # months to move, 0 for the current month; or a day to open
 
     def contains(self, x: float, y: float) -> bool:
         return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
@@ -187,6 +204,13 @@ def paint(p: QPainter, shapes: Sequence[Shape], theme: Theme) -> None:
             case Circle():
                 _outline_or_fill(p, s.color, 1, s.line, theme)
                 p.drawEllipse(QPointF(s.x, s.y), s.radius, s.radius)
+            case Graph():
+                points = [QPointF(x, y) for x, y in s.points]
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(themes.color(theme, s.color, _GRAPH_FILLING))
+                p.drawPolygon([QPointF(points[0].x(), s.base), *points, QPointF(points[-1].x(), s.base)])
+                _outline_or_fill(p, s.color, 1, _GRAPH_LINE, theme)
+                p.drawPolyline(points)
             case Path():
                 _outline_or_fill(p, s.color, s.opacity, s.line, theme)
                 points = QPolygonF([QPointF(x, y) for x, y in s.points])

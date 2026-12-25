@@ -204,6 +204,15 @@ def place_toolbar(strip: Rect, width: int, height: int, work: Rect, vertical: bo
     return keep_inside(Rect(strip.x + _TOOLBAR_INSET, y, width, height), work)
 
 
+def flyout_room(strip: Rect, work: Rect, vertical: bool) -> tuple[int, int]:
+    """The largest width and height of a flyout that covers neither the strip nor its toolbar."""
+    whole = work.width - 2 * _FLYOUT_MARGIN, work.height - 2 * _FLYOUT_MARGIN
+    taken = _FLYOUT_GAP_PAST_TOOLBAR + _FLYOUT_MARGIN
+    if vertical:
+        return max(strip.x - work.x, work.right - strip.right) - taken, whole[1]
+    return whole[0], max(strip.y - work.y, work.bottom - strip.bottom) - taken
+
+
 def place_flyout(gadget: Rect, width: int, height: int, toolbar: Rect, work: Rect, vertical: bool) -> Rect:
     """Beside the gadget, further away where it would otherwise cover the toolbar."""
 
