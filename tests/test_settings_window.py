@@ -8,7 +8,7 @@ from PySide6.QtCore import QModelIndex, QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScrollArea
 
-from winfo.calendars import GoogleStatus, Link, MailApp, Outlooks
+from winfo.calendars import GoogleStatus, Link, LinkState, LinkStatus, MailApp, Outlooks
 from winfo.config import Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.google import Calendar
 from winfo.placement import Display, Rect
@@ -336,3 +336,39 @@ def test_google_card(window):
     card.main.click()
     assert asked == ["file_wanted", "steps_wanted", "sign_in", "canceled", ("b", True), "disconnected", "sign_in"]
     assert window.saved == []  # nothing of it is in the settings file
+
+
+def test_link_card(window):
+    card, asked = window.link, []
+    card.added.connect(asked.append)
+    card.canceled.connect(lambda: asked.append("canceled"))
+    card.removed.connect(lambda: asked.append("removed"))
+
+    def show(state, **more):
+        window.set_facts(replace(FACTS, outlooks=classic, link=LinkStatus(state, **more)))
+        return [b.text() for b in (card.add_button, card.cancel_button, card.remove_button) if not b.isHidden()]
+
+    classic = Outlooks(classic=True, mail_app=MailApp.CLASSIC_OUTLOOK)
+    assert show(LinkState.NONE) == ["Add"]
+    assert window.events.isEnabled()
+    card.field.setText("https://example.com/secret")
+    card.add_button.click()
+    QTest.keyClick(card.field, Qt.Key.Key_Return)
+    assert show(LinkState.CHECKING) == ["Cancel"]
+    assert not card.field.isEnabled()
+    card.cancel_button.click()
+    assert show(LinkState.NONE, problem="Oh") == ["Add"]
+    assert (card.problem.text(), card.field.text()) == ("Oh", "https://example.com/secret")  # to be corrected
+    updated = datetime.now() - timedelta(minutes=3, seconds=5)  # noqa: DTZ005
+    assert show(LinkState.CONNECTED, name="<b>Work</b>", updated=updated) == ["Remove"]
+    assert (card.text.text(), card.updated.text()) == ("<b>Work</b>", "Updated 3 minutes ago")
+    assert not window.events.isEnabled()  # so that nothing shows twice
+    assert "calendar link" in window.calendar_note.text()
+    card.remove_button.click()
+    show(LinkState.NONE)
+    assert not card.field.isHidden()
+    assert card.field.text() == ""
+    card.field.undo()
+    assert card.field.text() == ""  # nor can it be brought back
+    assert asked == ["https://example.com/secret"] * 2 + ["canceled", "removed"]
+    assert window.saved == []

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QPushButton,
     QScrollArea,
@@ -106,6 +107,10 @@ def _style_sheet(look: Look) -> str:
         QPushButton:hover {{ background: {track}; }}
         QPushButton:checked, QPushButton[main="true"] {{ color: {on_chosen}; background: {chosen}; }}
         QPushButton:disabled {{ color: {faint}; background: transparent; }}
+        QLineEdit {{ color: {ink}; background: transparent; border: 1px solid {edge}; border-radius: 6px;
+            min-height: 30px; padding: 0 10px; placeholder-text-color: {dim};
+            selection-color: {on_chosen}; selection-background-color: {chosen}; }}
+        QLineEdit:disabled {{ color: {faint}; }}
         QListWidget {{ color: {ink}; background: transparent; border: 1px solid {edge}; border-radius: 6px;
             padding: 3px; outline: 0; }}
         QSlider {{ min-height: 24px; background: transparent; }}
@@ -475,6 +480,16 @@ class Button(QPushButton):
         super().__init__(text)
         self.setFont(themes.font(FONT_SIZE))
         self.setProperty("main", "true" if main else "false")
+
+
+class Field(QLineEdit):
+    """A line to type or paste in."""
+
+    def __init__(self, name: str, example: str = "") -> None:
+        super().__init__()
+        self.setAccessibleName(name)
+        self.setPlaceholderText(example)
+        self.setFont(themes.font(FONT_SIZE))
 
 
 class Choices(QWidget):

@@ -50,6 +50,9 @@ winfo/
   events.py         events by day, and the interface of whatever they come from
   outlook.py        classic Outlook: read events, show a day
   google.py         Google Calendar: sign in, keep the sign-in, read events
+  calendar_link.py  a published calendar: its link, requests, and the source of its events
+  ics.py            reads the iCalendar format: time zones, recurring events
+  vault.py          files that only this Windows user can read
   view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
   win32/
     glass.py        blurred panes behind a window
@@ -183,6 +186,26 @@ answer from the browser and two addresses to read. `http`, `ssl` and the encrypt
   in again; every other 403, such as `rateLimitExceeded`, is a failure of the whole read. Google documents the limits, but not
   the answer for a free/busy calendar, so that one is not checked with a real one.
 - Errors carry Google's one-word reason at most. The log has the kind of failure or its number, never an address or an answer.
+
+**The calendar link** (`calendar_link.py`, `ics.py`) takes the column of Outlook, in place of classic Outlook.
+
+- *Addresses.* The two links differ in how they end: `calendar.html` at Microsoft 365 and `index.html` at Outlook.com become
+  `calendar.ics`, and `/calendar/published/`, which the browser shows, becomes `/owa/calendar/`. An unknown link gets no 404
+  from Outlook but a redirect to `errorFE.aspx?httpCode=404` (tried with made-up links on 2026-12-24).
+- *Requests:* HTTPS only, 15 seconds without an answer, 60 in all, 20 MB, at most 5 redirects, no cookies. The name is
+  looked up once, every address must be public, and the connection goes to that address; so neither a link nor a redirect
+  leads into the user's own network. Behind a proxy the proxy looks the name up, so only addresses written as numbers are
+  checked.
+- *Pace:* the source keeps the whole calendar in memory, so other months need no request and also show offline. It asks
+  again after 15 minutes, with `If-None-Match` and `If-Modified-Since`; after a failure after one minute, or as long as
+  `Retry-After` says. `Events.as_of` tells the feed how old its answer is.
+- *Own reader rather than a package.* `recurring-ical-events` is under the LGPL; `icalendar` (BSD) took 3.5 s and 48 MB for
+  5000 events, `ics.py` 0.15 s. `python-dateutil` (BSD) goes through a series from its first day, and on to the year 9999
+  for a rule that nothing fits. It is used in the tests instead: 3000 random rules gave the same dates.
+- *Time zones:* as the file defines them, else by the Windows name, else by the IANA name, which Windows' own ICU
+  translates. An unknown one counts as this PC's. A series keeps its time of day in its own zone.
+- *Not read:* rules by hour, minute, second or week number, which Outlook does not make. Such an event is skipped and
+  counted in the log.
 
 **The new Outlook** (`olk.exe`) offers other programs no automation, and Microsoft documents no link to a day in it or in
 Outlook on the web. Days open at `https://outlook.office.com/calendar/view/day/2026/12/24`, the address the web app itself

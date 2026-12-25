@@ -55,6 +55,9 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 - [ ] *Open dates in*, each choice: a clicked day opens there, at that day. Outlook, closed before, starts and comes to the front.
 - [ ] Pointing at a day lists its events. Checked against Outlook: a recurring one, one that lasts all day, one past midnight, a
       private one (shows "Private"), a canceled one (is not there).
+- [ ] With a link to a published calendar (HTML, then ICS): the card shows its name, and the days match Outlook: a recurring event, one
+      date of it moved and one deleted, one that lasts all day, one from another time zone, a private one.
+- [ ] After *Unpublish* in Outlook the pop-up says "Link no longer works" within 15 minutes, and settings say why.
 - [ ] With Outlook closed the pop-up says so, and winfo does not start it. With a question open in Outlook, winfo goes on working.
 - [ ] Left on overnight, and after sleep, today is marked correctly.
 

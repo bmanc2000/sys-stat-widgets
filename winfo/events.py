@@ -63,6 +63,7 @@ class State(StrEnum):
     CLOSED = "closed"  # the program that has them does not run
     UNREACHABLE = "unreachable"  # it runs, but as an administrator or somebody else
     REFUSED = "refused"  # by the company's rules or the user; not to be asked again
+    GONE = "gone"  # the calendar is no longer where it was
     SIGN_IN = "sign in"  # the permission has run out or was taken back
     FAILED = "failed"
 
@@ -83,11 +84,14 @@ class Events:
         items: tuple[CalendarEvent, ...] = (),
         until: datetime | None = None,
         wait: float = 0,
+        as_of: datetime | None = None,
     ) -> None:
         """``until``: there were too many; those that start later are missing.
 
         ``wait``: seconds the source does not want to be asked again, whoever looks.
+        ``as_of``: when they were right, for a source that keeps them. It then has some also when it could not read.
         """
+        self.as_of = as_of
         self.state, self.first, self.after, self.until, self.wait = state, first, after, until, wait
         self.count = len(items)
         days: defaultdict[date, list[CalendarEvent]] = defaultdict(list)
@@ -141,7 +145,7 @@ class Column:
 
 
 class EventSource(Protocol):
-    """Where events come from: classic Outlook, or Google Calendar. Microsoft Graph could be another."""
+    """Where events come from: classic Outlook, a published calendar, or Google Calendar."""
 
     def read(self, first: date, after: date) -> Events:
         """May take many seconds; called on a thread of its own. Says how it went in ``Events.state``."""

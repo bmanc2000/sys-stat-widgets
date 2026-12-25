@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from winfo import calendars, placement
-from winfo.calendars import GoogleStatus, Outlooks
+from winfo.calendars import GoogleStatus, LinkState, LinkStatus, Outlooks
 from winfo.config import OPACITY_RANGE, Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.ui.designs import get_design
 from winfo.ui.frosted import (
@@ -35,6 +35,7 @@ from winfo.ui.frosted import (
     note,
 )
 from winfo.ui.google_card import GoogleCard
+from winfo.ui.link_card import LinkCard
 from winfo.ui.theme import font_for
 from winfo.ui.toolbar import LAYER_NAMES
 from winfo.view import MAX_DRIVES
@@ -95,6 +96,7 @@ class Facts:
     outlooks: Outlooks = field(default_factory=Outlooks)
     events_refused: bool = False
     google: GoogleStatus = field(default_factory=GoogleStatus)
+    link: LinkStatus = field(default_factory=LinkStatus)
 
 
 class SettingsWindow(FrostedWindow):
@@ -154,6 +156,7 @@ class SettingsWindow(FrostedWindow):
         with QSignalBlocker(self.start_at_login):  # even if nothing changed: turning it on may have failed
             self.start_at_login.setChecked(facts.starts_at_login)
         self.google.set_status(facts.google)
+        self.link.set_status(facts.link)
 
     # --- sections -----------------------------------------------------------------------------
 
@@ -256,8 +259,9 @@ class SettingsWindow(FrostedWindow):
         self.events = CheckBox("Show events from Outlook")
         self.events.toggled.connect(lambda on: self._change_config(outlook_events=on))
         self.calendar_note = note("")
-        self.google = GoogleCard()
-        return _stacked(_row("Open dates in", self.calendar), self.events, self.calendar_note, self.google)
+        self.google, self.link = GoogleCard(), LinkCard()
+        rows = _row("Open dates in", self.calendar), self.events, self.calendar_note
+        return _stacked(*rows, self.link, self.google)
 
     def _reading_section(self) -> QWidget:
         self.gpu, self.network = ComboBox(), ComboBox()
@@ -429,11 +433,12 @@ class SettingsWindow(FrostedWindow):
     def _fill_calendar(self) -> None:
         app, outlooks = self._config.calendar, self._facts.outlooks
         self.calendar.setCurrentIndex(list(_CALENDAR_NAMES).index(app))
-        possible = calendars.events_possible(calendars.opens(app, outlooks), outlooks)
+        linked = self._facts.link.state is LinkState.CONNECTED
+        possible = not linked and calendars.events_possible(calendars.opens(app, outlooks), outlooks)
         self.events.setEnabled(possible)
         self.events.setChecked(possible and self._config.outlook_events)
         self.calendar_note.setText(
-            calendars.explain(app, outlooks, self._config.outlook_events, self._facts.events_refused)
+            calendars.explain(app, outlooks, self._config.outlook_events, self._facts.events_refused, linked)
         )
 
     def _fill_drives(self) -> None:

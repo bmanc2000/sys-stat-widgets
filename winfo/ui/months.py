@@ -43,6 +43,7 @@ _NOTES = {
     State.CLOSED: "Open Outlook to see events",
     State.UNREACHABLE: "Outlook can't be reached now",
     State.REFUSED: "Outlook does not let winfo read events",
+    State.GONE: "The link to the calendar no longer works",
     State.SIGN_IN: "Sign in again in winfo's settings",
     State.FAILED: "Events can't be read now",
 }
