@@ -1,20 +1,81 @@
 # winfo
 
 A slim strip of desktop gadgets for Windows 11: CPU, memory, GPU, drives, network, a round clock and a month calendar.
-It docks to any side of any display, or floats.
+It docks to any side of any display, or floats. Three designs: Sliver (64 px wide), Dials (104 px) and Panels (136 px).
+
+| Sliver | Dials | Panels |
+|---|---|---|
+| ![Sliver](docs/images/strip-sliver.png) | ![Dials](docs/images/strip-dials.png) | ![Panels](docs/images/strip-panels.png) |
 
 What it does is in [docs/spec.md](docs/spec.md), how it works in [docs/architecture.md](docs/architecture.md).
 
+## Install
+
+**On this PC**, from this folder: `task install`. Add `-- -StartAtLogin` to also start it when you sign in.
+
+**On another PC:** run `task build` here, copy the `dist` folder there, and in it run
+
+```powershell
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+This needs no admin rights. It needs the internet once, for [uv](https://docs.astral.sh/uv/) if the PC has none, Python 3.14
+and Qt. It adds winfo to the Start menu and starts it.
+
+| Option | What it does |
+|---|---|
+| `-StartAtLogin` | Also start winfo when you sign in |
+| `-NoStart` | Don't start it now |
+| `-Wheel <file>` | Install this wheel rather than the newest one beside the script |
+| `-Uninstall` | Remove winfo and its shortcuts |
+
+**Update:** do the same again. A running winfo is closed first and started again. Settings are kept.
+
+**Uninstall:** `powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall`. Settings stay in `%LOCALAPPDATA%\winfo`; delete
+that folder too if you don't want them.
+
+## Use
+
+- **Move:** drag the strip. An edge lights up when dropping would dock it there; anywhere else it floats.
+- **Toolbar:** appears beside the strip while the pointer is on it: move, layer, settings.
+- **Details:** point at a gadget.
+- **Calendar:** arrows or the wheel change the month, clicking its name returns to today, clicking a day opens it in Google
+  Calendar.
+- **Tray icon:** a click hides or shows the strip. Its menu has settings, start at login and quit.
+- The strip hides while an app is full screen on its display.
+
+## Settings
+
+Changes apply at once. They are kept per PC in `%LOCALAPPDATA%\winfo\config.toml`, which can also be edited by hand while
+winfo runs. The log `winfo.log` is in the same folder.
+
+| In the window | In the file | What it does |
+|---|---|---|
+| Design | `design` | `sliver`, `dials` or `panels` |
+| Dock to | `display`, `edge` | Which display, and `left`, `right`, `top`, `bottom` or `float`. If the display is not connected, the strip is on the main one until it is |
+| (by dragging) | `x`, `y` | Position of a floating strip, from its display's top left corner |
+| Layer | `layer` | `top`: above windows. `behind`: beneath them; the tray menu brings it back. `reserve`: maximized windows stop beside it |
+| Dark, Light | `theme` | Colours of glass and text |
+| Transparency | `opacity` | How much tint the glass has, 0.05 to 0.9. Text is always solid |
+| Blur | `blur` | Blur what is behind. Needs Windows 11 with transparency effects turned on |
+| Gadgets | `order`, `hidden` | Which are shown, and in what order |
+| Second hand on clock | `second_hand` | Off by default |
+| GPU | `gpu` | Which graphics card; empty: the busiest |
+| Network | `network` | Which adapter; empty: all connected physical ones together |
+| Drives | `drives` | Which drives, at most six; empty: the first six |
+| Start winfo at login | (a shortcut in the Startup folder) | Off by default. If it is turned off in Task Manager's Startup apps, turn it on there |
+
 ## Working on it
 
-Needs [Task](https://taskfile.dev) and [uv](https://docs.astral.sh/uv/) **0.9 or newer**. With an older uv the tasks stop
-and say so; run `uv self update`, or use a newer one just for this: `task test UV="uv tool run uv@latest"`.
+Needs [Task](https://taskfile.dev) and uv **0.9 or newer**. With an older uv the tasks stop and say so; run
+`uv self update`, or use a newer one just for this: `task test UV="uv tool run uv@latest"`.
 
 | Command | What it does |
 |---|---|
 | `task run` | Start winfo from this folder |
 | `task test` | Run the tests |
 | `task tidy` | Format and fix lint |
-| `task build` | Lint, test and build the wheel |
-
-Settings and the log are in `%LOCALAPPDATA%\winfo`.
+| `task perf` | Measure processor time and memory for a minute |
+| `task build` | Lint, test and build the wheel, with the install script beside it, into `dist` |
+| `task install` | Build and install |
+| `task icon` | Draw `winfo.ico` again after a change to the tray icon |

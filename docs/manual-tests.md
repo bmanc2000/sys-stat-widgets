@@ -62,6 +62,13 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 - [ ] After restarting Explorer (Task Manager, Windows Explorer, Restart) the tray icon is back, and with *Reserve space*
       maximized windows still stop beside the strip.
 
+## Installing
+
+- [ ] `install.ps1` on a PC without uv and Python installs and starts winfo; the Start menu entry has its icon.
+- [ ] Run again while winfo runs, it updates it and starts it again, with the same settings.
+- [ ] *Start at login* in the tray menu works after signing out and in; turned off, winfo no longer starts.
+- [ ] `-Uninstall` removes winfo and both shortcuts, and keeps the settings.
+
 ## Several displays
 
 - [ ] Two displays of the same model: the strip is on the same one after a restart, and after unplugging the other one.

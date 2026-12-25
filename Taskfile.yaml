@@ -78,4 +78,18 @@ tasks:
     cmds:
       - task: lint
       - task: test
-      - "{{.UV}} build --wheel"
+      - "{{.UV}} build --wheel --clear"
+      # So that the dist folder is all another PC needs.
+      - powershell -NoProfile -Command "Copy-Item scripts/install.ps1 dist/"
+
+  install:
+    desc: "Build, then install or update winfo for this user. Options: task install -- -StartAtLogin"
+    deps: [build]
+    cmds:
+      - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 {{.CLI_ARGS}}
+
+  icon:
+    desc: "Draw winfo.ico again, after a change to the tray icon"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run python scripts/make_icon.py"

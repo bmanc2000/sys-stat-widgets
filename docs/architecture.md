@@ -8,7 +8,10 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
 - PySide6-Essentials (Qt Widgets), with all gadgets drawn by `QPainter`. No web engine.
 - Windows APIs through `ctypes`. No other runtime dependency.
 - **No database.** The last 60 seconds of readings live in memory; settings are a TOML file.
-- Installed with `uv tool install`, so each PC needs only uv.
+- Installed with `uv tool install` by `scripts/install.ps1`, so each PC needs only uv. An old uv is left alone and only used
+  to run a newer one. The script closes a running winfo with `winfo --quit`, which goes through the pipe of the
+  single-instance check, so that settings are saved and reserved space is given back.
+- Start at login is a shortcut in the Startup folder (`autostart.py`), off by default.
 
 Reused from `claude-usage` by copying and adapting: `autostart.py`, `startup_error.py`, logging, the
 config loader, the single-instance check and the Qt-free launcher.
