@@ -66,7 +66,9 @@ def test_it_agrees_with_the_app():
     (login,) = (line for line in code if "New-WinfoShortcut $Startup" in line)
     assert login.strip().startswith("if ($StartAtLogin ")
     # Everything is fetched and tried before the running winfo is closed.
-    assert TEXT.index("tool run --isolated") < TEXT.index("\n    Close-Winfo\n") < TEXT.index("tool install --force")
+    assert (
+        TEXT.index("tool run --isolated") < TEXT.index("\n        Close-Winfo\n") < TEXT.index("tool install --force")
+    )
 
 
 @pytest.mark.parametrize("page", [437, 850])
@@ -151,7 +153,10 @@ def run_copy(tmp_path, *arguments, path, version=None):
 
 
 def stand_in_for_uv(tmp_path, fails="nothing", installs=None):
-    """A uv that writes down how it was called. ``installs``: a program that "tool install" puts in place."""
+    """A uv that writes down how it was called, and whether Claude Code could start winfo's status line meanwhile.
+
+    ``installs``: a program that "tool install" puts in place.
+    """
     install = []
     if installs:
         scripts = "%~dp0tools\\winfo\\Scripts"
@@ -162,6 +167,7 @@ def stand_in_for_uv(tmp_path, fails="nothing", installs=None):
     lines = (
         "@echo off",
         'echo %*>>"%~dp0calls.txt"',
+        'if exist "%~dp0bin\\winfo-statusline.exe" echo status line can start>>"%~dp0calls.txt"',
         'if "%1"=="--version" (echo uv 9.9.0& exit /b 0)',
         'if "%1 %2 %3"=="tool dir --bin" (echo %~dp0bin& exit /b 0)',
         'if "%1 %2"=="tool dir" (echo %~dp0tools& exit /b 0)',
@@ -179,15 +185,51 @@ def calls(tmp_path):
 @pytest.fixture(scope="module")
 def program(tmp_path_factory):
     """A program without a window that does nothing and succeeds, to stand in for the installed winfo."""
-    exe = tmp_path_factory.mktemp("program") / "nothing.exe"
+    return compiled(tmp_path_factory, "return 0;")
+
+
+@pytest.fixture(scope="module")
+def slow_program(tmp_path_factory):
+    """One that runs for as many seconds as it is told."""
+    return compiled(tmp_path_factory, "System.Threading.Thread.Sleep(1000 * int.Parse(a[0])); return 0;")
+
+
+def compiled(tmp_path_factory, code):
+    exe = tmp_path_factory.mktemp("program") / "program.exe"
     make = (
-        "Add-Type -TypeDefinition 'public static class P { public static int Main() { return 0; } }' "
+        f"Add-Type -TypeDefinition 'public static class P {{ public static int Main(string[] a) {{ {code} }} }}' "
         f"-OutputAssembly '{exe}' -OutputType WindowsApplication"
     )
     command = [POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", make]
     env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
     subprocess.run(command, env=env, check=True, capture_output=True, timeout=60)
     return exe
+
+
+@pytest.mark.parametrize("seconds", [1, 60])  # ends by itself, or hangs
+@pytest.mark.parametrize(
+    ("fails", "arguments", "stays"),
+    [("nothing", ["-NoStart"], True), ("install", ["-NoStart"], True), ("nothing", ["-Uninstall"], False)],
+)
+def test_a_status_line_that_runs(tmp_path, program, slow_program, seconds, fails, arguments, stays):
+    stand_in_for_uv(tmp_path, fails, installs=program)
+    (tmp_path / "winfo-9-py3-none-any.whl").touch()
+    (tmp_path / "bin").mkdir()
+    line = tmp_path / "bin" / "winfo-statusline.exe"
+    shutil.copy(slow_program, line)
+    running = subprocess.Popen([line, str(seconds)])
+    try:
+        code, said = run_copy(tmp_path, *arguments, path=[str(tmp_path)])
+        assert running.poll() is not None
+    finally:
+        running.kill()
+        running.wait()
+    assert code == (1 if fails == "install" else 0), said
+    called = calls(tmp_path).splitlines()
+    step = next(i for i, c in enumerate(called) if c.startswith(("tool install", "tool uninstall")))
+    assert "status line can start" in called  # until then
+    assert "status line can start" not in called[step:]
+    assert [p.name for p in (tmp_path / "bin").iterdir()] == ([line.name] if stays else [])
 
 
 def test_uninstall_without_uv_removes_the_shortcuts(tmp_path):

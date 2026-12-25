@@ -108,6 +108,36 @@
         Start-Sleep -Milliseconds 500
     }
 
+    function Get-StatusLineProcess {
+        # Claude Code runs winfo-statusline, which starts the python.exe of the installed winfo.
+        $folder = "$Installed\"
+        Get-Process winfo-statusline, winfo-claude-setup, python -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -and ($_.Path.StartsWith($folder, 'OrdinalIgnoreCase') -or
+                (($_.Name -ne 'python') -and $_.Path.StartsWith("$Bin\", 'OrdinalIgnoreCase'))) }
+    }
+
+    function Suspend-StatusLine {
+        # Claude Code can start it at any moment, and uv stops halfway, with winfo half removed, if a file is in use.
+        # A program that runs can be renamed, and then no new one starts. Each run takes a fraction of a second.
+        if (Test-Path -LiteralPath $StatusLine) {
+            Remove-Item -LiteralPath "$StatusLine.paused" -ErrorAction SilentlyContinue
+            Rename-Item -LiteralPath $StatusLine -NewName 'winfo-statusline.exe.paused' -ErrorAction SilentlyContinue
+        }
+        for ($i = 0; $i -lt 15 -and (Get-StatusLineProcess); $i++) { Start-Sleep -Milliseconds 200 }
+        Get-StatusLineProcess | Stop-Process -Force -ErrorAction SilentlyContinue
+        for ($i = 0; $i -lt 10 -and (Get-StatusLineProcess); $i++) { Start-Sleep -Milliseconds 200 }
+    }
+
+    function Resume-StatusLine {
+        # After an update uv has put a new one there. If nothing was updated, the old one comes back.
+        if (-not (Test-Path -LiteralPath "$StatusLine.paused")) { return }
+        if (Test-Path -LiteralPath $StatusLine) {
+            Remove-Item -LiteralPath "$StatusLine.paused" -ErrorAction SilentlyContinue
+        } else {
+            Rename-Item -LiteralPath "$StatusLine.paused" -NewName 'winfo-statusline.exe' -ErrorAction SilentlyContinue
+        }
+    }
+
     function New-WinfoShortcut([string]$Folder) {
         # The installed winfo makes it: WScript.Shell can't do names outside the PC's code page. Returns whether it did.
         try {
@@ -170,6 +200,7 @@
     $Installed = Join-Path $Tools 'winfo'
     $Program = Join-Path $Installed 'Scripts\winfo.exe'
     $Command = Join-Path $Bin 'winfo.exe'
+    $StatusLine = Join-Path $Bin 'winfo-statusline.exe'
 
     # 3. Before anything is closed: fetch Python and Qt and see that this wheel loads with them. An update that could not
     # be downloaded would otherwise leave no winfo at all.
@@ -182,29 +213,39 @@
         }
     }
 
-    # 4. A running winfo keeps its files locked
-    $WasRunning = [bool](Get-WinfoProcess)
-    Close-Winfo
-    if ((Get-WinfoProcess) -or (Get-UnknownWinfo)) {
-        Stop-Install 'winfo is still running (as administrator?). Quit it from its tray icon, then run this again.'
-    }
-
-    if ($Uninstall) {
-        Invoke-Uv tool uninstall winfo
-        if ($LASTEXITCODE -ne 0) { Stop-Install 'uv could not remove winfo; see the messages above.' }
-        Write-Host "winfo is removed. Your settings are still in $env:LOCALAPPDATA\winfo"
-        return
-    }
-
-    # 5. Install or update
-    Write-Host "Installing $([IO.Path]::GetFileName($Wheel))"
-    Invoke-Uv tool install --force --reinstall-package winfo --python 3.14 $Wheel
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Program)) {
-        if ($WasRunning -and (Test-Path -LiteralPath $Program)) {
-            Write-Host 'Starting the winfo that was there'
-            Start-Process $Program
+    # 4. A running winfo keeps its files locked, and so does its status line in Claude Code
+    try {
+        Suspend-StatusLine
+        if (Get-StatusLineProcess) {
+            Stop-Install 'winfo-statusline is still running (as administrator?). Close Claude Code, then run this again. Nothing was changed.'
         }
-        Stop-Install 'Installing failed; see the messages above.'
+        $WasRunning = [bool](Get-WinfoProcess)
+        Close-Winfo
+        if ((Get-WinfoProcess) -or (Get-UnknownWinfo)) {
+            Stop-Install 'winfo is still running (as administrator?). Quit it from its tray icon, then run this again.'
+        }
+
+        if ($Uninstall) {
+            Invoke-Uv tool uninstall winfo
+            if ($LASTEXITCODE -ne 0) { Stop-Install 'uv could not remove winfo; see the messages above.' }
+            Remove-Item -LiteralPath "$StatusLine.paused" -ErrorAction SilentlyContinue
+            Write-Host "winfo is removed. Your settings are still in $env:LOCALAPPDATA\winfo"
+            Write-Host 'If Claude Code used the status line of winfo, remove "statusLine" from .claude\settings.json in your user folder.'
+            return
+        }
+
+        # 5. Install or update
+        Write-Host "Installing $([IO.Path]::GetFileName($Wheel))"
+        Invoke-Uv tool install --force --reinstall-package winfo --python 3.14 $Wheel
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Program)) {
+            if ($WasRunning -and (Test-Path -LiteralPath $Program)) {
+                Write-Host 'Starting the winfo that was there'
+                Start-Process $Program
+            }
+            Stop-Install 'Installing failed; see the messages above.'
+        }
+    } finally {
+        Resume-StatusLine
     }
 
     # 6. Shortcuts: always in the Start menu, at login only if asked for
