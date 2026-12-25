@@ -10,7 +10,7 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
 - **No database.** The last 60 seconds of readings live in memory; settings are a TOML file.
 - Installed with `uv tool install`, so each PC needs only uv.
 
-Reused from `claude-usage` by copying and adapting: `winblur.py`, `autostart.py`, `startup_error.py`, logging, the
+Reused from `claude-usage` by copying and adapting: `autostart.py`, `startup_error.py`, logging, the
 config loader, the single-instance check and the Qt-free launcher.
 
 ## Layout
@@ -26,26 +26,35 @@ winfo/
     source.py       everything the sampler asks Windows for, behind one interface tests can replace
     sampler.py      one sample per tick -> Reading
   placement.py      pure geometry: edges, snapping, scaling, fallback display
+  month.py          calendar arithmetic and Google Calendar links
+  view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
   win32/
-    blur.py         glass and window shape
+    glass.py        blurred panes behind a window
+    messages.py     lock, sleep, display and settings messages
+    localtime.py    the PC's local time
     appbar.py       reserve and release screen space
     zorder.py       on top, behind, full-screen detection
-    session.py      lock, sleep and display-off events
   ui/
-    strip.py        the window: layout, drag, layer
+    glass.py        GlassWindow: base of strip, toolbar and flyout; keeps the glass beneath its window
+    strip.py        the window: layout, drag
+    controller.py   strip, toolbar and flyout together: hover, layer, links
+    displays.py     Qt's screens as placement displays
     toolbar.py  flyout.py  settings.py  tray.py  theme.py
     designs/
-      base.py       Design interface and shared drawing helpers
+      base.py       Design interface, shapes and their painting
       sliver.py  dials.py  panels.py
-  service.py        timer; connects sampler to UI
-  cli_tools/        launcher and main
+  service.py        timer that connects sampler to UI; settings that follow edits of the file
+  cli_tools/        launcher and app
 ```
 
 Everything outside `ui/`, `service.py` and `cli_tools/` is Qt-free, so it can be tested without a window.
 
 ## Data flow
 
-`QTimer` (1 s) -> `Sampler.sample()` -> `Reading` -> `History` -> the strip repaints only gadgets whose drawn values changed.
+Timer -> `Sampler.sample()` -> `Reading` -> `History` -> `View` -> the strip repaints only gadgets whose drawing changed.
+
+The timer is aimed at just after each full second, so the clock is right. The time comes from `GetLocalTime`, which follows
+time zone changes while the app runs. The timer stops while the strip is hidden.
 
 Sampling runs on the UI thread at first. Measured on the current PC (32 threads, about 1000 GPU Engine instances), 40
 full samples one second apart: 3.3 ms on average, 4.6 ms at most, and 1.6 ms of processor time each. Opening the query
@@ -94,42 +103,51 @@ threads, 16 efficiency cores with one).
 
 ## Designs
 
-A design turns readings into drawing and knows nothing about docking:
+A design turns readings into a list of shapes and knows nothing about docking or painting:
 
 ```python
 class Design(Protocol):
     thickness: int
-    def size(self, gadget: GadgetId, vertical: bool, topology: Topology) -> QSize: ...
-    def paint(self, p: QPainter, gadget: GadgetId, rect: QRect, view: View) -> None: ...
-    def panes(self, layout: Layout) -> list[Pane]: ...   # glass shapes behind the gadgets
+    def draw(self, gadget: GadgetId, vertical: bool, view: View) -> Drawing | None: ...  # None: nothing to show on this PC
+    def arrange(self, drawings: Sequence[tuple[GadgetId, Drawing]], vertical: bool) -> Layout: ...  # places, glass panes
 ```
+
+A `Drawing` is a size and boxes, lines, circles, paths and texts with colour names. Two drawings can be compared, which is
+how the strip knows what to repaint: a clock without a second hand once a minute, for example. It also lets tests check
+positions without comparing pixels.
 
 Adding a design or gadget means adding one drawing function per design, with no change to the strip.
 
 ## Window and glass
 
-The strip is one frameless Qt tool window. The toolbar and flyout are separate windows, so they never change its size.
-`claude-usage`'s blur fills a window's whole rectangle. Panels has gaps between panes and Dials has round panes, so the
-window must be cut to shape.
+The strip is one frameless Qt tool window. The toolbar and flyout are separate windows, so they never change its size. None
+takes the focus.
 
-**Provisional choice (plan step 2, not finished): one window cut to shape.** `winfo/win32/blur.py` turns on
-`ACCENT_ENABLE_BLURBEHIND` and cuts the window with `SetWindowRgn`. A region cannot be smooth, so it keeps every pixel a
-pane touches and leaves the smooth edge to antialiased painting. With blur off there is no region: painting alone gives
-smooth panes and clear gaps.
+**Choice (plan step 2): a second window with composition blur beneath each of them.** `win32/glass.py` makes a window that
+never gets the focus or a click, directly beneath the content window. In it Windows.UI.Composition draws one host backdrop
+visual per pane, cut to a rounded rectangle. The content window paints tint, light edge and gadgets, all antialiased.
+Needs Windows 11 (build 22000).
 
 | Question | Answer | Evidence |
 |---|---|---|
-| Does Windows accept blur and a region together? | Yes | Both calls succeed on real Qt windows |
-| Do clicks in the gaps reach what is behind? | Yes, with one window, with a window per pane and without blur | `WindowFromPoint` in the gaps, at 100% and 150% |
-| Does the blur stop at the region, leaving gaps clear? | **Not seen yet** | |
-| Do Dials' circles look jagged? | **Not seen yet.** Simulated, steps show faintly and only where the background contrasts strongly | A drawing that assumes blur stops at the region |
+| Does blur stop at the panes, leaving gaps clear? | Yes, with smooth edges, circles too | [glass-100.png](images/glass-100.png): blur on the left, none on the right |
+| Do clicks in the gaps reach what is behind? | Yes | `WindowFromPoint` in gaps and on panes, at 100% and 150% |
+| Does it look right behind the strip, toolbar and flyout? | Yes | [strip-dark.png](images/strip-dark.png), [strip-light.png](images/strip-light.png) |
+| Does the glass stay directly beneath after a drag and a layer change? | Yes | `GetWindow`, asked after each |
 
-The desktop session was disconnected when this was tested, and Windows draws nothing then, so there are no photographs.
-To finish the step, on a connected and unlocked desktop run `uv run python scripts/glass_check.py docs/images` and look at
-the result. It shows this method beside one window per pane and no blur. If the choice fails, the options are, in order:
-one small window per pane; tinted glass without blur for Dials only. `set_glass` takes shapes, so callers stay the same.
+Accent blur (`ACCENT_ENABLE_BLURBEHIND`), which `claude-usage` uses, was tried first and dropped: it ignores the window's
+region and fills the whole rectangle. `uv run python scripts/glass_check.py docs/images` makes the pictures again.
 
-`DwmEnableBlurBehindWindow` accepts a region too, but its effect was not seen either. It is not used.
+- **Following the window.** `ui/glass.py` is the only caller. It moves both windows in one step while dragging
+  (`DeferWindowPos`, physical pixels), puts the glass back beneath when Windows reports a new stacking order, and redoes the
+  shapes when the scaling changes.
+- **Making it again.** After unlock, resume or a display change the glass is closed and made anew. When a Windows setting
+  changes, it is checked again whether transparency effects are on.
+- **Old blur.** If the glass is made or restacked at the same moment as a window appears behind it, Windows can go on showing
+  what was there before (seen in about half of the tries). The glass is therefore shown anew 0.4 s after either. Known
+  rest: showing the strip at the very moment another window appears behind it, or a window sliding out from behind, can
+  leave old blur until something behind changes.
+- **Without blur** (Windows 10, transparency effects off, or a failure) the tint is made stronger, so text stays readable.
 
 ## Docking and displays
 
@@ -145,7 +163,7 @@ one small window per pane; tinted glass without blur for Dials only. `set_glass`
 
 `%LOCALAPPDATA%\winfo\config.toml`, separate on each PC. Tests redirect it with `WINFO_HOME`. Invalid values fall back
 to defaults and are logged. Writes go to a temporary file first, then replace the original. A locked file is retried for
-half a second.
+half a second. The file is watched, so edits by hand apply at once. Until the settings window exists, the settings button opens it.
 
 Nothing the user wrote is lost on a save. The file is read again first: settings edited by hand since then are kept,
 unless the app changes the same one. If anything in the file was not used (locked at startup, a typo, an unknown or rejected
@@ -156,7 +174,9 @@ never replaced.
 
 - Unit: placement, config, calendar maths, sampler with recorded counter data from different PC shapes (4 threads, hybrid,
   128 threads, no GPU, two GPUs).
-- Drawing: each design rendered offscreen for each PC shape and compared with reference images.
-- By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. A checklist will
-  live in `docs/manual-tests.md`.
+- Drawing: each design's shapes on each PC shape, and every combination painted offscreen.
+- Look: `scripts/compare_mockup.py` draws app and mockup from the same readings and shows the
+  difference (needs Chrome): [Sliver](images/sliver-mockup-app-difference.png), mockup left, app right of it.
+- By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. The checklist
+  is [manual-tests.md](manual-tests.md).
 - Performance: `task perf` runs the app for five minutes and reports CPU and memory against the spec.

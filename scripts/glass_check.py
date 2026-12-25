@@ -1,49 +1,62 @@
-"""Show the glass of all three designs over a high-contrast backdrop, photograph it, and test clicks in the gaps.
+"""Show the real glass over a backdrop of its own, photograph it, and test clicks and stacking.
 
 Run on an unlocked, connected desktop:  uv run python scripts/glass_check.py [output folder]
 
-Windows appear for about two seconds per scale and don't take the focus. Only the backdrop's own area is photographed,
-and only if nothing else covers it. Columns, left to right: the method winfo uses (one window cut to shape, blurred),
-one blurred window per pane, and no blur. Compare the edges of the circles and look for blur in the gaps.
+Windows appear for a few seconds and don't take the focus. Only the backdrop's own area is photographed, and only if
+nothing else covers it. First the panes of all three designs at 100% and 150%, with blur on the left and without on the
+right; then the strip itself with its toolbar and a flyout, showing this PC's readings.
 """
 
 import ctypes
-import os
 import sys
 import time
 from ctypes import wintypes
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-os.environ["QT_ENABLE_HIGHDPI_SCALING"] = "0"  # the scale is applied here, so any display can show 100% and 150%
-
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
-from winfo.win32.blur import Shape, set_glass
+from winfo.config import GadgetId, StripConfig, Theme
+from winfo.placement import Display, Rect
+from winfo.sensors.sampler import Sampler
+from winfo.sensors.source import WindowsSource
+from winfo.service import SamplerService
+from winfo.ui.controller import StripController
+from winfo.ui.designs.base import Text, paint
+from winfo.ui.glass import GlassWindow
+from winfo.win32.glass import Shape
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 # Sizes from mockups/index.html: panes with a 6 px gap between them.
-DIALS = [Shape(0, i * 110, 104, 104, 52) for i in range(3)]
-PANELS = [Shape(0, 0, 136, 108, 8), Shape(0, 114, 136, 62, 8), Shape(0, 182, 136, 142, 8)]
-SLIVER = [Shape(0, 0, 64, 324, 10)]
+DIALS = tuple(Shape(0, i * 110, 104, 104, 52) for i in range(3))
+PANELS = (Shape(0, 0, 136, 108, 8), Shape(0, 114, 136, 62, 8), Shape(0, 182, 136, 142, 8))
+SLIVER = (Shape(0, 0, 64, 324, 10),)
 DESIGNS = (DIALS, PANELS, SLIVER)
-
-FLAGS = (
-    Qt.WindowType.FramelessWindowHint
-    | Qt.WindowType.Tool
-    | Qt.WindowType.WindowStaysOnTopHint
-    | Qt.WindowType.NoDropShadowWindowHint
-    | Qt.WindowType.WindowDoesNotAcceptFocus
-)
+GW_HWNDNEXT = 2
 
 user32 = ctypes.WinDLL("user32")
 user32.WindowFromPoint.argtypes = (wintypes.POINT,)
 user32.WindowFromPoint.restype = wintypes.HWND
+user32.GetWindow.argtypes = (wintypes.HWND, wintypes.UINT)
+user32.GetWindow.restype = wintypes.HWND
+user32.GetForegroundWindow.argtypes = ()
+user32.GetForegroundWindow.restype = wintypes.HWND
 
 
 class Backdrop(QWidget):
     def __init__(self) -> None:
-        super().__init__(None, FLAGS)
+        super().__init__(
+            None,
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.NoDropShadowWindowHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus,
+        )
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
 
     def paintEvent(self, _event) -> None:
@@ -62,124 +75,148 @@ class Backdrop(QWidget):
             p.drawText(4, y, "winfo glass check " * 12)
 
 
-class Glass(QWidget):
-    def __init__(self, shapes: list[Shape], scale: float) -> None:
-        super().__init__(None, FLAGS)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.shapes = shapes
-        self.scale = scale
-        self.resize(
-            round(max(s.x + s.width for s in shapes) * scale), round(max(s.y + s.height for s in shapes) * scale)
-        )
+class Panes(GlassWindow):
+    def __init__(self, panes: tuple[Shape, ...], scale: float, blur: bool) -> None:
+        super().__init__("winfo glass check")
+        self.set_appearance(Theme.DARK, 0.62, blur)
+        self.set_panes(panes, scale)
+        self.resize(round(panes[0].width * scale), round((panes[-1].y + panes[-1].height) * scale))
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.scale(self.scale, self.scale)
-        tint = QColor("#0c1c26")
-        tint.setAlphaF(0.62)
-        for s in self.shapes:
-            pane = QRectF(s.x, s.y, s.width, s.height)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(tint)
-            p.drawRoundedRect(pane, s.radius, s.radius)
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(255, 255, 255, 0x2E), 1))
-            p.drawRoundedRect(pane.adjusted(0.5, 0.5, -0.5, -0.5), s.radius - 0.5, s.radius - 0.5)
-            if s.radius == s.width / 2:
-                ring = pane.adjusted(9, 9, -9, -9)
-                p.setPen(QPen(QColor(255, 255, 255, 0x2B), 6))
-                p.drawEllipse(ring)
-                p.setPen(QPen(QColor("white"), 6, c=Qt.PenCapStyle.RoundCap))
-                p.drawArc(ring, 90 * 16, -150 * 16)
-            font = QFont("Segoe UI")
-            font.setPixelSize(19)
-            font.setWeight(QFont.Weight.DemiBold)
-            p.setFont(font)
-            p.setPen(QColor("white"))
-            p.drawText(pane, Qt.AlignmentFlag.AlignCenter, "42%")
-
-    def show_glass(self, blur: bool) -> None:
-        self.show()
-        k = self.scale
-        shapes = [Shape(s.x * k, s.y * k, s.width * k, s.height * k, s.radius * k) for s in self.shapes]
-        print("  glass accepted:", set_glass(int(self.winId()), shapes, blur))
+        p.scale(self.backing.scale, self.backing.scale)
+        self.paint_glass(p)
+        for pane in self.backing.panes:
+            at = pane.x + pane.width / 2, pane.y + pane.height / 2 + 7
+            paint(p, [Text(*at, "42%", size=19, weight=600, align="center")], self.theme)
 
 
-def check(app: QApplication, scale: float, target: Path) -> bool:
-    screen = app.primaryScreen()
-    area = screen.availableGeometry()
-    backdrop = Backdrop()
-    backdrop.move(area.x() + 40, area.y() + 40)
-    glasses: list[Glass] = []
-    gaps = []
-    x = 16
-    for method in ("shaped", "window per pane", "no blur"):
-        for shapes in DESIGNS:
-            place = (backdrop.x() + round(x * scale), backdrop.y() + round(16 * scale))
-            parts = [shapes]
-            if method == "window per pane":
-                parts = [[Shape(0, 0, s.width, s.height, s.radius)] for s in shapes]
-            for part, first in zip(parts, shapes, strict=False):
-                glass = Glass(part, scale)
-                glass.move(place[0], place[1] + (round(first.y * scale) if len(parts) > 1 else 0))
-                glasses.append(glass)
-            if len(shapes) > 1:
-                below = shapes[0].y + shapes[0].height + 3
-                gaps.append((method, place[0] + round(50 * scale), place[1] + round(below * scale)))
-            x += shapes[0].width + 14
-        x += 14
-    backdrop.resize(round(x * scale), round(356 * scale))
-    backdrop.show()
-    for i, glass in enumerate(glasses):
-        glass.show_glass(blur=i < len(glasses) - len(DESIGNS))
-    ours = {int(w.winId()) for w in (backdrop, *glasses)}
+def wait(app: QApplication, seconds: float) -> None:
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        app.processEvents()
+        time.sleep(0.01)
+
+
+def window_at(window: QWidget, x: float, y: float) -> int:
+    """The window that would get a click at a point of ``window``."""
+    pixels = window.devicePixelRatioF()
+    origin = window.screen().geometry().topLeft()
+    at = window.pos() - origin
+    return user32.WindowFromPoint(
+        wintypes.POINT(origin.x() + round((at.x() + x) * pixels), origin.y() + round((at.y() + y) * pixels))
+    )
+
+
+def photograph(backdrop: QWidget, windows: Iterable[QWidget], target: Path) -> bool:
+    ours = {int(w.winId()) for w in (backdrop, *windows)}
 
     def uncovered() -> bool:
-        r = backdrop.geometry()
-        points = ((px, py) for px in range(r.left(), r.right(), 9) for py in range(r.top(), r.bottom(), 9))
-        return all(user32.WindowFromPoint(wintypes.POINT(*point)) in ours for point in points)
+        points = ((x, y) for x in range(0, backdrop.width(), 9) for y in range(0, backdrop.height(), 9))
+        return all(window_at(backdrop, *point) in ours for point in points)
 
+    screen = backdrop.screen()
+    at = backdrop.pos() - screen.geometry().topLeft()
+    if not uncovered():
+        print("  not photographed: something else is in front")
+        return False
+    photo = screen.grabWindow(0, at.x(), at.y(), backdrop.width(), backdrop.height()).toImage()
+    if not uncovered():
+        print("  photo discarded: something else came in front")
+        return False
+    colors = {photo.pixel(x, y) for x in range(0, photo.width(), 11) for y in range(0, photo.height(), 11)}
+    if len(colors) < 20:
+        print("  photo discarded: it is blank. The session is locked or disconnected, so Windows draws nothing.")
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    print("  saved", target)
+    return photo.save(str(target))
+
+
+def report(what: str, good: bool) -> bool:
+    print(f"  {what}: {'yes' if good else 'NO'}")
+    return good
+
+
+def show_backdrop(app: QApplication, width: int, height: int) -> Backdrop:
+    area = app.primaryScreen().availableGeometry()
+    backdrop = Backdrop()
+    backdrop.setGeometry(area.x() + 40, area.y() + 40, width, height)
+    backdrop.show()
+    return backdrop
+
+
+def check_panes(app: QApplication, scale: float, target: Path) -> bool:
+    step = sum(d[0].width + 14 for d in DESIGNS) + 14
+    backdrop = show_backdrop(app, round((step * 2 + 16) * scale), round(356 * scale))
+    windows: list[Panes] = []
     try:
-        until = time.monotonic() + 1.5
-        while time.monotonic() < until:
-            app.processEvents()
-            time.sleep(0.02)
-        for method, px, py in gaps:
-            through = user32.WindowFromPoint(wintypes.POINT(px, py)) == int(backdrop.winId())
-            print(f"  click in a gap, {method}: {'passes through' if through else 'IS CAUGHT'}")
-        if not uncovered():
-            print("  not photographed: something else is in front")
-            return False
-        origin = screen.geometry().topLeft()
-        photo = screen.grabWindow(
-            0, backdrop.x() - origin.x(), backdrop.y() - origin.y(), backdrop.width(), backdrop.height()
-        ).toImage()
-        if not uncovered():
-            print("  photo discarded: something else came in front")
-            return False
-        colors = {photo.pixel(px, py) for px in range(0, photo.width(), 11) for py in range(0, photo.height(), 11)}
-        if len(colors) < 20:
-            print("  photo discarded: it is blank. The session is locked or disconnected, so Windows draws nothing.")
-            return False
-        target.parent.mkdir(parents=True, exist_ok=True)
-        return photo.save(str(target))
+        for column, blur in enumerate((True, False)):
+            x = 16 + column * step
+            for panes in DESIGNS:
+                window = Panes(panes, scale, blur)
+                window.move(backdrop.x() + round(x * scale), backdrop.y() + round(16 * scale))
+                window.show()
+                windows.append(window)
+                x += panes[0].width + 14
+        wait(app, 1)
+        ok = report("blur is on", all(w.backing.active for w in windows[:3]))
+        gaps = [window_at(w, 50 * scale, 107 * scale if w.backing.panes[0].width == 104 else 111 * scale)
+                for w in windows if len(w.backing.panes) > 1]  # fmt: skip
+        ok &= report("clicks in the gaps pass through", all(hwnd == int(backdrop.winId()) for hwnd in gaps))
+        ok &= report(
+            "clicks on a pane are caught", all(window_at(w, 30 * scale, 50 * scale) == int(w.winId()) for w in windows)
+        )
+        return photograph(backdrop, windows, target) and ok
     finally:
-        for window in (*glasses, backdrop):
+        for window in (*windows, backdrop):
             window.close()
+
+
+def check_strip(app: QApplication, theme: Theme, target: Path) -> bool:
+    before = user32.GetForegroundWindow()
+    backdrop = show_backdrop(app, 420, 620)
+    area = Rect(backdrop.x(), backdrop.y(), backdrop.width(), backdrop.height())
+    controller = StripController(lambda: (Display("backdrop", area, area, True),))
+    controller.set_config(StripConfig(theme=theme))
+    service = SamplerService(Sampler(WindowsSource()))
+    service.updated.connect(controller.show_view)
+    strip = controller.strip
+    try:
+        service.start()
+        controller.set_visible(True)
+        wait(app, 3)
+        start = QPointF(strip.pos()) + QPointF(30, 300)
+        strip.press(start)
+        for i in range(1, 40):
+            strip.drag(start - QPointF(i * 5, 0))
+            wait(app, 0.01)
+        followed = user32.GetWindow(int(strip.winId()), GW_HWNDNEXT) == strip.backing._glass.hwnd
+        ok = report("the glass is right beneath the strip after a drag", followed)
+        strip.cancel_drag()
+        controller.show_toolbar()
+        controller.show_flyout(GadgetId.CPU)
+        wait(app, 1)
+        ok &= report("the focus stayed where it was", user32.GetForegroundWindow() == before)
+        return photograph(backdrop, (strip, controller.toolbar, controller.flyout), target) and ok
+    finally:
+        service.close()
+        controller.close()
+        backdrop.close()
 
 
 def main() -> int:
     folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("build/glass")
     app = QApplication([])
+    app.setQuitOnLastWindowClosed(False)
     ok = True
     for percent in (100, 150):
-        target = folder / f"glass-{percent}.png"
-        print(f"{percent}%")
-        saved = check(app, percent / 100, target)
-        print("  saved" if saved else "  FAILED", target)
-        ok = ok and saved
+        print(f"Panes at {percent}%")
+        ok &= check_panes(app, percent / 100, folder / f"glass-{percent}.png")
+    for theme in Theme:
+        print(f"Strip, {theme}")
+        ok &= check_strip(app, theme, folder / f"strip-{theme}.png")
+    print("All good" if ok else "SOMETHING FAILED")
     return 0 if ok else 1
 
 
