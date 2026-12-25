@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from winfo.config import Config, ConfigFile, Design, Edge, GadgetId, StripConfig
+from winfo.groups import arranged
 from winfo.sensors import pdh
 
 CPU_LIMIT = 0.5  # percent of the whole PC
@@ -244,6 +245,7 @@ def main() -> int:
     p.add_argument("--second-hand", action="store_true")
     p.add_argument("--no-blur", action="store_true")
     p.add_argument("--exe", help="an installed winfo.exe to measure instead of this folder")
+    p.add_argument("--groups", action="store_true", help="the groups of a first run, on both sides, not one strip")
     p.add_argument("--dwm", type=int, metavar="PAIRS", help="instead compare dwm.exe with and without the strip")
     p.add_argument("--popup", type=GadgetId, choices=list(GadgetId), help="keep this gadget's pop-up open")
     p.add_argument("--serve", type=GadgetId, help=argparse.SUPPRESS)  # used by this script itself
@@ -256,7 +258,8 @@ def main() -> int:
         command = [sys.executable, str(Path(__file__).resolve()), "--serve", a.popup]
     with tempfile.TemporaryDirectory(prefix="winfo-perf-", ignore_cleanup_errors=True) as home:
         strip = StripConfig(design=a.design, edge=a.edge, second_hand=a.second_hand, blur=not a.no_blur)
-        ConfigFile(Path(home) / "config.toml").save(Config(strips=(strip,)))
+        strips = arranged((strip,), claude=False, spread=True) if a.groups else (strip,)
+        ConfigFile(Path(home) / "config.toml").save(Config(strips=strips))
         print(f"{a.design}, {a.edge} edge")
         if a.dwm:
             compare_dwm(command, home, a.seconds, a.dwm)

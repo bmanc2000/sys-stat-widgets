@@ -26,6 +26,17 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 - [ ] Between displays with different scaling, the strip stays under the pointer and has the right size when dropped.
 - [ ] Unplugging its display moves it to the main one; plugging it in again brings it back.
 
+## Groups
+
+- [ ] Without a settings file, Performance and Time (and Claude, where it is used) appear below each other, or on both sides.
+- [ ] Dragged beside, onto and between others, a group lands where the outline is. Another design or one more gadget
+      pushes the neighbours; undone, they go back. The same with an upright and a flat group in one corner.
+- [ ] *Reserve space* for two groups at one edge: a maximized window stops beside the thicker one, and stays there while either is
+      hidden, moved away or deleted. After ending winfo in Task Manager and starting it again no empty band is left.
+- [ ] The design button, clicked quickly many times at each edge and corner: the button stays under the pointer, only that group
+      changes, and a maximized window moves once, after the last click. Right-click and Shift+click go back.
+- [ ] Full screen on one display hides only the groups there. The tray's *Groups* menu hides and shows each.
+
 ## Hover
 
 - [ ] The toolbar appears beside the strip, and nothing in the strip moves.
@@ -37,7 +48,8 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 ## Settings
 
 - [ ] Every setting applies at once, and is still there after a restart. Dragging the transparency slider is smooth.
-- [ ] Dragging a gadget in the list changes the order in the strip.
+- [ ] Dragging a gadget in the list changes the order in the strip. Dragging a group in the map moves it on the desktop.
+- [ ] The window can be resized at every edge and corner, also on a display with other scaling.
 - [ ] An edit in `config.toml` shows in the open window on saving.
 - [ ] The window looks right with Windows in dark and in light mode, and at 150% scaling. The lists that drop down match it.
 - [ ] It is in the taskbar and in Alt+Tab. Its glass follows when it is dragged, also to a display with other scaling, and is gone

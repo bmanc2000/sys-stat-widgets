@@ -52,7 +52,8 @@ With a uv older than 0.9, write `uv tool run uv@latest` in place of `uv` in the 
 
 - **Move:** drag the strip. It slides along its edge and stays where you drop it; pull it away to undock it. Near an edge an
   outline shows where it will dock. Slide along an edge into the corner to keep that direction. Anywhere else it floats.
-- **Toolbar:** appears beside the strip while the pointer is on it: move, layer, settings.
+- **Groups:** gadgets can be spread over up to eight strips, each with its own name, design and place. Make and fill them in settings.
+- **Toolbar:** appears beside a strip while the pointer is on it: move, next design (right-click: the one before), layer, settings.
 - **Details:** point at a gadget. CPU, GPU and network show graphs of the last 1 or 5 minutes.
 - **Calendar:** point at it for three months. Arrows or the wheel change the month, clicking its name returns to today, clicking
   a day opens it in Google Calendar or Outlook. Events of the day come from Google Calendar, once
@@ -67,6 +68,9 @@ winfo runs. The log `winfo.log` is in the same folder.
 
 | In the window | In the file | What it does |
 |---|---|---|
+| (each group) | `[[strips]]` | One such part for each group, with the settings from here to *5 min in a pop-up* |
+| Name | `name` | What the toolbar and the tray menu call it |
+| Show this group | `visible` | Also in the tray menu |
 | Design | `design` | `sliver`, `dials` or `panels` |
 | Dock to | `display`, `edge` | Which display, and `left`, `right`, `top`, `bottom` or `float`. If the display is not connected, the strip is on the main one until it is |
 | Top, Middle, Bottom (or Left, Middle, Right) | `align` | Where along the edge: `start`, `middle` or `end`; `free` for any other place |
@@ -76,7 +80,7 @@ winfo runs. The log `winfo.log` is in the same folder.
 | Dark, Light | `theme` | Colours of glass and text |
 | Transparency | `opacity` | How much tint the glass has, 0.05 to 0.9. Text is always solid |
 | Blur | `blur` | Blur what is behind. Needs Windows 11 with transparency effects turned on |
-| Gadgets | `order`, `hidden` | Which are shown, and in what order |
+| Gadgets in this group | `order`, `hidden` | Which belong to it, in what order, and which of them are off. A gadget in no group is off |
 | Second hand on clock | `second_hand` | Off by default |
 | (1 min, 5 min in a pop-up) | `graph_minutes` | How far back its graphs go: 1 or 5 |
 | Open dates in | `calendar` | `automatic` (follows the PC's mail app), `google`, `outlook` or `outlook_web` |

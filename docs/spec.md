@@ -31,7 +31,7 @@ calendar in as little screen width as possible, looks good, and costs almost not
 
 ## Gadgets
 
-Each can be turned on or off. Order can be changed in settings.
+Each is in one group, or off. The order within a group can be changed in settings.
 
 | Gadget | Shows | On hover |
 |---|---|---|
@@ -75,10 +75,31 @@ the end they are left out, so that every core fits on the display.
 
 **Colours:** blue is always read or download, orange is always write or upload. A load above 90% turns red.
 
+## Groups
+
+Gadgets are in groups, at most eight. Each is a strip with its own name, gadgets, design, place, layer and glass.
+
+- **First start:** *Performance*, *Time* and, where Claude Code is used, *Claude*, in Panels, one below another at the right edge.
+  If they do not fit at full size, Performance goes to the left edge and Claude to the bottom right. Settings from 0.1.0 stay one
+  group; *Arrange in groups* makes the same groups of them, after a question, in the look of the first group and with a copy of the
+  settings file kept. Gadgets that were off stay off.
+- **Beside each other:** groups docked to the same display never cover each other, and keep 6 px between them. One that grows
+  pushes its neighbours as little as possible; they go back when there is room. In a corner the upright group stays and the
+  flat one ends before it. A floating group may lie over others.
+- **Dragging:** a group also snaps to the end of a neighbour. Dropped onto one, it lands at the nearest free place; only if none is
+  large enough do the others give way. The outline shows the true result.
+- **No room for all:** the groups at an edge shrink together, to 75% at most. Then gadgets are left out, from the last group first;
+  every group keeps one as long as it can.
+- **Reserve space:** the groups at one edge share one band, as thick as the thickest that reserves.
+- **Design button** in the toolbar: a click goes to the next design of that group only, a right-click or Shift+click to the
+  one before. The toolbar stays under the pointer meanwhile. Reserved space follows 0.7 s after the last click, so that other
+  windows move once.
+- **Settings** can add, name, fill, hide and delete groups. Deleting turns the group's gadgets off and can be undone there.
+
 ## The strip
 
-- **No permanent controls.** On hover, a small toolbar appears beside the strip (move, layer, settings), outside its
-  footprint. Nothing in the strip shifts.
+- **No permanent controls.** On hover, a small toolbar appears beside the strip (its group's name, move, design, layer,
+  settings), outside its footprint. Nothing in the strip shifts.
 - **Moving:** drag the strip. Near an edge of any display, an outline shows exactly where it will land and dropping docks it
   there; anywhere else it floats. Settings offers the same choices by display, edge and place along the edge.
 - **Sliding:** a docked strip that is dragged stays at its edge and slides along it, until it is pulled 48 px away. It stays
@@ -89,15 +110,17 @@ the end they are left out, so that every core fits on the display.
   keeps the strip upright, along the top edge flat.
 - **Layer:** *On top*; *Behind windows*; *Reserve space*, where maximized windows stop beside the strip. Reserve space
   needs a docked strip. A floating strip uses On top instead.
-- **Full screen:** the strip hides while an app is full screen on its display. Show in the tray brings it back anyway.
+- **Full screen:** the strips on a display hide while an app is full screen there. Show in the tray brings it back anyway.
 - **Glass:** transparency, blur on or off, dark or light. Text stays solid. Blur has no strength setting because
   Windows does not offer one through the method used.
   Blur needs Windows 11 with transparency effects turned on; otherwise the tint is stronger instead.
-- **Settings window:** frosted glass too, dark or light like the strip, with a tint of 80% whatever the strip's transparency and
-  blur are. Otherwise an ordinary window: in the taskbar, moved by its title row, closed with its button, Alt+F4 or Esc, and
-  usable with the keyboard alone. It scrolls when the display is low. Without blur it is nearly solid (97%); in high contrast it
+- **Settings window:** 860 x 600 and resizable, with the pages Groups, Performance, Calendar, Claude and General. Its map shows the
+  groups on the displays, to choose one or drag it elsewhere. Theme, second hand and the graphs' minutes apply to all groups.
+  Frosted glass too, dark or light like the strips, with a tint of 72% whatever their transparency and blur are (the mockup's 66%
+  gives quiet text a contrast of only 3.8). Otherwise an ordinary window: in the taskbar, moved by its title row, closed with its
+  button, Alt+F4 or Esc, and usable with the keyboard alone. Pages scroll when the window is low. Without blur it is nearly solid (97%); in high contrast it
   is solid and in the colours of the contrast theme. Text has a contrast of at least 4.5 over anything.
-- **Tray icon:** show or hide, on top of windows (so a strip behind windows can be brought back), settings, start at
+- **Tray icon:** show or hide all, or one group by its name, on top of windows (so a strip behind windows can be brought back), settings, start at
   login, quit.
 
 ## Displays

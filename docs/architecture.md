@@ -36,7 +36,8 @@ winfo/
     topology.py     cores and their types, drives, adapters, memory
     source.py       everything the sampler asks Windows for, behind one interface tests can replace
     sampler.py      one sample per tick -> Reading
-  placement.py      pure geometry: edges, snapping, scaling, fallback display
+  groups.py         make, fill, name, delete and arrange groups
+  placement.py      pure geometry: edges, snapping, scaling, several groups at an edge, fallback display
   history.py        five minutes of every graph, in compact arrays
   month.py          calendar arithmetic
   calendars.py      where a clicked day opens, and which Outlook this PC has
@@ -58,11 +59,13 @@ winfo/
     shadow.py       soft shadow of toolbar and flyout
     painting.py     a painter that always ends and logs what went wrong
     strip.py        the window: layout, drag
-    controller.py   strip, toolbar and flyout together: hover, layer, links
+    places.py       puts all strips in their places together, and reserves space for them
+    controller.py   strip, toolbar and flyout of one group: hover, design, layer, links
     displays.py     Qt's screens as placement displays
     guide.py        where a dragged strip will land
     graphs.py  tables.py  months.py  what the flyout shows: graphs, words, three months with events
-    toolbar.py  flyout.py  settings.py  frosted.py  google_card.py  tray.py  theme.py
+    settings.py     the settings window; groups_page.py, group_map.py and form.py are parts of it, frosted.py its glass and controls
+    toolbar.py  flyout.py  google_card.py  tray.py  theme.py
     setup_steps.py  `google-calendar-setup.md`, which is in the package, as a page for the browser
     designs/
       base.py       Design interface, shapes and their painting
@@ -236,6 +239,21 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py docs
   clicks through. Painted in the content window it would catch them, because its pixels are not fully transparent.
 - **Without blur** (Windows 10, transparency effects off, or a failure) the tint is made stronger, so text stays readable.
 
+## Groups
+
+A group is a `StripConfig`. `App` has one `StripController` for each; they share the sampler, the calendar, the tray and one
+`Places`. After a change `groups.match` finds which controller goes on with which group, so windows are not made anew.
+
+- **Placing.** Only `Places.refit` moves strips. It gives all of a display to `placement.arrange`, a function of the settings and
+  sizes alone: nothing is remembered, so a neighbour that gave way goes back by itself. Along an edge `spread` finds the places
+  that differ least from the wanted ones (least squares, order kept). `land` tries the plain place and both sides of every
+  neighbour, and takes the one that moves the others least. The outline and the map in settings use the same functions.
+- **Reserved space.** `AppBars` has one `AppBar` for each edge of a display. One strip's window holds it for all, and another
+  takes over only when that one is hidden, moved or closed. `reserved-space.txt` lists all these windows, for after a crash.
+- **Full screen** is looked for once per display with groups. A covered strip keeps its place and space.
+- **Settings pages of other parts** go in with `SettingsWindow.put(slot, widget)`; `Slot` names the places. The tab Claude shows once
+  its place is filled.
+
 ## Docking and displays
 
 - `placement.py` takes display rectangles, scaling, edge and strip length, and returns a rectangle. No Windows calls, so
@@ -297,7 +315,7 @@ applies it at once and saves it 0.4 s after the last one, because the transparen
 
 No setting the user wrote is lost on a save. The file is read again first, and once more just before it is replaced:
 settings edited by hand since then are kept, unless the app changes the same one. If any setting in the file was not used as
-written (locked at startup, a typo, an unknown, rejected or out-of-range value, the same setting changed twice), the file is
+written (locked at startup, a typo, a gadget in two groups, an unknown, rejected or out-of-range value, the same setting changed twice), the file is
 first copied to `config.kept-<time>.toml`. Comments are not kept and do not cause a copy; the first lines of the file say so.
 A file that can't be read is never replaced. While it can't be, it is tried again every 5 seconds. A change that could not be
 saved is kept in memory, joined with later edits by hand, and saved with the next change or at the end.
