@@ -9,7 +9,7 @@ from winfo.placement import Display, Rect
 from winfo.ui import toolbar
 from winfo.ui.glass import Backing
 from winfo.win32 import appbar
-from winfo.win32.appbar import EDGES, AppBar, Area
+from winfo.win32.appbar import EDGES, AppBar, AppBars, Area, Note
 from winfo.win32.messages import APP_BAR
 
 MAIN_MIDDLE, SECOND_LEFT = QPoint(800, 400), QPoint(1610, 300)
@@ -90,7 +90,7 @@ def note(tmp_path):
 
 @pytest.fixture
 def bar(windows, note):
-    return AppBar(note, windows)
+    return AppBar(Note(note), windows)
 
 
 @pytest.mark.parametrize(
@@ -168,7 +168,7 @@ def test_space_left_by_a_crash_is_given_back_at_the_next_start(bar, windows, not
     bar.reserve(5, Edge.RIGHT, 0, 0, 64)
     assert note.read_text() == "5"
     windows.windows.remove(5)  # the process is gone
-    later = AppBar(note, windows)
+    later = AppBar(Note(note), windows)
     later.recover()
     assert windows.bars == {}
     assert not note.exists()
@@ -191,7 +191,7 @@ def test_space_that_could_not_be_given_back_is_not_forgotten(bar, windows, note,
     assert note.read_text().split() == ["5", "6"]
     monkeypatch.setattr(windows, "send", send)
     windows.windows.clear()
-    AppBar(note, windows).recover()
+    AppBar(Note(note), windows).recover()
     assert windows.bars == {}
     assert not note.exists()
 
@@ -210,17 +210,17 @@ def test_giving_space_back_is_tried_again(bar, windows, note, monkeypatch):
 def test_note_of_a_window_that_exists_is_not_trusted(windows, note):
     note.write_text("6")  # Windows gave the number to another program's window
     windows.bars[6] = Edge.LEFT, Area(0, 0, 100, 860)
-    AppBar(note, windows).recover()
+    AppBar(Note(note), windows).recover()
     assert list(windows.bars) == [6]
     assert not note.exists()
 
 
 def test_unreadable_note(windows, note, caplog):
     note.write_text("nonsense")
-    AppBar(note, windows).recover()
+    AppBar(Note(note), windows).recover()
     assert "Could not read" in caplog.text
     assert not note.exists()
-    AppBar(None, windows).recover()
+    AppBar(Note(), windows).recover()
 
 
 # --- the strip --------------------------------------------------------------------------------
@@ -232,7 +232,7 @@ def desk(qtbot, windows, note, monkeypatch):
     monkeypatch.setattr(Backing, "follow", lambda _self: None)
     monkeypatch.setattr("winfo.ui.glass.messages.watch_session", lambda *_a, **_k: None)
     monkeypatch.setattr("winfo.ui.glass.native.window_rect", lambda _hwnd: None)
-    d = Desk(AppBar(note, windows))
+    d = Desk(AppBars(note, windows))
     yield d
     d.controller.close()
 
@@ -383,11 +383,12 @@ def test_strip_stays_put_while_qt_does_not_know_yet_that_the_space_is_free(desk,
     desk.controller.set_config(desk.saved[-1])  # back from being saved
     desk.strip.refit()
     assert not windows.bars
-    assert set(placed) == {before}
+    assert set(placed) <= {before}
+    assert rect(desk.strip) == before
     desk.displays[0] = MAIN  # now it does
     desk.strip.refit()
     assert rect(desk.strip) == before
-    assert desk.strip._freed is None
+    assert desk.strip.places._freed == {}
 
 
 def test_length_follows_the_space_that_was_really_reserved(desk, windows):

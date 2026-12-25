@@ -10,9 +10,9 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, Signal
 
-from winfo import calendars, outlook, paths
+from winfo import calendars, groups, outlook, paths
 from winfo.calendars import GoogleStatus, Link, Opens, Outlooks
-from winfo.config import CalendarApp, Config, ConfigFile, retry
+from winfo.config import CalendarApp, Config, ConfigFile, GadgetId, retry
 from winfo.events import Column, Events, Kind, State, ago
 from winfo.history import Trace
 from winfo.model import History, Reading
@@ -92,7 +92,7 @@ class SamplerService(QObject):
                 topology=self._sampler.topology,
                 history=self._history,
                 drive_letters=self._config.drives,
-                second_hand=self._config.strips[0].second_hand,
+                second_hand=any(s.second_hand for s in self._config.strips if GadgetId.CLOCK in s.shown),
                 trace=self._trace,
             )
         )
@@ -590,6 +590,7 @@ class Settings(QObject):
     def __init__(self, file: ConfigFile | None = None, delay_ms: int = 300, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._file = file or ConfigFile()
+        self.missing = not self._file.path.exists()  # nothing was ever saved here
         self.config = self._file.load()
         self._unsaved = False  # the last save failed, so the file lacks something
         # Editors often save by replacing the file, which shows up as a change to its folder. The delay lets them end.
@@ -645,13 +646,23 @@ class Settings(QObject):
             self.config = config
             self.changed.emit(config)
 
-    def change_strip(self, strip: StripConfig) -> None:
-        self.save(replace(self.config, strips=(strip, *self.config.strips[1:])))
+    def change_strip(self, strip: StripConfig, number: int = 0) -> None:
+        self.save(replace(self.config, strips=groups.change_to(self.config.strips, number, strip)))
 
     def change(self, config: Config) -> None:
         """Apply at once and save a moment later, as a slider changes many times a second."""
         self._apply(config)
         self._save_timer.start()
+
+    def keep_copy(self) -> bool:
+        """Keep the settings as they are now in a file beside them."""
+        self.flush()
+        try:
+            self._file.keep_copy()
+        except OSError:
+            log.exception("Could not keep a copy of the settings")
+            return False
+        return not self._unsaved
 
     def flush(self) -> None:
         """Save now what still waits for it."""

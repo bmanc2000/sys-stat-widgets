@@ -6,14 +6,15 @@ from datetime import datetime, timedelta
 import pytest
 from PySide6.QtCore import QModelIndex, QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QScrollArea
+from PySide6.QtWidgets import QApplication, QLabel
 
 from winfo.calendars import GoogleStatus, Link, MailApp, Outlooks
-from winfo.config import Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
+from winfo.config import USUAL_GADGETS, Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.google import Calendar
 from winfo.placement import Display, Rect
-from winfo.ui.settings import Facts, SettingsWindow
+from winfo.ui.settings import Facts, SettingsWindow, Slot, Tab
 
+STRONG = Qt.FocusPolicy.StrongFocus
 SCREEN = Rect(0, 0, 2560, 1440)
 FACTS = Facts(
     displays=(Display("DELL/1", SCREEN, SCREEN, True, 1.5, "DELL U3818DW"), Display("LG/2", SCREEN, SCREEN)),
@@ -25,7 +26,7 @@ FACTS = Facts(
 
 @pytest.fixture
 def window(qtbot):
-    w = SettingsWindow(lambda: ("DELL/1", 300, 200))
+    w = SettingsWindow(lambda _group: ("DELL/1", 300, 200))
     qtbot.addWidget(w)
     w.saved = []
     w.changed.connect(w.saved.append)
@@ -62,130 +63,132 @@ def test_showing_settings_changes_nothing(window):
                 opacity=0.25,
                 blur=False,
                 second_hand=True,
-                order=tuple(reversed(GadgetId)),
+                order=tuple(reversed(USUAL_GADGETS)),
                 hidden=(GadgetId.CPU,),
             ),
-            StripConfig(edge=Edge.LEFT),
+            StripConfig(edge=Edge.LEFT, order=()),
         ),
     )
     window.set_config(everything)
     assert window.saved == []
-    assert window.designs[Design.DIALS].isChecked()
-    assert window.display.currentData() == "LG/2"
-    assert window.edge.buttons[Edge.TOP].isChecked()
-    assert window.layer.buttons[Layer.RESERVE].isChecked()
+    assert window.groups.design.buttons[Design.DIALS].isChecked()
+    assert window.groups.display.currentData() == "LG/2"
+    assert window.groups.edge.buttons[Edge.TOP].isChecked()
+    assert window.groups.layer.buttons[Layer.RESERVE].isChecked()
     assert window.tone.buttons[Theme.LIGHT].isChecked()
-    assert window.transparency.value() == 75
-    assert not window.blur.isChecked()
+    assert window.groups.transparency.value() == 75
+    assert not window.groups.blur.isChecked()
     assert window.second_hand.isChecked()
-    assert window.gadgets.item(0).text() == "Network"
-    assert window.gadgets.item(4).checkState() == Qt.CheckState.Unchecked
+    assert window.groups.gadgets.item(0).text() == "Network"
+    assert window.groups.gadgets.item(4).checkState() == Qt.CheckState.Unchecked
     assert window.gpu.currentText() == "Dedicated"
     assert window.network.currentText() == "Wi-Fi"
     assert [d for d, box in window._drive_boxes.items() if box.isChecked()] == ["D"]
-    window.blur.click()  # everything else stays, the second strip too
+    window.groups.blur.click()  # everything else stays, the second strip too
     changed = replace(everything.strips[0], blur=True)
     assert window.saved == [replace(everything, strips=(changed, everything.strips[1]))]
 
 
 def test_designs_show_their_widths(window):
-    assert list(window.designs) == [Design.SLIVER, Design.DIALS, Design.PANELS]
-    window.designs[Design.PANELS].click()
+    buttons = window.groups.design.buttons
+    assert list(buttons) == list(Design)
+    assert [b.toolTip() for b in buttons.values()][:3] == ["64 px wide", "104 px wide", "136 px wide"]
+    window.groups.design.buttons[Design.PANELS].click()
     assert strip(window).design is Design.PANELS
 
 
 def test_place(window):
-    assert entries(window.display) == ["Main display", "1: DELL U3818DW, 3840 x 2160", "2: LG/2, 2560 x 1440"]
-    choose(window.display, "LG/2")
+    assert entries(window.groups.display) == ["Main display", "1: DELL U3818DW, 3840 x 2160", "2: LG/2, 2560 x 1440"]
+    choose(window.groups.display, "LG/2")
     assert strip(window).display == "LG/2"
-    window.edge.buttons[Edge.TOP].click()
+    window.groups.edge.buttons[Edge.TOP].click()
     assert strip(window).edge is Edge.TOP
-    window.edge.buttons[Edge.FLOAT].click()
+    window.groups.edge.buttons[Edge.FLOAT].click()
     assert strip(window) == StripConfig(edge=Edge.FLOAT, display="DELL/1", x=300, y=200)
 
 
 def test_place_along_the_edge(window):
     def names():
-        return [button.text() for button in window.align.buttons.values()]
+        return [button.text() for button in window.groups.align.buttons.values()]
 
     assert names() == ["Top", "Middle", "Bottom"]
-    window.align.buttons[Align.END].click()
+    window.groups.align.buttons[Align.END].click()
     assert strip(window).align is Align.END
-    window.edge.buttons[Edge.BOTTOM].click()
+    window.groups.edge.buttons[Edge.BOTTOM].click()
     assert names() == ["Left", "Middle", "Right"]
     assert strip(window).align is Align.END
-    window.edge.buttons[Edge.FLOAT].click()
-    assert not window.align.isEnabled()
+    window.groups.edge.buttons[Edge.FLOAT].click()
+    assert not window.groups.align.isEnabled()
 
 
 def test_position_along_the_edge_by_keyboard(window):
-    assert window.along.value() == 50
-    QTest.keyClick(window.along, Qt.Key.Key_Right)
+    assert window.groups.along.value() == 50
+    QTest.keyClick(window.groups.along, Qt.Key.Key_Right)
     assert (strip(window).align, strip(window).along) == (Align.FREE, 0.51)
-    assert not any(b.isChecked() for b in window.align.buttons.values())
-    QTest.keyClick(window.along, Qt.Key.Key_Left)
+    assert not any(b.isChecked() for b in window.groups.align.buttons.values())
+    QTest.keyClick(window.groups.along, Qt.Key.Key_Left)
     assert strip(window).align is Align.MIDDLE
-    assert window.align.buttons[Align.MIDDLE].isChecked()
-    QTest.keyClick(window.along, Qt.Key.Key_Home)
+    assert window.groups.align.buttons[Align.MIDDLE].isChecked()
+    QTest.keyClick(window.groups.along, Qt.Key.Key_Home)
     assert strip(window).align is Align.START
     window.set_config(Config(strips=(StripConfig(align=Align.FREE, along=0.337),)))
-    assert window.along.value() == 34
+    assert window.groups.along.value() == 34
     window.second_hand.click()
     assert strip(window).along == 0.337  # not rounded by looking at it
-    window.align.buttons[Align.END].click()
-    assert (strip(window).align, window.along.value()) == (Align.END, 100)
+    window.groups.align.buttons[Align.END].click()
+    assert (strip(window).align, window.groups.along.value()) == (Align.END, 100)
 
 
 def test_display_that_is_not_connected_stays_chosen(window):
     window.set_config(Config(strips=(StripConfig(display="gone"),)))
-    assert window.display.currentText() == "Another display, not connected now"
+    assert window.groups.display.currentText() == "Another display, not connected now"
     assert window.saved == []
 
 
 def test_floating_strip_cannot_reserve_space(window):
-    window.layer.buttons[Layer.RESERVE].click()
+    window.groups.layer.buttons[Layer.RESERVE].click()
     assert strip(window).layer is Layer.RESERVE
-    window.edge.buttons[Edge.FLOAT].click()
-    assert not window.layer.buttons[Layer.RESERVE].isEnabled()
-    assert window.layer.buttons[Layer.TOP].isChecked()
-    assert "docked" in window.layer_note.text()
+    window.groups.edge.buttons[Edge.FLOAT].click()
+    assert not window.groups.layer.buttons[Layer.RESERVE].isEnabled()
+    assert window.groups.layer.buttons[Layer.TOP].isChecked()
+    assert "docked" in window.groups.layer_note.text()
 
 
 def test_glass(window):
     window.tone.buttons[Theme.LIGHT].click()
-    window.transparency.setValue(95)
-    window.blur.click()
+    window.groups.transparency.setValue(95)
+    window.groups.blur.click()
     assert (strip(window).theme, strip(window).opacity, strip(window).blur) == (Theme.LIGHT, 0.05, False)
-    window.transparency.setValue(0)
+    window.groups.transparency.setValue(0)
     assert strip(window).opacity == 0.9
-    assert window.blur_note.isHidden()
+    assert window.groups.blur_note.isHidden()
     window.set_facts(replace(FACTS, blur_missing=True))
-    assert not window.blur_note.isHidden()
+    assert not window.groups.blur_note.isHidden()
 
 
 def test_gadgets_are_turned_off_and_moved(window):
-    window.gadgets.item(2).setCheckState(Qt.CheckState.Unchecked)
+    window.groups.gadgets.item(2).setCheckState(Qt.CheckState.Unchecked)
     assert strip(window).hidden == (GadgetId.CPU,)
-    assert not window.up.isEnabled()
-    window.gadgets.setCurrentRow(0)
-    assert not window.up.isEnabled()
-    window.down.click()
+    assert not window.groups.up.isEnabled()
+    window.groups.gadgets.setCurrentRow(0)
+    assert not window.groups.up.isEnabled()
+    window.groups.down.click()
     assert strip(window).order[:3] == (GadgetId.CALENDAR, GadgetId.CLOCK, GadgetId.CPU)
-    assert window.gadgets.currentRow() == 1
-    window.up.click()
-    assert strip(window).order == tuple(GadgetId)
-    window.gadgets.model().moveRow(QModelIndex(), 0, QModelIndex(), 7)  # what dragging does
+    assert window.groups.gadgets.currentRow() == 1
+    window.groups.up.click()
+    assert strip(window).order == USUAL_GADGETS
+    window.groups.gadgets.model().moveRow(QModelIndex(), 0, QModelIndex(), 7)  # what dragging does
     assert strip(window).order[-1] is GadgetId.CLOCK
     assert strip(window).hidden == (GadgetId.CPU,)
 
 
 def test_missing_gadgets_are_explained(window):
-    assert window.gadget_note.isHidden()
+    assert window.groups.gadget_note.isHidden()
     window.set_facts(replace(FACTS, left_out=(GadgetId.DRIVES, GadgetId.NETWORK), empty=(GadgetId.GPU,)))
-    text = window.gadget_note.text()
+    text = window.groups.gadget_note.text()
     assert "no room along this edge: Drives, Network." in text
     window.set_config(Config(strips=(StripConfig(edge=Edge.FLOAT),)))
-    assert "no room on this display: Drives, Network." in window.gadget_note.text()
+    assert "no room on this display: Drives, Network." in window.groups.gadget_note.text()
     assert "no graphics card" in text
 
 
@@ -241,22 +244,24 @@ def wheel_on(window, widget):
 
 
 def test_wheel_scrolls_the_page_and_changes_nothing(window, monkeypatch):
-    window.resize(window.width(), 300)
+    window.resize(window.width(), 330)
     window.show()
-    bar = window.findChild(QScrollArea).verticalScrollBar()
-    monkeypatch.setattr(type(window.display), "hasFocus", lambda _self: False)
-    monkeypatch.setattr(type(window.transparency), "hasFocus", lambda _self: False)
-    for widget in (window.display, window.gpu, window.network, window.transparency):
-        assert not widget.focusPolicy() & Qt.FocusPolicy.WheelFocus & ~Qt.FocusPolicy.StrongFocus
-        window.findChild(QScrollArea).ensureWidgetVisible(widget)
+    boxes = {window.groups.display, window.groups.transparency, window.groups.along}
+    assert not {w for w in (*boxes, window.gpu) if w.focusPolicy() & Qt.FocusPolicy.WheelFocus & ~STRONG}
+    page, bar = window.groups, window.groups.verticalScrollBar()
+    assert bar.maximum() > 60
+    for kind in (type(page.display), type(page.transparency)):
+        monkeypatch.setattr(kind, "hasFocus", lambda _self: False)
+    for widget in boxes:
+        page.ensureWidgetVisible(widget)
         bar.setValue(min(bar.value(), bar.maximum() - 60))
         before = bar.value()
         wheel_on(window, widget)
         assert bar.value() > before
     assert window.saved == []
-    monkeypatch.setattr(type(window.transparency), "hasFocus", lambda _self: True)
-    window.findChild(QScrollArea).ensureWidgetVisible(window.transparency)
-    wheel_on(window, window.transparency)
+    monkeypatch.setattr(type(page.transparency), "hasFocus", lambda _self: True)
+    page.ensureWidgetVisible(page.transparency)
+    wheel_on(window, page.transparency)
     assert window.saved
 
 
@@ -336,3 +341,226 @@ def test_google_card(window):
     card.main.click()
     assert asked == ["file_wanted", "steps_wanted", "sign_in", "canceled", ("b", True), "disconnected", "sign_in"]
     assert window.saved == []  # nothing of it is in the settings file
+
+
+# --- pages and groups -------------------------------------------------------------------------
+
+CPU, GPU, CLOCK, CALENDAR = GadgetId.CPU, GadgetId.GPU, GadgetId.CLOCK, GadgetId.CALENDAR
+TWO = Config(
+    strips=(
+        StripConfig(name="Speed", edge=Edge.LEFT, order=(CPU, GPU), hidden=(GPU,)),
+        StripConfig(name="Time", order=(CLOCK, CALENDAR), second_hand=True),
+    )
+)
+
+
+@pytest.fixture
+def two(window):
+    window.set_config(TWO)
+    return window
+
+
+def rows(window):
+    return [(g.value, on) for g, on in window.groups._listed_gadgets()]
+
+
+def test_tabs_by_keyboard(window, qtbot):
+    window.show()
+    window.activateWindow()
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is not None)
+    assert (window.width(), window.height()) == (740, 600)  # Qt's offscreen display is 800 wide
+    assert window.tab is Tab.GROUPS
+    assert window.focusWidget() is window.tabs.buttons[Tab.GROUPS]
+    QTest.keyClick(window.focusWidget(), Qt.Key.Key_Down)
+    assert window.tab is Tab.PERFORMANCE
+    assert window.gpu.isVisible()
+    QTest.keyClick(window.focusWidget(), Qt.Key.Key_Down)
+    QTest.keyClick(window.focusWidget(), Qt.Key.Key_Down)
+    assert window.tab is Tab.GENERAL  # Claude has nothing to show
+    assert window.start_at_login.isVisible()
+
+
+def test_other_parts_put_their_cards_in(window):
+    window.show()
+    cards = {slot: QLabel(slot.value) for slot in Slot}
+    assert window.tabs.buttons[Tab.CLAUDE].isHidden()
+    for slot, card in cards.items():
+        window.put(slot, card)
+    for tab, slot in ((Tab.PERFORMANCE, Slot.PROCESSES), (Tab.CALENDAR, Slot.CALENDAR_LINK), (Tab.CLAUDE, Slot.CLAUDE)):
+        window.show_tab(tab)
+        assert window.tab is tab
+        assert cards[slot].isVisible()
+
+
+def test_settings_for_every_group_alike(two):
+    two.tone.buttons[Theme.LIGHT].click()
+    two.minutes.buttons[5].click()
+    assert two.second_hand.isChecked()
+    two.second_hand.click()
+    for s in two.saved[-1].strips:
+        assert (s.theme, s.graph_minutes, s.second_hand) == (Theme.LIGHT, 5, False)
+    two.groups.blur.click()  # the pages know of each other's changes
+    assert [(s.blur, s.theme) for s in two.saved[-1].strips] == [(False, Theme.LIGHT), (True, Theme.LIGHT)]
+
+
+def test_a_group_is_chosen_and_changed_by_itself(two):
+    two.groups.map.blocks[1].click()
+    assert two.groups.name.text() == "Time"
+    assert two.saved == []
+    two.groups.design.buttons[Design.PANELS].click()
+    assert two.saved[-1].strips == (TWO.strips[0], replace(TWO.strips[1], design=Design.PANELS))
+    two.show_group(0)
+    assert two.groups.name.text() == "Speed"
+
+
+def test_rename(two):
+    two.groups.name.selectAll()
+    QTest.keyClicks(two.groups.name, "R&D")
+    assert two.saved[-1].strips[0].name == "R&D"
+    assert two.groups.map.blocks[0].title == "R&D"
+    two.groups.name.clear()
+    two.groups.name.textEdited.emit("")
+    assert two.groups.map.blocks[0].title == "Group 1"
+    assert two.groups.name.placeholderText() == "Group 1"
+
+
+def test_new_group(two):
+    two.groups.new.click()
+    new = two.saved[-1].strips[2]
+    assert (new.name, new.order) == ("Group 3", ())
+    assert two.groups.group == 2
+    assert "no gadgets" in two.groups.gadget_note.text()
+    for _ in range(9):
+        two.groups.new.click()
+    assert len(two.saved[-1].strips) == 8
+    assert not two.groups.new.isEnabled()
+
+
+def test_delete_and_undo(two):
+    assert two.groups.delete.isEnabled()
+    two.show_group(1)
+    two.groups.delete.click()
+    assert two.saved[-1].strips == TWO.strips[:1]
+    assert not two.groups.delete.isEnabled()  # the last one
+    assert "Time was deleted" in two.groups.notice.text.text()
+    assert ("clock", False) in rows(two)
+    two.groups.notice.yes.click()
+    assert two.saved[-1] == TWO
+    assert two.groups.group == 1
+    assert two.groups.notice.isHidden()
+
+
+def test_undo_leaves_a_gadget_where_it_went_meanwhile(two):
+    two.show_group(1)
+    two.groups.delete.click()
+    clock = [g for g, _ in rows(two)].index("clock")
+    two.groups.gadgets.item(clock).setCheckState(Qt.CheckState.Checked)
+    two.groups.notice.yes.click()
+    assert [s.shown for s in two.saved[-1].strips] == [(CPU, CLOCK), (CALENDAR,)]
+
+
+def test_gadgets_of_other_groups_can_be_moved_here(two):
+    assert rows(two)[:2] == [("cpu", True), ("gpu", False)]
+    assert ("clock", False) not in rows(two)
+    assert entries(two.groups.others) == ["Clock (Time)", "Calendar (Time)"]
+    choose(two.groups.others, "calendar")
+    two.groups.move_here.click()
+    assert [s.shown for s in two.saved[-1].strips] == [(CPU, CALENDAR), (CLOCK,)]
+    two.groups.move_here.click()
+    assert two.groups.others_row.isHidden()
+
+
+def test_a_gadget_that_is_off_has_no_place_to_move_to(two):
+    two.groups.gadgets.setCurrentRow(1)
+    assert two.groups.up.isEnabled()
+    assert not two.groups.down.isEnabled()
+    two.groups.gadgets.setCurrentRow(2)
+    assert not two.groups.up.isEnabled()
+    two.groups.gadgets.item(2).setCheckState(Qt.CheckState.Checked)
+    assert two.saved[-1].strips[0].order == (CPU, GPU, GadgetId.MEMORY)
+    assert two.groups.up.isEnabled()
+
+
+def test_arranging_is_asked_first(two, qtbot):
+    asked = []
+    two.arrange_requested.connect(lambda: asked.append(1))
+    two.groups.arrange.click()
+    assert "Performance and Time" in two.groups.notice.text.text()
+    two.groups.notice.no.click()
+    assert asked == []
+    two.groups.arrange.click()
+    two.groups.notice.yes.click()
+    assert asked == [1]
+    assert two.saved == []
+
+
+def test_hidden_group_can_be_shown_again(two):
+    two.groups.shown.click()
+    assert two.saved[-1].strips[0].visible is False
+    two.groups.shown.click()
+    assert two.saved[-1] == TWO
+
+
+# --- the map ----------------------------------------------------------------------------------
+
+PLACES = (("DELL/1", Rect(0, 0, 64, 900)), ("LG/2", Rect(2496, 1000, 64, 440)))
+
+
+@pytest.fixture
+def mapped(two):
+    two.set_facts(replace(FACTS, places=PLACES))
+    two.show()
+    return two.groups.map
+
+
+def pull(block, to):
+    """Drag a block so that the point at 10, 10 of it is at ``to`` in the map."""
+    grab = QPoint(10, 10)
+    QTest.mousePress(block, Qt.MouseButton.LeftButton, pos=grab)
+    for part in (0.5, 1):
+        at = block.pos() + (to - grab - block.pos()) * part
+        QTest.mouseMove(block, block.mapFromParent(at + grab))
+        QApplication.processEvents()
+    QTest.mouseRelease(block, Qt.MouseButton.LeftButton, pos=grab)
+
+
+def test_map_shows_where_the_groups_are(mapped):
+    speed, time = (b.geometry() for b in mapped.blocks)
+    assert speed.left() == 4
+    assert time.right() == mapped.width() - 5
+    assert speed.height() > time.height() > 20
+    assert mapped.blocks[0].isChecked()
+    assert not mapped.grab().isNull()
+
+
+@pytest.mark.parametrize("count", range(1, 9))
+def test_blocks_never_cover_each_other(window, count):
+    window.show()
+    for edge in Edge:
+        strips = tuple(StripConfig(edge=edge if n % 2 else Edge.RIGHT, order=()) for n in range(count))
+        window.set_config(Config(strips=strips))
+        blocks = [
+            b.geometry() for b, s in zip(window.groups.map.blocks, strips, strict=True) if s.edge is not Edge.FLOAT
+        ]
+        assert not [1 for i, a in enumerate(blocks) for b in blocks[i + 1 :] if a.intersects(b)]
+        assert all(window.groups.map.rect().contains(b) for b in blocks)
+
+
+def test_group_is_dragged_in_the_map(two, mapped):
+    asked = []
+    two.groups._drop = lambda *place: asked.append(place) or replace(TWO.strips[0], edge=place[2])
+    middle = mapped.width() // 2
+    pull(mapped.blocks[0], QPoint(middle - 20, 60))  # the right edge of the first display
+    ((group, display, edge, part),) = asked
+    assert (group, display, edge) == (0, "DELL/1", Edge.RIGHT)
+    assert 0 < part <= 1
+    assert two.saved[-1].strips[0].edge is Edge.RIGHT
+
+
+def test_group_dropped_in_the_middle_of_the_map_floats(two, mapped):
+    pull(mapped.blocks[1], QPoint(round(mapped.width() * 0.75), 60))
+    floated = two.saved[-1].strips[1]
+    assert (floated.edge, floated.display) == (Edge.FLOAT, "LG/2")
+    assert 0 < floated.x < 2560
+    assert 0 < floated.y < 1440
+    assert two.groups.group == 1  # and it is chosen

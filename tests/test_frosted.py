@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from winfo.config import Theme
 from winfo.ui import frosted
-from winfo.ui.frosted import Button, CheckBox, CheckList, Choices, ComboBox, FrostedWindow, Slider
+from winfo.ui.frosted import Button, CheckBox, CheckList, Choices, ComboBox, FrostedWindow, Page, Slider
 from winfo.win32 import glass as native
 from winfo.win32 import zorder
 from winfo.win32.messages import Event
@@ -28,10 +28,19 @@ def contrast(monkeypatch):
     return on
 
 
+def make_window():
+    w = FrostedWindow("Test", 860, 600)
+    w.page = Page()
+    line = QVBoxLayout(w.content)
+    line.setContentsMargins(0, 0, 0, 0)
+    line.addWidget(w.page)
+    return w
+
+
 @pytest.fixture
 def window(qtbot, contrast):
-    w = FrostedWindow("Test", 430)
-    column = QVBoxLayout(w.page)
+    w = make_window()
+    column = QVBoxLayout(w.page.body)
     w.choices, w.check, w.box = Choices({1: "One", 2: "Two"}), CheckBox("Check"), ComboBox()
     w.box.addItems(["a", "b"])
     for each in (w.choices, w.check, w.box, Slider(), Button("Button"), CheckList()):
@@ -78,18 +87,18 @@ def test_it_scrolls_on_a_low_display_and_stays_on_it(window, monkeypatch):
         def availableGeometry(self):
             return self.rect
 
-    window.page.layout().addSpacing(900)
+    window.page.body.layout().addSpacing(900)
     monkeypatch.setattr(window, "screen", lambda: Screen(0, 0, 800, 600))
     window.show()
-    assert window.height() == 540
-    assert window.area.verticalScrollBar().maximum() > 0
+    assert (window.width(), window.height()) == (740, 540)
+    assert window.page.verticalScrollBar().maximum() > 0
     window.move(5000, 5000)  # as when its display is gone
     window.fit()
     assert 0 < window.x() < 800
     assert 0 < window.y() < 600
     monkeypatch.setattr(window, "screen", lambda: Screen(0, 0, 3000, 3000))
     window.fit()
-    assert 900 < window.height() < 1500
+    assert (window.width(), window.height()) == (860, 600)  # as large as it was made
 
 
 def test_focus_shows_for_the_keyboard_only(window, qtbot):
@@ -154,10 +163,10 @@ def test_another_contrast_theme(window, contrast, qtbot, monkeypatch):
 
 @pytest.mark.parametrize("text", ["R&D", "&File", "A && B", "Last &"])
 def test_names_are_shown_as_they_are(qtbot, text, monkeypatch):
-    w = FrostedWindow("Test", 430)
+    w = make_window()
     qtbot.addWidget(w)
     box = CheckBox(text)
-    QVBoxLayout(w.page).addWidget(box)
+    QVBoxLayout(w.page.body).addWidget(box)
     assert box.shortcut().isEmpty()
     assert box.accessibleName() == text
     written = []
@@ -198,6 +207,8 @@ def test_text_can_be_read_over_anything(theme, below):
         "hovered": ratio(over(look.ink, over(look.track, glass)), over(look.track, glass)),
         "chosen": ratio(over(look.on_chosen, glass), over(look.chosen, glass)),
         "mark": ratio(over(look.mark, glass), glass),
+        "late": ratio(over(look.late, glass), glass),
+        "typed": ratio(over(look.ink, over(look.track, glass)), over(look.track, glass)),
     }
     print(theme, below, {k: round(v, 1) for k, v in found.items()})  # shown by pytest -s
     assert min(found.values()) >= 4.5

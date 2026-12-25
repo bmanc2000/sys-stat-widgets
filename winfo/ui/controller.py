@@ -8,11 +8,13 @@ from PySide6.QtGui import QGuiApplication
 
 from winfo import placement
 from winfo.config import Edge, GadgetId, Layer, StripConfig
+from winfo.groups import next_design
 from winfo.month import Month
 from winfo.placement import Rect
 from winfo.ui import graphs, theme, toolbar
 from winfo.ui.displays import current_displays
 from winfo.ui.flyout import Flyout
+from winfo.ui.places import Places
 from winfo.ui.strip import Strip
 from winfo.ui.toolbar import Toolbar
 from winfo.view import details
@@ -27,7 +29,7 @@ if TYPE_CHECKING:
     from winfo.placement import Display
     from winfo.ui.designs.base import Drawing, Spot
     from winfo.view import View
-    from winfo.win32.appbar import AppBar
+    from winfo.win32.appbar import AppBars
 
 # How long they stay after the pointer has left, so that it can be moved onto them.
 FLYOUT_LINGER_MS = 260
@@ -52,20 +54,23 @@ class StripController(QObject):
         self,
         calendar: Calendar,
         displays: Callable[[], tuple[Display, ...]] = current_displays,
-        appbar: AppBar | None = None,
+        appbars: AppBars | None = None,
         parent: QObject | None = None,
+        places: Places | None = None,
     ) -> None:
+        """``places`` is shared by the strips that must not cover each other."""
         super().__init__(parent)
-        self._displays = displays
         self._calendar = calendar
         self._config: StripConfig | None = None
         self._view: View | None = None
         self._gadget: GadgetId | None = None  # the one the flyout is about
-        self.strip = Strip(displays, appbar)
+        self._places = places or Places(displays, appbars, self)
+        self.strip = Strip(self._places)
+        self._toolbar_stays = False  # under the pointer, though the strip has changed its size
         self.toolbar = Toolbar()
         self.flyout = Flyout()
         self._flyout_timer = self._timer(FLYOUT_LINGER_MS, self.hide_flyout)
-        self._toolbar_timer = self._timer(TOOLBAR_LINGER_MS, self.toolbar.hide)
+        self._toolbar_timer = self._timer(TOOLBAR_LINGER_MS, self._hide_toolbar)
 
         self.strip.pointed_at.connect(self._pointed_at)
         self.strip.left.connect(self._left)
@@ -76,9 +81,11 @@ class StripController(QObject):
         self.strip.drag_started.connect(self._drag_started)
         self.strip.dropped.connect(self._change)
         self.strip.drag_cancelled.connect(self.hide_extras)
+        self.strip.moved.connect(self._strip_moved)
         self.toolbar.entered.connect(self._toolbar_timer.stop)
-        self.toolbar.left.connect(self._left)
+        self.toolbar.left.connect(self._toolbar_left)
         self.toolbar.clicked.connect(self._button_clicked)
+        self.toolbar.clicked_back.connect(lambda button: self._button_clicked(button, back=True))
         self.toolbar.grip_pressed.connect(self.strip.press)
         self.toolbar.grip_moved.connect(self.strip.drag)
         self.toolbar.grip_released.connect(self._grip_released)
@@ -124,6 +131,16 @@ class StripController(QObject):
         if self.strip.geometry() != before:
             self.hide_extras()  # they are beside the old place
 
+    def _strip_moved(self) -> None:
+        """Such as to give way to a neighbour: what is open goes along."""
+        if self.toolbar.isVisible() and not self._toolbar_stays and (display := self.strip.display()):
+            _move(self.toolbar, self._toolbar_rect(display))
+        if self.flyout.isVisible():
+            if self.strip.gadget_rect(self._gadget) is None:
+                self.hide_flyout()
+            else:
+                self._place_flyout()
+
     @property
     def view(self) -> View | None:
         return self._view
@@ -136,6 +153,15 @@ class StripController(QObject):
         place = placement.keep_inside(_rect(self.strip), display.work, _UNDOCK_GAP)
         return display.identity, place.x - display.area.x, place.y - display.area.y
 
+    @property
+    def config(self) -> StripConfig | None:
+        return self._config
+
+    def set_group(self, number: int, name: str) -> None:
+        """Which group of the settings this is, and what the toolbar calls it."""
+        self.strip.number = number
+        self.toolbar.set_name(name)
+
     def set_config(self, config: StripConfig) -> None:
         if config == self._config:  # such as a change made here, on its way back from being saved
             return
@@ -143,6 +169,7 @@ class StripController(QObject):
         self.strip.set_config(config)
         self.toolbar.set_appearance(config.theme, theme.TOOLBAR_OPACITY, config.blur)
         self.toolbar.set_vertical(self.strip.vertical)
+        self.toolbar.set_design(config.design)
         self.toolbar.set_layer(config.effective_layer)
         self.flyout.set_appearance(config.theme, theme.FLYOUT_OPACITY, config.blur)
 
@@ -157,11 +184,21 @@ class StripController(QObject):
 
     def set_visible(self, visible: bool) -> None:
         if visible:
+            self.strip.takes_place, self.strip.covered = True, False
             self.strip.refit()
             self.strip.show()
         else:
             self.hide_extras()
             self.strip.hide()
+
+    def show_as(self, wanted: bool, covered: bool) -> None:
+        """Shown if the user wants it, unless a full-screen app covers its display: then it only keeps its place."""
+        self.strip.covered = wanted and covered
+        if (wanted and not covered) != self.strip.isVisible():
+            self.set_visible(wanted and not covered)
+        if wanted != self.strip.takes_place:  # it was or is hidden already
+            self.strip.takes_place = wanted
+            self.strip.refit()
 
     def close(self) -> None:
         self.hide_extras()
@@ -180,7 +217,17 @@ class StripController(QObject):
         if gadget is not self._gadget:
             self.show_flyout(gadget)
 
+    def _hide_toolbar(self) -> None:
+        self._toolbar_stays = False
+        self.toolbar.hide()
+
+    def _toolbar_left(self) -> None:
+        self._toolbar_stays = False
+        self._strip_moved()  # now it can go where it belongs
+        self._left()
+
     def show_toolbar(self) -> None:
+        self._toolbar_stays = False
         if display := self.strip.display():
             _move(self.toolbar, self._toolbar_rect(display))
             self.toolbar.conceal(False)
@@ -260,14 +307,15 @@ class StripController(QObject):
 
     def hide_flyout(self) -> None:
         self._flyout_timer.stop()
+        if self._gadget is GadgetId.CALENDAR:  # another group's can be open
+            self._calendar.rest()
         self._gadget = None
         self.flyout.hide()
         self.flyout.clear()
-        self._calendar.rest()
 
     def hide_extras(self) -> None:
         self._toolbar_timer.stop()
-        self.toolbar.hide()
+        self._hide_toolbar()
         self.hide_flyout()
 
     def _left(self) -> None:
@@ -284,24 +332,32 @@ class StripController(QObject):
 
     def _grip_released(self, pointer) -> None:
         self.strip.release(pointer)
-        self.toolbar.hide()
+        self._hide_toolbar()
 
     def _change(self, config: StripConfig) -> None:
-        self.toolbar.hide()
+        self._hide_toolbar()
         self.set_config(config)
         self.config_changed.emit(config)
 
-    def set_on_top(self, on_top: bool) -> None:
-        self._change(replace(self._config, layer=Layer.TOP if on_top else Layer.BEHIND))
+    def _change_from_toolbar(self, config: StripConfig) -> None:
+        """The toolbar stays where it is, so that its button can be clicked again."""
+        self.hide_flyout()
+        self._toolbar_stays = True
+        self.set_config(config)
+        self.toolbar.raise_()  # a wider strip can reach beneath it
+        self.config_changed.emit(config)
 
-    def _button_clicked(self, button: str) -> None:
-        if button == toolbar.LAYER:
+    def _button_clicked(self, button: str, back: bool = False) -> None:
+        if button == toolbar.DESIGN:
+            if self.strip.reserves:
+                self._places.more_to_come()
+            self._change_from_toolbar(replace(self._config, design=next_design(self._config.design, back)))
+        elif button == toolbar.LAYER:
             layers = list(Layer)
             if self._config.edge is Edge.FLOAT:  # it has no edge to reserve space at
                 layers.remove(Layer.RESERVE)
-            after = layers.index(self._config.effective_layer) + 1
-            self._change(replace(self._config, layer=layers[after % len(layers)]))
-            self.show_toolbar()
+            after = layers.index(self._config.effective_layer) + (-1 if back else 1)
+            self._change_from_toolbar(replace(self._config, layer=layers[after % len(layers)]))
         elif button == toolbar.SETTINGS:
             self.settings_requested.emit()
 

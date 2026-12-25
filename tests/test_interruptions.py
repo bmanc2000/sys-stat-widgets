@@ -8,7 +8,7 @@ import pytest
 from tests import fake_pcs
 from tests.test_appbar import PretendWindows
 from winfo.cli_tools import app as app_module
-from winfo.config import Config, Layer, StripConfig
+from winfo.config import Config, ConfigFile, Layer, StripConfig
 from winfo.ui.glass import Backing
 from winfo.win32 import appbar, messages, zorder
 from winfo.win32.messages import Event, Presence
@@ -115,6 +115,7 @@ def test_presence():
 @pytest.fixture
 def app(qtbot, monkeypatch):
     monkeypatch.setattr("winfo.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
+    ConfigFile().save(Config())  # one group, as 0.1.0 made it
     a = app_module.App()
     a.full = ""
     a._full_screen_beside = lambda _hwnd: a.full
@@ -241,7 +242,7 @@ def test_show_ends_an_absence_whose_end_was_missed(app, qtbot, full):
 def reserving(app, monkeypatch):
     windows = PretendWindows()
     app.windows = windows
-    app.appbar._windows = windows
+    app.appbars._windows = windows
     monkeypatch.setattr(windows, "display_at", lambda _x, _y: appbar.Area(0, 0, 800, 800))
     monkeypatch.setattr(windows, "work", lambda *_a, **_k: appbar.Area(0, 0, 800, 800))
     monkeypatch.setattr(Backing, "handle", lambda _self: 5)

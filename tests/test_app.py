@@ -1,17 +1,22 @@
 import subprocess
 import sys
 import uuid
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QSystemTrayIcon
 
 from tests import fake_pcs
-from winfo import autostart, startup_error
+from winfo import autostart, groups, startup_error
 from winfo.cli_tools import app as app_module
 from winfo.cli_tools import launcher
-from winfo.config import Design, Edge, Layer
+from winfo.config import Config, ConfigFile, Design, Edge, GadgetId, Layer, StripConfig
+from winfo.groups import next_design
+from winfo.placement import Display, Rect
 from winfo.service import Settings
 from winfo.ui.tray import Tray, make_icon
+from winfo.win32.zorder import FullScreen
 
 
 @pytest.fixture
@@ -19,6 +24,7 @@ def app(qtbot, monkeypatch):
     monkeypatch.setattr("winfo.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
     opened = []
     monkeypatch.setattr(app_module, "open_url", lambda _url: True)
+    ConfigFile().save(Config())  # one group, as 0.1.0 made it
     a = app_module.App(opener=opened.append)
     a.opened = opened
     yield a
@@ -52,16 +58,16 @@ def test_settings_window_and_strip_follow_each_other(app):
     assert window.isVisible()
     assert window.gpu.count() > 1
     assert window.network.count() > 1
-    window.designs[Design.PANELS].click()
+    window.groups.design.buttons[Design.PANELS].click()
     assert app.controller.strip.width() == 136
-    window.transparency.setValue(70)
+    window.groups.transparency.setValue(70)
     assert app.controller.strip.opacity == 0.3
     assert app.settings._save_timer.isActive()  # not for every step of the slider
     app.tray.on_top_action.trigger()
-    assert window.layer.buttons[Layer.BEHIND].isChecked()
+    assert window.groups.layer.buttons[Layer.BEHIND].isChecked()
     saved = Settings().config.strips[0]
     assert (saved.design, saved.opacity, saved.layer) == (Design.PANELS, 0.3, Layer.BEHIND)
-    window.edge.buttons[Edge.FLOAT].click()
+    window.groups.edge.buttons[Edge.FLOAT].click()
     strip = app.controller.strip
     assert strip.x() + strip.width() == strip.screen().availableGeometry().right() + 1 - 24
 
@@ -97,7 +103,7 @@ def test_settings_say_what_is_missing(app, monkeypatch):
     app.service._sampler._source.gpu_list = []
     app.service._sampler._list_gpus()
     app.set_shown(True)
-    assert "no graphics card" in app.settings_window.gadget_note.text()
+    assert "no graphics card" in app.settings_window.groups.gadget_note.text()
 
 
 def test_layer_from_the_tray_is_saved(app):
@@ -226,3 +232,162 @@ def test_start_at_login_from_tray_and_settings(app, monkeypatch):
     monkeypatch.setattr(autostart, "enable", lambda *_: None)  # PowerShell did nothing
     box.click()
     assert not box.isChecked()  # shows how it is
+
+
+# --- groups -----------------------------------------------------------------------------------
+
+
+def make_app(monkeypatch):
+    monkeypatch.setattr("winfo.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
+    a = app_module.App(opener=lambda _path: None)
+    a.full = {}  # a full-screen app by the window it was asked for
+    a._full_screen_beside = a.full.get
+    a._unchanged = lambda _found: True
+    return a
+
+
+@pytest.fixture
+def three(qtbot, monkeypatch):
+    first, second = groups.first_groups(claude=False)
+    third = StripConfig(name="Left", edge=Edge.LEFT, order=(GadgetId.GPU,))
+    first = groups.fill((first,), 0, [(g, True) for g in first.order if g is not GadgetId.GPU])[0]
+    ConfigFile().save(Config(strips=(first, second, third)))
+    a = make_app(monkeypatch)
+    a.set_shown(True)
+    yield a
+    a.close()
+
+
+def strips_of(a):
+    return [c.strip for c in a.controllers]
+
+
+def names(a):
+    return [s.name for s in a.settings.config.strips]
+
+
+@pytest.mark.parametrize(("height", "edges"), [(1032, [Edge.RIGHT, Edge.RIGHT]), (420, [Edge.LEFT, Edge.RIGHT])])
+def test_first_run_makes_groups(qtbot, monkeypatch, height, edges):
+    a = make_app(monkeypatch)
+    display = Display("main", Rect(0, 0, 1920, height), Rect(0, 0, 1920, height), True)
+    a.places._all_displays = lambda: (display,)
+    a.set_shown(True)
+    try:
+        assert names(a) == ["Performance", "Time"]
+        assert [s.name for s in Settings().config.strips] == names(a)
+        assert all(s.isVisible() for s in strips_of(a))
+        assert [s.edge for s in a.settings.config.strips] == edges
+    finally:
+        a.close()
+
+
+def test_settings_of_0_1_0_stay_one_group(app):
+    app.set_shown(True)
+    assert len(app.controllers) == 1
+    assert app.settings.config.strips == Config().strips
+    assert app.controller.toolbar.name == ""
+
+
+def test_every_group_shares_the_services(three):
+    assert len(three.controllers) == 3
+    assert {c._calendar for c in three.controllers} == {three.calendar}
+    assert [c.toolbar.name for c in three.controllers] == ["Performance", "Time", "Left"]
+    rects = [s.geometry() for s in strips_of(three)]
+    assert not [1 for i, a in enumerate(rects) for b in rects[i + 1 :] if a.intersects(b)]
+
+
+def test_tray_hides_and_shows_one_group_or_all(three):
+    three.tray.sync()
+    actions = three.tray.groups_menu.actions()
+    assert [(a.text(), a.isChecked()) for a in actions] == [("Performance", True), ("Time", True), ("Left", True)]
+    actions[1].trigger()
+    assert [s.isVisible() for s in strips_of(three)] == [True, False, True]
+    assert [s.visible for s in Settings().config.strips] == [True, False, True]
+    three.tray.show_action.trigger()
+    assert not any(s.isVisible() for s in strips_of(three))
+    assert not three.service.running
+    three.tray.show_action.trigger()
+    assert [s.isVisible() for s in strips_of(three)] == [True, False, True]
+    for n in (0, 2):
+        three.tray.groups_menu.actions()[n].trigger()
+    assert not three.service.running
+    assert three.tray.show_action.text() == "Show"
+    three.tray.show_action.trigger()  # none is left, so all come back
+    assert all(s.isVisible() for s in strips_of(three))
+
+
+def test_one_group_alone_from_the_tray_while_all_are_hidden(three):
+    three.set_shown(False)
+    three.tray.groups_menu.actions()[2].trigger()
+    assert [s.isVisible() for s in strips_of(three)] == [False, False, True]
+
+
+def test_full_screen_hides_the_groups_of_its_display_only(three, monkeypatch):
+    left = three.controllers[2]
+    monkeypatch.setattr(left.strip, "home", lambda: "other display")
+    look, other = three._look_at, three._cover_of(left)  # offscreen windows have no handles to tell them apart
+    monkeypatch.setattr(three, "_look_at", lambda cover, _hwnd: look(cover, int(cover is other)))
+    three.full[1] = FullScreen("Game", 9, (0, 0, 800, 800), 0)
+    three._look_for_full_screen()
+    assert [s.isVisible() for s in strips_of(three)] == [True, True, False]
+    assert three.service.running
+    assert three.tray.show_action.text() == "Hide"
+    three.full.clear()
+    three._look_for_full_screen()
+    assert all(s.isVisible() for s in strips_of(three))
+
+
+def test_groups_keep_their_windows_when_one_is_deleted_or_made(three):
+    before = strips_of(three)
+    config = three.settings.config
+    three.settings.save(replace(config, strips=groups.delete(config.strips, 0)))
+    assert strips_of(three) == before[1:]
+    assert not before[0].isVisible()
+    three.settings.save(replace(config, strips=groups.add(three.settings.config.strips)))
+    assert strips_of(three)[:2] == before[1:]
+    assert strips_of(three)[2].size().toTuple() == (1, 1)  # nothing is in it yet
+
+
+def test_change_with_the_mouse_is_saved_for_that_group(three):
+    three.open_settings(1)
+    three.controllers[1].toolbar.clicked.emit("design")
+    assert [s.design for s in Settings().config.strips] == [Design.PANELS, next_design(Design.PANELS), Design.SLIVER]
+    window = three.settings_window
+    assert window.groups.group == 1
+    assert window.groups.design.buttons[next_design(Design.PANELS)].isChecked()
+    three.controllers[2].settings_requested.emit()
+    assert window.groups.group == 2
+
+
+def test_arranging_keeps_a_copy_of_the_settings(app):
+    app.set_shown(True)
+    app.settings_window or app.open_settings()
+    app.settings_window.groups.transparency.setValue(70)
+    app.settings.flush()
+    before = Path(app.settings.path).read_bytes()
+    app.settings_window.groups.arrange.click()
+    app.settings_window.groups.notice.yes.click()
+    assert names(app) == ["Performance", "Time"]
+    assert {s.opacity for s in app.settings.config.strips} == {0.3}
+    copies = [p.read_bytes() for p in Path(app.settings.path).parent.glob("config*") if p.name != "config.toml"]
+    assert before in copies
+    assert len(app.controllers) == 2
+
+
+def test_nothing_is_arranged_without_a_copy(app, monkeypatch):
+    app.open_settings()
+    monkeypatch.setattr(app.settings, "keep_copy", lambda: False)
+    app.settings_window.arrange_requested.emit()
+    assert len(app.controllers) == 1
+    assert "could not be copied" in app.settings_window.groups.notice.text.text()
+
+
+def test_group_dropped_in_the_map_lands_beside_the_others(three):
+    three.open_settings()
+    drop = three.settings_window.groups._drop
+    config = drop(2, "", Edge.RIGHT, 0.0)
+    assert config.edge is Edge.RIGHT
+    three.controllers[2].config_changed.emit(config)
+    three.controllers[2].set_config(config)
+    rects = [s.geometry() for s in strips_of(three) if s.isVisible()]
+    assert not [1 for i, a in enumerate(rects) for b in rects[i + 1 :] if a.intersects(b)]
