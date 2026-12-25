@@ -23,7 +23,7 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 
 ## Milestone 2: a usable strip
 
-- [ ] 6. Placement geometry for all edges and displays
+- [x] 6. Placement geometry for all edges and displays
 - [ ] 7. Strip window with Sliver and all seven gadgets
 - [ ] 8. Drag, edge highlight, docking and floating
 - [ ] 9. Hover toolbar and flyouts
