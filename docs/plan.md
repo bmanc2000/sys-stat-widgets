@@ -83,8 +83,49 @@ Look: the updated mockup. Work happens in a worktree on `feature/corners-and-pop
     wait 30 minutes after a failure; "updated" now uses the strip's clock; the setup steps are in the package
 - [ ] 35. Events with the new Outlook: waits for the user and their IT department (Microsoft sign-in needs approval)
 
+## Milestone 7: winfo 1.0.0
+
+Asked for by the user on 2026-12-24. Look: [groups.html](../mockups/groups.html) (groups, Wide, settings). Work happens on
+`build/1.0`, with a worktree and branch for each part. The reference for Claude is the user's own repository
+bmanc2000/claude-usage (MIT), cloned to the git-ignored `build/ref/claude-usage`.
+
+- [x] 37. Mockup: groups, the Wide design, settings with tabs
+- [ ] 38. **Groups** (branch `v1/groups`): several strips, each with a name, gadgets, design, place, layer and glass of its own;
+  dragged and docked like one strip; groups at the same edge never overlap
+- [ ] 39. **Settings window** (`v1/groups`): wide, with tabs Groups, Performance, Calendar, Claude, General; glass tint 66%
+- [ ] 40. **Claude** (`v1/claude`): everything claude-usage does, as gadgets in all four designs
+- [ ] 41. **Wide** (`v1/wide`): 300 px design for the other gadgets with more figures; top processes, pinned processes
+- [ ] 42. **Outlook calendar link** (`v1/link`): events from a published calendar, with the HTTPS (HTML) or the ICS link
+- [ ] 43. **Release** (`v1/release`): bump-my-version and `hatch_dynamic_version.py` as in claude-usage, release workflow, one-line
+  installer, licence, release notes
+- [ ] 44. Pictures in the docs on a plain background, as in claude-usage
+- [ ] Review 7, then release 1.0.0
+
+On hold: the Google Calendar setup steps. The user and the orchestrator go through them together.
+
+### Agreed between the parts
+
+- **Group** is the user's word; in code and in the file it stays `StripConfig` and `[[strips]]`, with a new `name: str = ""`. A
+  gadget is in one group at most. A 0.1.0 file loads unchanged as one group. `MAX_STRIPS` stays 8.
+- **Shared:** one sampler, one calendar service, one Claude service and one tray icon for all groups. Each takes readings
+  only while a group that needs them can be seen.
+- **`Design.WIDE = "wide"`**, 300 px thick, in `ui/designs/wide.py` (class `Wide`). The part *Wide* makes that file; the part
+  *Claude* draws its gadgets for all four designs in `ui/designs/claude.py`, which every design calls for them.
+- **New gadgets** (`GadgetId`): `CLAUDE_LIMITS = "claude_limits"` (all plan limits), `CLAUDE_USAGE = "claude_usage"` (today; in Wide
+  the table of today, 7 and 30 days), `CLAUDE_DAYS = "claude_days"` (chart). Gadgets a file does not mention are off, not added to
+  the user's groups. Claude gadgets are offered only when Claude Code's folder exists.
+- **Settings of the whole app** (`Config`): Claude: `claude_measure` (cost, tokens), `claude_days` (7, 30, 90), `claude_warn`,
+  `claude_critical`, `claude_backup_source`. Processes: `top_processes` (0, 5, 10), `pinned_processes` (names, at most 5).
+- **Claude data:** if `%LOCALAPPDATA%\claude-usage\usage.db` exists winfo uses it where it is, so history and the status line go
+  on working beside claude-usage. Otherwise winfo keeps `claude.db` in its own folder. The schema stays version 3.
+- **Secrets** (the calendar link, Google, Claude's token) never appear in config.toml, logs, errors or pictures. The link is kept
+  like `google.dat`, encrypted for the Windows user, in `calendar-link.dat`.
+- **Settings pages:** *Groups* makes the window and its pages. The other parts deliver their card or page as a widget of its
+  own (`ui/claude_page.py`, `ui/performance_page.py`, `ui/link_card.py`) with `set_config` and signals, as `ui/google_card.py` does.
+- Limits in the spec still hold: below 0.5% of the PC on average and 150 MB, now with three groups in Wide.
+
 ## Decisions
 
-- One strip per PC. Settings store strips as a list, so more can be added later.
+- Up to 0.1.0 there was one strip per PC. From 1.0.0 each group is a strip.
 - The mockup is the visual reference. Differences from it are defects unless recorded here.
 - Panels counts 1024 GB as 1 TB, as Explorer does; the mockup divides by 1000.
