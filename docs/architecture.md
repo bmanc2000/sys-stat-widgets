@@ -42,6 +42,7 @@ winfo/
   calendars.py      where a clicked day opens, and which Outlook this PC has
   events.py         events by day, and the interface of whatever they come from
   outlook.py        classic Outlook: read events, show a day
+  google.py         Google Calendar: sign in, keep the sign-in, read events
   view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
   win32/
     glass.py        blurred panes behind a window
@@ -51,6 +52,7 @@ winfo/
     zorder.py       on top, behind, full-screen detection
     monitors.py     which output a display is connected to
     dispatch.py     automation of other programs (COM), used by the Outlook helper
+    protect.py      encryption for this Windows user only (DPAPI)
   ui/
     glass.py        GlassWindow: base of strip, toolbar and flyout; keeps the glass beneath its window
     shadow.py       soft shadow of toolbar and flyout
@@ -60,7 +62,7 @@ winfo/
     displays.py     Qt's screens as placement displays
     guide.py        where a dragged strip will land
     graphs.py  tables.py  months.py  what the flyout shows: graphs, words, three months with events
-    toolbar.py  flyout.py  settings.py  frosted.py  tray.py  theme.py
+    toolbar.py  flyout.py  settings.py  frosted.py  google_card.py  tray.py  theme.py
     designs/
       base.py       Design interface, shapes and their painting
       compact_month.py  the calendar of Dials and Panels, used in the strip itself
@@ -151,6 +153,21 @@ after 20 seconds. It costs a third of a second of start-up and no memory in betw
 a running Outlook and never starts one. The order matters: sort by start, include recurring events, then restrict to the
 visible months, so that a calendar with thousands of items is not walked through. At most 2000 events or 12 seconds; days
 after that say so. Titles never appear in `repr`, in the log or in error messages, and the helper's error output is thrown away.
+
+**Google** (`google.py`) is read directly on the feed's thread, as its requests have time limits: 15 seconds without an answer and
+60 for a whole read. Only the standard library is used. Google's own packages would add some ten more for what is one form, one
+answer from the browser and two addresses to read. `http`, `ssl` and the encryption load only once Google is connected.
+
+- *Signing in* is OAuth 2.0 for installed apps: the system browser, PKCE, a random `state`, and an answer to a random port on
+  127.0.0.1 that no other program can share. Requests without the right `state` get "404" and do not end the wait. Google's
+  addresses are fixed, whatever the client file says, and redirects are not followed, as they would take the token along.
+- *Kept* in `google.dat`, encrypted with DPAPI: client, refresh token, account name, and the calendars with their choice. Not in
+  `config.toml`, which people copy and share. The access token lasts an hour and stays in memory.
+- *Reading*: `singleEvents` has Google expand recurring events. At most 4 pages of 2500 events for each calendar; days after that
+  say so. The list of calendars is read again every hour. Times are converted by Windows with the rules of that year.
+- *Pace*: again after 10 minutes, or on opening after 2; after a failure from 30 seconds on, doubled each time up to 30 minutes.
+  After `invalid_grant` not until the user signs in again.
+- Errors carry Google's one-word reason at most. The log has the kind of failure or its number, never an address or an answer.
 
 **The new Outlook** (`olk.exe`) offers other programs no automation, and Microsoft documents no link to a day in it or in
 Outlook on the web. Days open at `https://outlook.office.com/calendar/view/day/2026/12/24`, the address the web app itself
@@ -282,7 +299,8 @@ saved is kept in memory, joined with later edits by hand, and saved with the nex
 - Look: `scripts/compare_mockup.py` draws app and mockup from the same readings and shows the
   difference (needs Chrome): [Sliver](images/sliver-mockup-app-difference.png), [Panels](images/panels-mockup-app-difference.png)
   and [Dials](images/dials-mockup-app-difference.png), mockup left, app right of it. The pop-ups too:
-  [CPU](images/popup-cpu.png), [network](images/popup-network.png), [calendar](images/popup-calendar.png), with made-up events.
+  [CPU](images/popup-cpu.png), [network](images/popup-network.png), [calendar](images/popup-calendar.png), with made-up events. The settings window was compared by eye:
+  [dark](images/settings-dark.png), [light](images/settings-light.png), [connecting Google](images/settings-google.png).
 - By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. The checklist
   is [manual-tests.md](manual-tests.md).
 - Performance: `task perf` starts a winfo with scratch settings, measures it for a minute (`-- --seconds 300` for longer)

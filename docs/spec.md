@@ -22,6 +22,8 @@ calendar in as little screen width as possible, looks good, and costs almost not
 - Attaching the strip to other apps' windows.
 - Running existing `.gadget` files.
 - Changing calendar events. winfo only reads them.
+- A Google key of winfo's own. The user makes one in their Google account, see [the steps](google-calendar-setup.md).
+- Events of more than one Google account.
 - Events from the new Outlook, from other Outlook calendars than the default one, or from shared calendars in Outlook.
 - Temperatures and fan speeds, which generally need a driver or admin rights.
 - Syncing settings between PCs.
@@ -54,6 +56,13 @@ In Sliver, clicking the compact month opens the current month.
 circle, Outlook a blue square. The same marks show which days have events. The list is for the day last pointed at, today at
 first, with up to four events of each calendar; clicking one opens its day in that calendar. With no calendar connected there
 is no such part. A calendar that can't be read keeps what was read last and says how old that is.
+
+**Events from Google Calendar** come from one Google account, after the user connects it in settings. That takes a key the user
+makes themselves and a sign-in on Google's page in the browser. Settings then lists the calendars; those that Google's own page
+shows are on at first. Recurring events, events over several days and other time zones show as in Google Calendar. Private events
+show as "Private", those without a title as "(No title)"; canceled and declined ones and working locations are left out. The
+events are read again after 10 minutes, or on opening the pop-up if they are older than 2. When the sign-in runs out, the
+pop-up and settings say so.
 
 **Events from Outlook** come from classic Outlook on the same PC while it is open: title, start, end and whether it lasts all
 day, of the default calendar. winfo never starts Outlook to read them. Private events show as "Private"; canceled and
@@ -123,9 +132,13 @@ Measured in a release install on the current PC (32 threads), Sliver, updating o
 
 ## Privacy
 
-No telemetry. Clicking a day opens a link, or Outlook, with nothing but the date.
+No telemetry. Clicking a day opens a link, or Outlook, with nothing but the date. winfo itself uses the network for one thing
+only: Google Calendar, if the user connects it. Without that it makes no request at all.
 
-Events are kept in memory only, never in a file or the log. From Outlook, winfo reads only what is listed under "Events from
+Events are kept in memory only, never in a file or the log. From Google, winfo asks for the list of calendars, and for the months
+that are looked at: titles, times, whether an event is private, and the user's own answer to an invitation. The permissions are
+read-only. The key, the sign-in and the names of the calendars are in `google.dat`, encrypted so that only this Windows user on
+this PC can read it. Disconnect takes the sign-in back at Google and deletes it here. From Outlook, winfo reads only what is listed under "Events from
 Outlook", on this PC; nothing of it goes anywhere.
 
 ## Must never happen

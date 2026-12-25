@@ -61,12 +61,25 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 Links to a day in Outlook on the web are not documented by Microsoft, so they can stop working. They then open the calendar at
 today. The new Outlook has no way to be shown a day at all; winfo opens the web instead.
 
+## Google Calendar
+
+Needs a real account, so only the user can do this. Follow [google-calendar-setup.md](google-calendar-setup.md), and correct it where
+Google's pages differ.
+
+- [ ] *Connect* opens the browser; after signing in the calendars are listed, and the browser page says it can be closed.
+- [ ] *Cancel* while signing in, and refusing on Google's page, both leave winfo not connected and say so.
+- [ ] The days and times match Google Calendar: a recurring event, one that lasts all day, one over several days, one made in
+      another time zone, a private one. A calendar that is turned off disappears from the pop-up.
+- [ ] Without a network the pop-up keeps the events and says "Offline, updated ... ago". Back online it recovers by itself.
+- [ ] After a restart of winfo it is still connected. After 8 days too, if the app is published.
+- [ ] *Disconnect* removes the events, and winfo is gone from myaccount.google.com/connections.
+
 ## On a work PC
 
 With Office 365, before relying on it:
 
-- [ ] Settings, *Calendar* says which Outlook applies. With classic Outlook: "Events are read from classic Outlook". With only the
-      new one: "Events need classic Outlook on this PC".
+- [ ] Settings, *Calendar* says which Outlook applies. With classic Outlook: "Outlook events are read from classic Outlook". With only the
+      new one: "Outlook events need classic Outlook on this PC".
 - [ ] With only the new Outlook: *Automatic* opens a day at outlook.office.com, signed in to the work account, and the pop-up
       shows three months and no events. If it opens Google Calendar instead, choose *Outlook on the web*, and note the `ProgId` in
       `HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\mailto\UserChoice`.

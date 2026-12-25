@@ -70,7 +70,7 @@ Look: the updated mockup. Work happens in a worktree on `feature/corners-and-pop
   [google-events.html](../mockups/google-events.html), a column for each connected calendar, chosen by the user
 - [x] 36. A docked strip slides along its edge to any position; start, middle and end only attract it when close
 - [x] 34. Settings window of frosted glass, always, whatever the strip's transparency and blur are
-- [ ] 33. Events from Google Calendar, clearly marked as such: read-only sign-in in the browser, with a client the user makes
+- [x] 33. Events from Google Calendar, clearly marked as such: read-only sign-in in the browser, with a client the user makes
   in their own Google account (approved by the user; signing in for real is theirs to do)
 - [ ] Review 6
 - [ ] 35. Events with the new Outlook: waits for the user and their IT department (Microsoft sign-in needs approval)

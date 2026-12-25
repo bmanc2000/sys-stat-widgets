@@ -32,7 +32,7 @@ and Qt. It adds winfo to the Start menu and starts it.
 **Update:** do the same again. A running winfo is closed first and started again. Settings are kept.
 
 **Uninstall:** `powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall`. Settings stay in `%LOCALAPPDATA%\winfo`; delete
-that folder too if you don't want them.
+that folder too if you don't want them. If Google Calendar is connected, click Disconnect in settings first.
 
 Uninstalling leaves uv, the Python it downloaded and its download cache, as other programs may use them. To remove them
 too, if nothing else does:
@@ -52,7 +52,8 @@ With a uv older than 0.9, write `uv tool run uv@latest` in place of `uv` in the 
 - **Toolbar:** appears beside the strip while the pointer is on it: move, layer, settings.
 - **Details:** point at a gadget. CPU, GPU and network show graphs of the last 1 or 5 minutes.
 - **Calendar:** point at it for three months. Arrows or the wheel change the month, clicking its name returns to today, clicking
-  a day opens it in Google Calendar or Outlook. Events of the day come from classic Outlook, if it is open on this PC.
+  a day opens it in Google Calendar or Outlook. Events of the day come from Google Calendar, once
+  [you connect it](docs/google-calendar-setup.md), and from classic Outlook, if it is open on this PC.
 - **Tray icon:** a click hides or shows the strip. Its menu has settings, start at login and quit.
 - The strip hides while an app is full screen on its display. A click on the tray icon shows it anyway.
 
@@ -77,6 +78,7 @@ winfo runs. The log `winfo.log` is in the same folder.
 | (1 min, 5 min in a pop-up) | `graph_minutes` | How far back its graphs go: 1 or 5 |
 | Open dates in | `calendar` | `automatic` (follows the PC's mail app), `google`, `outlook` or `outlook_web` |
 | Show events from Outlook | `outlook_events` | On by default. Applies when dates open in Outlook and classic Outlook is installed |
+| Google Calendar | (not in this file; the sign-in is in `google.dat`, encrypted) | [Connect it](docs/google-calendar-setup.md), choose calendars, disconnect |
 | GPU | `gpu` | Which graphics card; empty: the busiest |
 | Network | `network` | Which adapter; empty: all connected physical ones together |
 | Drives | `drives` | Which drives, at most six; empty: the first six |

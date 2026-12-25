@@ -7,3 +7,7 @@ dist/
 .coverage.*
 .pytest_cache/
 .ruff_cache/
+# The sign-in of a user's own Google client: never in the repository
+client_secret*.json
+*.apps.googleusercontent.com*.json
+google.dat

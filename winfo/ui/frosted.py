@@ -62,6 +62,7 @@ class Look:
     on_mark: QColor
     chosen: QColor  # behind what is chosen, and its text
     on_chosen: QColor
+    late: QColor  # for what went wrong
 
 
 def look_of(theme: Theme) -> Look:
@@ -71,13 +72,13 @@ def look_of(theme: Theme) -> Look:
     # The light edge is for glass; round a button on light glass it can't be seen.
     edge = _with_opacity(named("ink"), 0.35) if theme is Theme.LIGHT else named("edge")
     names = ("tint", "ink", "dim", "track")
-    return Look(*map(named, names), edge, named("mark"), named("on_mark"), named("ink"), named("tint"))
+    return Look(*map(named, names), edge, named("mark"), named("on_mark"), named("ink"), named("tint"), named("late"))
 
 
 def high_contrast_look(palette: QPalette) -> Look:
     ink, window = palette.color(QPalette.ColorRole.WindowText), palette.color(QPalette.ColorRole.Window)
     chosen, on_chosen = palette.color(QPalette.ColorRole.Highlight), palette.color(QPalette.ColorRole.HighlightedText)
-    return Look(window, ink, ink, window, ink, chosen, on_chosen, chosen, on_chosen)
+    return Look(window, ink, ink, window, ink, chosen, on_chosen, chosen, on_chosen, ink)
 
 
 def _with_opacity(color: QColor, opacity: float) -> QColor:
@@ -97,6 +98,8 @@ def _style_sheet(look: Look) -> str:
     return f"""
         QLabel {{ color: {ink}; background: transparent; }}
         QLabel[quiet="true"] {{ color: {dim}; }}
+        QLabel[quiet="late"] {{ color: {_css(look.late)}; }}
+        #card {{ background: transparent; border: 1px solid {edge}; border-radius: 8px; }}
         QScrollArea, #page {{ background: transparent; border: 0; }}
         QPushButton {{ color: {ink}; background: transparent; border: 1px solid {edge}; border-radius: 6px;
             min-height: 30px; padding: 0 10px; }}

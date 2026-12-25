@@ -1,14 +1,16 @@
 """The settings window by itself: what it shows, and what it asks for."""
 
 from dataclasses import replace
+from datetime import datetime, timedelta
 
 import pytest
 from PySide6.QtCore import QModelIndex, QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScrollArea
 
-from winfo.calendars import MailApp, Outlooks
+from winfo.calendars import GoogleStatus, Link, MailApp, Outlooks
 from winfo.config import Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
+from winfo.google import Calendar
 from winfo.placement import Display, Rect
 from winfo.ui.settings import Facts, SettingsWindow
 
@@ -285,3 +287,38 @@ def test_calendar(window):
     window.set_facts(replace(FACTS, outlooks=classic, events_refused=True))
     window.events.click()
     assert "does not let winfo" in window.calendar_note.text()
+
+
+def test_google_card(window):
+    card, asked = window.google, []
+    for name in ("file_wanted", "steps_wanted", "sign_in", "canceled", "disconnected"):
+        getattr(card, name).connect(lambda n=name: asked.append(n))
+    card.calendar_toggled.connect(lambda *what: asked.append(what))
+
+    def show(link, **more):
+        window.set_facts(replace(FACTS, google=GoogleStatus(link, **more)))
+        return [b.text() for b in (card.main, card.other, card.disconnect_button) if not b.isHidden()]
+
+    assert show(Link.NO_CLIENT) == ["Choose file", "Setup steps"]
+    card.main.click()
+    card.other.click()
+    assert show(Link.READY, problem="Oh") == ["Connect Google Calendar", "Other file"]
+    assert card.problem.text() == "Oh"
+    card.main.click()
+    assert show(Link.SIGNING_IN) == ["Cancel"]
+    card.other.click()
+    calendars = (Calendar("a", "<b>One</b>"), Calendar("b", "Two", False))
+    updated = datetime.now() - timedelta(minutes=3, seconds=5)  # noqa: DTZ005
+    assert show(Link.CONNECTED, name="you@example.com", calendars=calendars, updated=updated) == ["Disconnect"]
+    assert card.updated.text() == "Updated 3 minutes ago"
+    assert card.problem.isHidden()
+    assert [(b.text(), b.isChecked()) for b in card.boxes.values()] == [("<b>One</b>", True), ("Two", False)]
+    card.boxes["b"].click()
+    card.disconnect_button.click()
+    yesterday = datetime.now().replace(hour=18, minute=12) - timedelta(days=1)  # noqa: DTZ005
+    assert show(Link.EXPIRED, updated=yesterday) == ["Sign in again", "Other file", "Disconnect"]
+    assert card.text.text().endswith("Events were last updated yesterday at 6:12 PM.")
+    assert card.boxes == {}
+    card.main.click()
+    assert asked == ["file_wanted", "steps_wanted", "sign_in", "canceled", ("b", True), "disconnected", "sign_in"]
+    assert window.saved == []  # nothing of it is in the settings file

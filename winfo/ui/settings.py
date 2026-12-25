@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from winfo import calendars, placement
-from winfo.calendars import Outlooks
+from winfo.calendars import GoogleStatus, Outlooks
 from winfo.config import OPACITY_RANGE, Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.ui.designs import get_design
 from winfo.ui.frosted import (
@@ -34,6 +34,7 @@ from winfo.ui.frosted import (
     label,
     note,
 )
+from winfo.ui.google_card import GoogleCard
 from winfo.ui.theme import font_for
 from winfo.ui.toolbar import LAYER_NAMES
 from winfo.view import MAX_DRIVES
@@ -93,6 +94,7 @@ class Facts:
     starts_at_login: bool = False
     outlooks: Outlooks = field(default_factory=Outlooks)
     events_refused: bool = False
+    google: GoogleStatus = field(default_factory=GoogleStatus)
 
 
 class SettingsWindow(FrostedWindow):
@@ -151,6 +153,7 @@ class SettingsWindow(FrostedWindow):
             self._fill()
         with QSignalBlocker(self.start_at_login):  # even if nothing changed: turning it on may have failed
             self.start_at_login.setChecked(facts.starts_at_login)
+        self.google.set_status(facts.google)
 
     # --- sections -----------------------------------------------------------------------------
 
@@ -253,7 +256,8 @@ class SettingsWindow(FrostedWindow):
         self.events = CheckBox("Show events from Outlook")
         self.events.toggled.connect(lambda on: self._change_config(outlook_events=on))
         self.calendar_note = note("")
-        return _stacked(_row("Open dates in", self.calendar), self.events, self.calendar_note)
+        self.google = GoogleCard()
+        return _stacked(_row("Open dates in", self.calendar), self.events, self.calendar_note, self.google)
 
     def _reading_section(self) -> QWidget:
         self.gpu, self.network = ComboBox(), ComboBox()

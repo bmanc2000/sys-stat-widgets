@@ -9,14 +9,16 @@ import contextlib
 import ctypes
 import winreg
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from winfo.config import CalendarApp
 
 if TYPE_CHECKING:
-    from datetime import date
+    from datetime import date, datetime
+
+    from winfo.google import Calendar
 
 PROGRAM = "Outlook.Application"  # classic Outlook, to other programs
 _GOOGLE = "https://calendar.google.com/calendar/r"
@@ -50,6 +52,27 @@ class Outlooks:
     classic: bool = False  # installed
     new: bool = False
     mail_app: MailApp = MailApp.OTHER
+
+
+class Link(StrEnum):
+    """How far winfo is connected to Google Calendar."""
+
+    NO_CLIENT = "no client"  # the user has not chosen the file from Google yet
+    READY = "ready"  # to sign in
+    SIGNING_IN = "signing in"
+    CONNECTED = "connected"
+    EXPIRED = "expired"  # sign in again
+
+
+@dataclass(frozen=True, slots=True)
+class GoogleStatus:
+    """The connection to Google, as the settings window shows it."""
+
+    link: Link = Link.NO_CLIENT
+    name: str = field(default="", repr=False)  # of the account
+    calendars: tuple[Calendar, ...] = field(default=(), repr=False)
+    problem: str = ""
+    updated: datetime | None = None  # when events were last read
 
 
 def opens(setting: CalendarApp, outlooks: Outlooks) -> Opens:
@@ -89,15 +112,15 @@ def explain(setting: CalendarApp, outlooks: Outlooks, events_on: bool = True, re
     elif setting is CalendarApp.OUTLOOK and not outlooks.classic:
         said.append("Dates open in Outlook on the web, as the new Outlook can't be told to show a day.")
     if where is Opens.GOOGLE:
-        said.append("Events are shown only when dates open in Outlook.")
+        said.append("Outlook events are shown only when dates open in Outlook.")
     elif not outlooks.classic:
-        said.append("Events need classic Outlook on this PC.")
+        said.append("Outlook events need classic Outlook on this PC.")
         if outlooks.new:
             said.append("The new Outlook does not share them with other programs.")
     elif events_on and refused:
         said.append("Outlook does not let winfo read events. To ask again, turn events off and on.")
     elif events_on:
-        said.append("Events are read from classic Outlook while it is open. They stay on this PC.")
+        said.append("Outlook events are read from classic Outlook while it is open. They stay on this PC.")
     return " ".join(said)
 
 

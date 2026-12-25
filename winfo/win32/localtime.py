@@ -26,6 +26,30 @@ def local_now() -> datetime:
     return datetime(t.Year, t.Month, t.Day, t.Hour, t.Minute, t.Second, t.Milliseconds * 1000)  # noqa: DTZ001
 
 
+def from_utc(moment: datetime) -> datetime:
+    """A moment in UTC as local time, by the rules of that year."""
+    return _convert(moment, "SystemTimeToTzSpecificLocalTimeEx")
+
+
+def to_utc(moment: datetime) -> datetime:
+    """The other way round. A local time that is skipped in spring counts as the one an hour later."""
+    return _convert(moment, "TzSpecificLocalTimeToSystemTimeEx")
+
+
+def _convert(moment: datetime, name: str) -> datetime:
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    function = getattr(kernel32, name)
+    function.argtypes = (ctypes.c_void_p, ctypes.POINTER(_SystemTime), ctypes.POINTER(_SystemTime))
+    function.restype = wintypes.BOOL
+    given = _SystemTime(
+        moment.year, moment.month, 0, moment.day, moment.hour, moment.minute, moment.second, moment.microsecond // 1000
+    )
+    t = _SystemTime()
+    if not function(None, given, t):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return datetime(t.Year, t.Month, t.Day, t.Hour, t.Minute, t.Second, t.Milliseconds * 1000)  # noqa: DTZ001
+
+
 def short_midnight(day: date) -> str:
     """The first moment of a day in the user's own short format, such as ``12/24/2026 12:00 AM``.
 

@@ -18,6 +18,7 @@ from winfo.ui.tray import Tray, make_icon
 def app(qtbot, monkeypatch):
     monkeypatch.setattr("winfo.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
     opened = []
+    monkeypatch.setattr(app_module, "open_url", lambda _url: True)
     a = app_module.App(opener=opened.append)
     a.opened = opened
     yield a
@@ -72,6 +73,23 @@ def test_closing_the_app_saves_and_closes_the_settings_window(app):
     app.close()
     assert Settings().config.strips[0].second_hand
     assert not app.settings_window.isVisible()
+
+
+def test_google_is_connected_from_the_settings(app, tmp_path):
+    app.open_settings()
+    card = app.settings_window.google
+    app._ask_for_file = lambda _window: ""  # the user changed their mind
+    card.main.click()
+    assert card.main.text() == "Choose file"
+    path = tmp_path / "client.json"
+    path.write_text('{"installed": {"client_id": "1.apps.googleusercontent.com", "client_secret": "s"}}')
+    app._ask_for_file = lambda _window: str(path)
+    card.main.click()
+    assert card.main.text() == "Connect Google Calendar"
+    card.main.click()  # no browser: the test replaces it
+    assert card.other.text() == "Cancel"
+    card.other.click()
+    assert card.main.text() == "Connect Google Calendar"
 
 
 def test_settings_say_what_is_missing(app, monkeypatch):

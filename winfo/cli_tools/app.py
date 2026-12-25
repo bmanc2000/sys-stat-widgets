@@ -12,10 +12,10 @@ import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
-from PySide6.QtCore import QCoreApplication, QLockFile, QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QCoreApplication, QLockFile, QObject, QStandardPaths, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from winfo import autostart, paths
 from winfo.config import Layer
@@ -24,6 +24,8 @@ from winfo.startup_error import TITLE, startup_message, win32_message_box
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from PySide6.QtWidgets import QWidget
 
     from winfo.ui.settings import SettingsWindow
     from winfo.win32.messages import Event
@@ -144,22 +146,37 @@ def open_file(
             log.exception("Could not open the settings file")
 
 
+def open_url(url: str) -> bool:
+    return QDesktopServices.openUrl(QUrl(url))
+
+
+def ask_for_client_file(window: QWidget | None) -> str:
+    """The file that Google gave the user. Empty if the user changed their mind."""
+    downloads = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+    return QFileDialog.getOpenFileName(window, "Choose the file from Google", downloads, "Client file (*.json)")[0]
+
+
 class App(QObject):
     """Everything that is visible, connected to the readings and the settings."""
 
-    def __init__(self, parent: QObject | None = None, opener: Callable[[str], object] = open_file) -> None:
+    def __init__(
+        self,
+        parent: QObject | None = None,
+        opener: Callable[[str], object] = open_file,
+        ask_for_file: Callable[[QWidget | None], str] = ask_for_client_file,
+    ) -> None:
         super().__init__(parent)
         # Imported after the single-instance check, so a launch that only asks the first to show skips them.
         from winfo.sensors.sampler import Sampler
         from winfo.sensors.source import WindowsSource
-        from winfo.service import CalendarService, SamplerService, Settings
+        from winfo.service import CalendarService, GoogleAccount, SamplerService, Settings
         from winfo.ui.controller import StripController
         from winfo.ui.tray import Tray
         from winfo.win32 import zorder
         from winfo.win32.appbar import AppBar
         from winfo.win32.messages import Presence
 
-        self._opener = opener
+        self._opener, self._ask_for_file = opener, ask_for_file
         self._full_screen_beside = zorder.full_screen_beside
         self._unchanged = zorder.unchanged
         self._found = None  # the full-screen window last found
@@ -171,7 +188,8 @@ class App(QObject):
         self._covered_timer.timeout.connect(self._look_for_full_screen)
         self.settings = Settings(parent=self)
         self.service = SamplerService(Sampler(WindowsSource()), parent=self)
-        self.calendar = CalendarService(lambda url: QDesktopServices.openUrl(QUrl(url)), parent=self)
+        self.calendar = CalendarService(open_url, parent=self)
+        self.google = GoogleAccount(self.calendar, open_url, parent=self)
         self.appbar = AppBar(paths.reserved_space_path())
         self.appbar.recover()
         atexit.register(self.appbar.release)  # in case the app ends without closing its windows
@@ -185,6 +203,7 @@ class App(QObject):
         self.service.updated.connect(lambda _view: self._inform_settings_window())
         self.service.updated.connect(lambda _view: self._look_for_full_screen())
         self.calendar.changed.connect(self.controller.events_changed)
+        self.google.changed.connect(self._inform_settings_window)
         self.controller.config_changed.connect(self.settings.change_strip)
         self.controller.settings_requested.connect(self.open_settings)
         self.controller.strip.desktop_event.connect(self._desktop_event)
@@ -280,6 +299,7 @@ class App(QObject):
 
     def open_settings(self) -> None:
         if self.settings_window is None:
+            from winfo.ui.google_card import SETUP_STEPS
             from winfo.ui.settings import SettingsWindow
             from winfo.ui.tray import make_icon
 
@@ -288,6 +308,13 @@ class App(QObject):
             window.changed.connect(self.settings.change)
             window.file_requested.connect(self.open_settings_file)
             window.start_at_login_toggled.connect(self._set_start_at_login)
+            card = window.google
+            card.file_wanted.connect(self._choose_google_client)
+            card.steps_wanted.connect(lambda: open_url(SETUP_STEPS))
+            card.sign_in.connect(self.google.sign_in)
+            card.canceled.connect(self.google.cancel)
+            card.disconnected.connect(self.google.sign_out)
+            card.calendar_toggled.connect(self.google.choose_calendar)
             window.set_config(self.settings.config)
         window = self.settings_window
         window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
@@ -321,8 +348,14 @@ class App(QObject):
                 starts_at_login=autostart.is_enabled(),
                 outlooks=self.calendar.outlooks,
                 events_refused=self.calendar.refused,
+                google=self.google.status(),
             )
         )
+
+    def _choose_google_client(self) -> None:
+        path = self._ask_for_file(self.settings_window)
+        if path:
+            self.google.choose_client(Path(path))
 
     def open_settings_file(self) -> None:
         self.settings.flush()
@@ -337,6 +370,7 @@ class App(QObject):
         self._covered_timer.stop()
         self.service.close()
         self.controller.close()
+        self.google.close()
         self.calendar.close()
         self.tray.hide()
         self.appbar.release()

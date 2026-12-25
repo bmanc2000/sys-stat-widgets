@@ -24,6 +24,11 @@ def log_path() -> Path:
     return data_dir() / "winfo.log"
 
 
+def google_path() -> Path:
+    """The sign-in at Google, which only this Windows user can read. See ``vault.py``."""
+    return data_dir() / "google.dat"
+
+
 def reserved_space_path() -> Path:
     """Exists while the strip reserves screen space, see ``win32/appbar.py``."""
     return data_dir() / "reserved-space.txt"

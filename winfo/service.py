@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, Signal
 
-from winfo import calendars, outlook
-from winfo.calendars import Opens, Outlooks
+from winfo import calendars, outlook, paths
+from winfo.calendars import GoogleStatus, Link, Opens, Outlooks
 from winfo.config import CalendarApp, Config, ConfigFile
 from winfo.events import Column, Events, Kind, State, ago
 from winfo.history import Trace
@@ -23,9 +23,11 @@ from winfo.win32.localtime import local_now
 if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import date
+    from pathlib import Path
 
     from winfo.config import StripConfig
     from winfo.events import EventSource
+    from winfo.google import Account, GoogleEvents, Servers, SignIn
     from winfo.sensors.sampler import Sampler
     from winfo.sensors.topology import NetworkAdapter
 
@@ -126,6 +128,8 @@ class Pace:
 
 
 OUTLOOK_PACE = Pace(again=300, on_opening=60, after_failing=15, at_most=60)
+GOOGLE_PACE = Pace(again=600, on_opening=120, after_failing=30, at_most=1800)
+_LAST_REQUEST_S = 3  # when winfo ends just after the user disconnected
 _READ_AFTER_MS = 250
 _READABLE_YEARS = 1950, 4400  # Outlook's own calendar ends in 4500
 
@@ -341,6 +345,207 @@ class CalendarService(QObject):
     def close(self) -> None:
         for kind in tuple(self.feeds):
             self.disconnect_source(kind)
+
+
+class GoogleAccount(QObject):
+    """The user's connection to Google Calendar: signing in, what is kept of it, and the source of its events.
+
+    ``winfo.google`` is imported only by those who use it: it brings Python's encryption along.
+    """
+
+    changed = Signal()
+    _page = Signal(object, str)  # these come from other threads
+    _ended = Signal(object, object, str)
+    _revoked = Signal(bool)
+
+    def __init__(
+        self,
+        service: CalendarService,
+        open_url: Callable[[str], object],
+        servers: Servers | None = None,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._service, self._open_url = service, open_url
+        self._servers = {"servers": servers} if servers else {}
+        self._account: Account | None = None
+        self._source: GoogleEvents | None = None
+        self._attempt: SignIn | None = None
+        self._revoking: threading.Thread | None = None
+        self._problem = ""
+        self._page.connect(self._show_page, Qt.ConnectionType.QueuedConnection)
+        self._ended.connect(self._sign_in_ended, Qt.ConnectionType.QueuedConnection)
+        self._revoked.connect(self._told_google, Qt.ConnectionType.QueuedConnection)
+        service.changed.connect(self._look_at_source)
+        if paths.google_path().exists():
+            from winfo.google import Vault
+
+            self._account = Vault().load()
+            if self._account is None:
+                self._problem = "The connection that was kept can't be read. Choose the client file again."
+            self._use_account()
+
+    def status(self) -> GoogleStatus:
+        feed = self._service.feeds.get(Kind.GOOGLE)
+        problem = self._problem or (self._source.problem if self._source else "")
+        account = self._account
+        if account is None:
+            return GoogleStatus(problem=problem)
+        if self._attempt is not None:
+            link = Link.SIGNING_IN
+        elif not account.signed_in:
+            link = Link.READY
+        elif feed is not None and feed.state is State.SIGN_IN:
+            link = Link.EXPIRED
+        else:
+            link = Link.CONNECTED
+        return GoogleStatus(link, account.name, account.calendars, problem, feed.updated if feed else None)
+
+    # --- what the user does -------------------------------------------------------------------
+
+    def choose_client(self, path: Path) -> None:
+        """Take over the client from the file that Google gave the user. The file itself is not needed again."""
+        from winfo.google import Account, GoogleError, read_client_file
+
+        try:
+            client = read_client_file(path)
+        except GoogleError as e:
+            self._problem = str(e)
+        else:
+            self.cancel()
+            self._problem = ""
+            self._account = Account(client)
+            self._keep()
+            self._use_account()
+        self.changed.emit()
+
+    def sign_in(self) -> None:
+        if self._account is None or self._attempt is not None:
+            return
+        from winfo.google import GoogleError, SignIn
+
+        attempt = SignIn(self._account.client, lambda url: self._page.emit(attempt, url), **self._servers)
+
+        def run() -> None:
+            account, problem = None, ""
+            try:
+                account = attempt.run()
+            except GoogleError as e:
+                problem = str(e)
+            except Exception as e:
+                log.warning("Signing in at Google failed (%s)", type(e).__name__)  # its text could hold a secret
+                problem = "Signing in failed."
+            with contextlib.suppress(RuntimeError):  # winfo has ended meanwhile
+                self._ended.emit(attempt, account, problem)
+
+        self._attempt, self._problem = attempt, ""
+        threading.Thread(target=run, name="sign in", daemon=True).start()
+        self.changed.emit()
+
+    def cancel(self) -> None:
+        if self._attempt is not None:
+            self._attempt.cancel()
+            self._attempt = None
+            self.changed.emit()
+
+    def sign_out(self) -> None:
+        """Forget the sign-in, the calendars and their events, here and at Google. The client stays."""
+        if self._account is None or not self._account.signed_in:
+            return
+        token, self._account = self._account.refresh_token, self._account.signed_out()
+        self._problem = ""
+        self._use_account()
+        self._keep()
+        self._revoke(token)
+        self.changed.emit()
+
+    def choose_calendar(self, calendar_id: str, on: bool) -> None:
+        if self._source is None:
+            return
+        self._account = self._source.choose(calendar_id, on)
+        self._keep()
+        self._service.feeds[Kind.GOOGLE].ask_again()
+        self.changed.emit()
+
+    # --- what follows from it -----------------------------------------------------------------
+
+    def _use_account(self) -> None:
+        """Have the calendar service ask Google, or stop that, which also forgets the events."""
+        self._source = None
+        if self._account is None or not self._account.signed_in:
+            self._service.disconnect_source(Kind.GOOGLE)
+            return
+        from winfo.google import GoogleEvents
+
+        self._source = GoogleEvents(self._account, **self._servers)
+        self._service.connect_source(Kind.GOOGLE, self._source, GOOGLE_PACE)
+
+    def _keep(self) -> None:
+        from winfo.google import Vault
+
+        try:
+            Vault().save(self._account)
+        except OSError as e:
+            log.warning("The connection to Google can't be saved (%s)", type(e).__name__)
+            with contextlib.suppress(OSError):  # rather nothing than what no longer holds
+                paths.google_path().unlink(missing_ok=True)
+            self._problem = "The connection could not be saved. It lasts until winfo ends."
+
+    def _look_at_source(self) -> None:
+        """Reading also brings the list of calendars up to date."""
+        if self._source is None or self._account is None:
+            return
+        account = self._source.account
+        if account != self._account:
+            self._account = account
+            self._keep()
+        self.changed.emit()
+
+    def _show_page(self, attempt: SignIn, url: str) -> None:
+        if attempt is self._attempt and self._open_url(url) is False:
+            self.cancel()
+            self._problem = "The browser could not be opened."
+            self.changed.emit()
+
+    def _sign_in_ended(self, attempt: SignIn, account: Account | None, problem: str) -> None:
+        if attempt is not self._attempt:  # canceled
+            if account is not None:
+                self._revoke(account.refresh_token)
+            return
+        self._attempt, self._problem = None, problem
+        if account is not None:
+            before = {c.id: c.chosen for c in self._account.calendars} if self._account else {}
+            calendars = tuple(replace(c, chosen=before.get(c.id, c.chosen)) for c in account.calendars)
+            self._account = replace(account, calendars=calendars)
+            self._keep()
+            self._use_account()
+        self.changed.emit()
+
+    def _revoke(self, token: str) -> None:
+        from winfo.google import revoke
+
+        def run() -> None:
+            done = revoke(token, **self._servers)
+            with contextlib.suppress(RuntimeError):
+                self._revoked.emit(done)
+
+        self._revoking = threading.Thread(target=run, name="revoke", daemon=True)
+        self._revoking.start()
+
+    def _told_google(self, done: bool) -> None:
+        if not done:
+            self._problem = (
+                "winfo has forgotten the sign-in, but could not tell Google. You can remove winfo's access yourself at "
+                "myaccount.google.com/connections."
+            )
+            self.changed.emit()
+
+    def close(self) -> None:
+        if self._attempt is not None:
+            self._attempt.cancel()
+            self._attempt = None
+        if self._revoking is not None:
+            self._revoking.join(_LAST_REQUEST_S)
 
 
 class Settings(QObject):
