@@ -141,8 +141,8 @@ Gadgets are in groups, at most eight. Each is a strip with its own name, gadgets
 
 ## The strip
 
-- **No permanent controls.** On hover, a small toolbar appears beside the strip (its group's name, move, design, layer,
-  settings), outside its footprint. Nothing in the strip shifts.
+- **No permanent controls.** On hover, a small toolbar appears beside the strip (its group's name, move, design, layer, with
+  a Claude gadget *read now*, settings), outside its footprint. Nothing in the strip shifts.
 - **Moving:** drag the strip. Near an edge of any display, an outline shows exactly where it will land and dropping docks it
   there; anywhere else it floats. Settings offers the same choices by display, edge and place along the edge.
 - **Sliding:** a docked strip that is dragged stays at its edge and slides along it, until it is pulled 48 px away. It stays
@@ -170,7 +170,7 @@ Gadgets are in groups, at most eight. Each is a strip with its own name, gadgets
 
 One line in PowerShell, `irm .../releases/latest/download/install.ps1 | iex`, installs or updates winfo for the current user,
 without admin rights; the same script installs from a wheel beside it. An update that can't be fetched or started changes
-nothing. If `claude-usage` is installed the script says that winfo shows the same, and removes nothing.
+nothing, and Claude Code running winfo's status line does not get in its way. If `claude-usage` is installed the script says that winfo shows the same, and removes nothing.
 
 ## Displays
 
@@ -202,6 +202,7 @@ Measured in a release install on the current PC (32 threads), Sliver, updating o
 - Memory below 150 MB.
 - Processes are read at most every 2 seconds, and only while a list of them can be seen.
 - No measurable GPU load while idle.
+- The same limits hold for three groups in Wide with Claude, processes and a pinned one: 0.043% and 93 MB, from the source folder.
 - Nothing is sampled or drawn while the strip is hidden, the PC is locked or the display is off.
 
 ## Privacy

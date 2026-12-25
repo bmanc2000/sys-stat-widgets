@@ -1,7 +1,7 @@
 """Measure what winfo costs: ``task perf``, or ``task perf -- --seconds 300 --design panels``.
 
 ``--popup cpu`` keeps that gadget's pop-up open meanwhile. ``--claude`` also shows the Claude gadgets, with made-up
-logs.
+logs. As a whole: ``--groups --design wide --claude --pin explorer``.
 
 Starts a winfo of its own with a scratch settings folder, waits until it has settled, and compares processor time and
 memory with the limits in docs/spec.md. A winfo that is already running is left alone and not measured.
@@ -205,10 +205,12 @@ def measure(command: list[str], home: str, seconds: float, settle: float) -> boo
         pid, starters = app.main_process()
         dwm, gpu = Average(*DWM), Average(r"\GPU Engine(*)\Utilization Percentage", f"pid_{pid}_")
         first, began = state(pid), time.monotonic()
-        peak = first.working_set
+        peak, now, looks, worked = first.working_set, first, 0, 0
         while (left := seconds - (time.monotonic() - began)) > 0:
-            time.sleep(min(left, 1))
-            peak = max(peak, state(pid).working_set)
+            time.sleep(min(left, 5))
+            before, now = now, state(pid)
+            looks, worked = looks + 1, worked + (now.cpu_s > before.cpu_s)
+            peak = max(peak, now.working_set)
         last, passed = state(pid), time.monotonic() - began
         dwm_load, gpu_load = dwm.end(), gpu.end()
         extra = sum(state(p).private_working_set for p in starters)
@@ -232,6 +234,9 @@ def measure(command: list[str], home: str, seconds: float, settle: float) -> boo
         print(f"Graphics card, all engines: {gpu_load:.2f}%")
     if dwm_load is not None:
         print(f"dwm.exe meanwhile: {dwm_load:.2f}% of one core, for everything on screen")
+    if worked < looks:  # with the PC locked or the display off, for example
+        print(f"NOT MEASURED: winfo was paused, it worked in {worked} of {looks} parts of the time.")
+        return False
     ok = whole < CPU_LIMIT and peak < MEMORY_LIMIT
     print("Within the limits." if ok else "OVER THE LIMITS.")
     return ok
@@ -267,6 +272,7 @@ def main() -> int:
     p.add_argument("--claude", action="store_true", help="show the Claude gadgets, too, with made-up logs")
     p.add_argument("--exe", help="an installed winfo.exe to measure instead of this folder")
     p.add_argument("--groups", action="store_true", help="the groups of a first run, on both sides, not one strip")
+    p.add_argument("--pin", action="append", default=[], metavar="NAME", help="a program that is always listed")
     p.add_argument("--dwm", type=int, metavar="PAIRS", help="instead compare dwm.exe with and without the strip")
     p.add_argument("--popup", type=GadgetId, choices=list(GadgetId), help="keep this gadget's pop-up open")
     p.add_argument("--serve", type=GadgetId, help=argparse.SUPPRESS)  # used by this script itself
@@ -286,7 +292,9 @@ def main() -> int:
             strip = dataclasses.replace(strip, order=tuple(GadgetId))
             make_up_logs(claude)
         strips = arranged((strip,), claude=a.claude, spread=True) if a.groups else (strip,)
-        ConfigFile(Path(home) / "config.toml").save(Config(strips=strips))
+        ConfigFile(Path(home) / "config.toml").save(
+            Config(strips=strips, pinned_processes=tuple(a.pin), claude_backup_source=False)
+        )
         print(f"{a.design}, {a.edge} edge")
         if a.dwm:
             compare_dwm(command, home, a.seconds, a.dwm)

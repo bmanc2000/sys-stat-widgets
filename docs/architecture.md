@@ -20,6 +20,8 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
     Qt, so an update that can't be fetched or started changes nothing. It stops if winfo is still running afterwards,
     also one that hides its path (started as administrator). If installing fails, the winfo that was there is started
     again, as far as it survived.
+  - Claude Code can start `winfo-statusline` at any moment, and uv removes the old winfo before it meets a file in use, which would
+    leave half of it. So that command has another name while uv works, and one that runs is waited for, then ended.
   - uv prints UTF-8, so its folders are read as that, and refused if they can't be right.
   - Shortcuts are made by the installed winfo (`winfo --make-shortcut <folder>`). `-Uninstall` removes them before it
     looks for uv.
@@ -418,10 +420,12 @@ saved is kept in memory, joined with later edits by hand, and saved with the nex
 - Look: `scripts/compare_mockup.py` draws app and mockup from the same readings into `build/compare`, with the difference
   (needs Chrome). Wide is compared with `mockups/groups.html`.
 - Pictures: `scripts/render.py` (`task pictures`) draws those of the README and the docs from made-up data, on a plain
-  background, without showing a window: [Sliver](images/strip-sliver.png), [Dials](images/strip-dials.png),
-  [Panels](images/strip-panels.png), [light](images/strip-light.png); the pop-ups of [CPU](images/popup-cpu.png),
-  [network](images/popup-network.png) and [calendar](images/popup-calendar.png); settings [dark](images/settings-dark.png),
-  [light](images/settings-light.png) and [with Google connected](images/settings-google.png). A test keeps the folder and
+  background, without showing a window: [groups](images/groups.png), [Sliver](images/strip-sliver.png),
+  [Dials](images/strip-dials.png), [Panels](images/strip-panels.png), [Wide](images/strip-wide.png), [light](images/strip-light.png),
+  [Claude](images/claude.png); the pop-ups of [CPU](images/popup-cpu.png), [network](images/popup-network.png),
+  [calendar](images/popup-calendar.png) and [Claude](images/popup-claude.png); the settings [Groups](images/settings-groups.png)
+  ([light](images/settings-light.png)), [Performance](images/settings-performance.png), [Calendar](images/settings-calendar.png),
+  [Claude](images/settings-claude.png) and [General](images/settings-general.png). A test keeps the folder and
   the links in step with the script.
 - By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. The checklist
   is [manual-tests.md](manual-tests.md).

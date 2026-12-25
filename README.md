@@ -1,11 +1,16 @@
 # winfo
 
-A slim strip of desktop gadgets for Windows 11: CPU, memory, GPU, drives, network, a round clock and a month calendar.
-It docks to any side of any display, or floats. Three designs: Sliver (64 px wide), Dials (104 px) and Panels (136 px).
+Desktop gadgets for Windows 11 in slim strips of glass: CPU with the busiest programs, memory, GPU, drives, network, a round
+clock, a month calendar with your events, and the limits and use of Claude Code. Put them in groups, each with its own design,
+at any side of any display, or floating.
 
-| Sliver | Dials | Panels |
-|---|---|---|
-| ![Sliver](docs/images/strip-sliver.png) | ![Dials](docs/images/strip-dials.png) | ![Panels](docs/images/strip-panels.png) |
+![Three groups: Performance in Wide, Time in Dials, Claude in Panels](docs/images/groups.png)
+
+Four designs: Sliver (64 px wide), Dials (104 px), Panels (136 px) and Wide (300 px, with more figures).
+
+| Sliver | Dials | Panels | Wide |
+|---|---|---|---|
+| ![Sliver](docs/images/strip-sliver.png) | ![Dials](docs/images/strip-dials.png) | ![Panels](docs/images/strip-panels.png) | ![Wide](docs/images/strip-wide.png) |
 
 What it does is in [docs/spec.md](docs/spec.md), how it works in [docs/architecture.md](docs/architecture.md). What is still to be
 confirmed is in [TODO.md](TODO.md): above all, connecting Google Calendar is not finished, as its setup steps are incomplete.
@@ -47,7 +52,8 @@ powershell -ExecutionPolicy Bypass -File install.ps1
 The options are the same. **From this folder:** `task install`, or `task install -- -StartAtLogin`.
 
 **Uninstall:** run it with `-Uninstall`, either way. Settings stay in `%LOCALAPPDATA%\winfo`; delete that folder too if you
-don't want them. If Google Calendar is connected, click Disconnect in settings first.
+don't want them. First click *Disconnect* in settings for what is connected: Google Calendar, and on the Claude page the status
+line, which Claude Code would otherwise still look for. (Later, `"statusLine"` can be removed from `.claude\settings.json`.)
 
 Uninstalling leaves uv, the Python it downloaded and its download cache, as other programs may use them. To remove them
 too, if nothing else does:
@@ -64,15 +70,33 @@ With a uv older than 0.9, write `uv tool run uv@latest` in place of `uv` in the 
 
 - **Move:** drag the strip. It slides along its edge and stays where you drop it; pull it away to undock it. Near an edge an
   outline shows where it will dock. Slide along an edge into the corner to keep that direction. Anywhere else it floats.
-- **Groups:** gadgets can be spread over up to eight strips, each with its own name, design and place. Make and fill them in settings.
-- **Toolbar:** appears beside a strip while the pointer is on it: move, next design (right-click: the one before), layer, settings.
+- **Groups:** gadgets can be in up to eight strips, each with its own name, design and place. A new winfo starts with *Performance*,
+  *Time* and, where Claude Code is used, *Claude*. Change them in settings, or click *Arrange in groups* there to get these.
+- **Toolbar:** appears beside a strip while the pointer is on it: move, next design (right-click: the one before), layer, read
+  Claude's numbers now, settings.
 - **Details:** point at a gadget. CPU, GPU and network show graphs of the last 1 or 5 minutes.
+- **Processes:** Wide, and the CPU pop-up of the other designs, list the busiest programs. Click one to pin it, so that it is
+  always listed.
 - **Calendar:** point at it for three months. Arrows or the wheel change the month, clicking its name returns to today, clicking
   a day opens it in Google Calendar or Outlook. Events of the day come from Google Calendar, once
   [you connect it](winfo/google-calendar-setup.md), and from Outlook: by [a link](#outlook-calendar-by-a-link), or from classic
   Outlook if it is open on this PC.
 - **Tray icon:** a click hides or shows the strip. Its menu has settings, start at login and quit.
 - The strip hides while an app is full screen on its display. A click on the tray icon shows it anyway.
+
+## Claude
+
+The Claude gadgets show your plan's limits, today's tokens and a chart of the last days. They are offered where Claude Code is
+installed; after an update from 0.1.0 turn them on in settings, in a group of your choice.
+
+![Claude in the four designs](docs/images/claude.png)
+
+- **Limits** come from Claude Code's status line. Click *Connect* on the Claude page of the settings, or run `winfo-claude-setup --add`
+  (`--remove` takes it out). This only adds winfo's line to Claude Code's `settings.json`, after keeping a copy, and never replaces
+  another program's. When it is not connected, or was quiet for 10 minutes, winfo asks Anthropic, with Claude Code's own sign-in.
+  Turn that off with *Ask Anthropic when that is old*.
+- **Tokens** are counted from Claude Code's logs on this PC. The cost is an estimate at API prices, not what your plan charges.
+- **claude-usage:** if it is on this PC, winfo shares its history and its status line, and both can run.
 
 ## Settings
 
@@ -81,10 +105,10 @@ winfo runs. The log `winfo.log` is in the same folder.
 
 | In the window | In the file | What it does |
 |---|---|---|
-| (each group) | `[[strips]]` | One such part for each group, with the settings from here to *5 min in a pop-up* |
+| (each group) | `[[strips]]` | One such part for each group, with the settings from here to *Graphs show* |
 | Name | `name` | What the toolbar and the tray menu call it |
 | Show this group | `visible` | Also in the tray menu |
-| Design | `design` | `sliver`, `dials` or `panels` |
+| Design | `design` | `sliver`, `dials`, `panels` or `wide` |
 | Dock to | `display`, `edge` | Which display, and `left`, `right`, `top`, `bottom` or `float`. If the display is not connected, the strip is on the main one until it is |
 | Top, Middle, Bottom (or Left, Middle, Right) | `align` | Where along the edge: `start`, `middle` or `end`; `free` for any other place |
 | Position | `along` | The place along the edge with `free`, from 0 (top or left) to 1 (bottom or right) |
@@ -94,15 +118,20 @@ winfo runs. The log `winfo.log` is in the same folder.
 | Transparency | `opacity` | How much tint the glass has, 0.05 to 0.9. Text is always solid |
 | Blur | `blur` | Blur what is behind. Needs Windows 11 with transparency effects turned on |
 | Gadgets in this group | `order`, `hidden` | Which belong to it, in what order, and which of them are off. A gadget in no group is off |
-| Second hand on clock | `second_hand` | Off by default |
-| (1 min, 5 min in a pop-up) | `graph_minutes` | How far back its graphs go: 1 or 5 |
+| Second hand | `second_hand` | Off by default. In the window for all groups alike, as are the colours |
+| Graphs show (or 1 min, 5 min in a pop-up) | `graph_minutes` | How far back its graphs go: 1 or 5 |
 | Open dates in | `calendar` | `automatic` (follows the PC's mail app), `google`, `outlook` or `outlook_web` |
 | Show events from Outlook | `outlook_events` | On by default. Applies when dates open in Outlook and classic Outlook is installed |
 | Google Calendar | (not in this file; the sign-in is in `google.dat`, encrypted) | [Connect it](winfo/google-calendar-setup.md), choose calendars, disconnect |
 | Outlook calendar link | (not in this file; the link is in `calendar-link.dat`, encrypted) | [Add or remove it](#outlook-calendar-by-a-link). While it is set, classic Outlook is not read |
-| GPU | `gpu` | Which graphics card; empty: the busiest |
+| Processes to list | `top_processes` | `0`, `5` or `10` |
+| Pinned processes | `pinned_processes` | Programs that are always listed, at most five, such as `["chrome"]` |
+| Graphics card | `gpu` | Which graphics card; empty: the busiest |
 | Network | `network` | Which adapter; empty: all connected physical ones together |
 | Drives | `drives` | Which drives, at most six; empty: the first six |
+| Chart (or the switches in Wide) | `claude_measure`, `claude_days` | `cost` or `tokens`, and `7`, `30` or `90` days |
+| Amber, Red | `claude_warn`, `claude_critical` | From how many percent on a limit has this colour |
+| Ask Anthropic when that is old | `claude_backup_source` | On by default, see [Claude](#claude) |
 | Start winfo at login | (a shortcut in the Startup folder) | Off by default. If it is turned off in Task Manager's Startup apps, turn it on there |
 
 ## Outlook calendar by a link

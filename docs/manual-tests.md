@@ -76,6 +76,20 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 Links to a day in Outlook on the web are not documented by Microsoft, so they can stop working. They then open the calendar at
 today. The new Outlook has no way to be shown a day at all; winfo opens the web instead.
 
+## Claude
+
+Where Claude Code is used. Compare with claude-usage if that is installed.
+
+- [ ] The limits match `/usage` in Claude Code, and today's tokens and cost those of claude-usage.
+- [ ] *Connect* on the Claude page: Claude Code shows winfo's line, and the pop-up of a limit says "status line". *Disconnect* takes it
+      out, and nothing else in `settings.json` has changed.
+- [ ] With the status line disconnected, limits come from Anthropic; with *Ask Anthropic when that is old* off, they get dim.
+- [ ] The switches in Wide change chart and settings, the toolbar's *read now* renews the numbers, and pointing at a day shows it.
+
+## Processes
+
+- [ ] In Wide and in the CPU pop-up the list matches Task Manager roughly. A click pins and unpins, in every group and in settings.
+
 ## Google Calendar
 
 Needs a real account, so only the user can do this. Follow
@@ -132,6 +146,7 @@ With Office 365, before relying on it:
 
 - [ ] `install.ps1` on a PC without uv and Python installs and starts winfo; the Start menu entry has its icon.
 - [ ] Run again while winfo runs, it updates it and starts it again, with the same settings.
+- [ ] The same, and `-Uninstall`, while Claude Code works and shows winfo's status line, which is there again after the update.
 - [ ] *Start at login* in the tray menu works after signing out and in; turned off, winfo no longer starts.
 - [ ] `-Uninstall` removes winfo and both shortcuts, and keeps the settings.
 - [ ] Once a release is out and the repository is public: the `irm ... | iex` line of the README installs it, and the

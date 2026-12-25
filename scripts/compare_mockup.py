@@ -332,6 +332,7 @@ def wide_picture(background: QImage, view: View, theme: Theme, edge: Edge, scale
     groups = [(WIDE_LEFT, MARGIN), (WIDE_RIGHT, MARGIN + 360)] if edge is Edge.FLOAT else [(tuple(GadgetId), 0)]
     for gadgets, x in groups:
         controller = StripController(calendar, lambda: (Display("mockup", whole, whole, True),))
+        controller.strip.takes_place = True
         hidden = tuple(g for g in GadgetId if g not in gadgets)
         order = (*gadgets, *hidden)
         controller.set_config(
@@ -450,6 +451,7 @@ def app_picture(
     displays = (Display("mockup", whole, whole, True),)
     calendar = CalendarService(lambda _url: None, Outlooks)
     controller = StripController(calendar, lambda: displays)
+    controller.strip.takes_place = True
     controller.set_config(StripConfig(design=design, edge=side, theme=theme, blur=False, graph_minutes=minutes))
     controller.show_view(view)
     windows = [controller.strip]

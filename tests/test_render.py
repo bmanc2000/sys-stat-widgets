@@ -9,7 +9,8 @@ import pytest
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 
-from winfo.config import Design, Theme
+from winfo.config import Design
+from winfo.ui.settings import Tab
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(ROOT / "scripts"))  # as when the script is run: it imports the script beside it
@@ -44,8 +45,9 @@ def test_picture(qapp, name):
     assert not any(window.isVisible() for window in QApplication.topLevelWidgets())
 
 
-def test_the_settings_window_is_whole(qapp):
-    window = render["settings_window"](Theme.DARK, render["connected"]())
+@pytest.mark.parametrize("tab", Tab)
+def test_the_settings_window_is_whole(qapp, tab):
+    window = render["settings_window"](tab)
     window.grab()
-    assert window.pages[window.tab].verticalScrollBar().maximum() == 0
+    assert window.pages[tab].verticalScrollBar().maximum() == 0
     window.close()

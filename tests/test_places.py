@@ -9,6 +9,7 @@ from PySide6.QtTest import QTest
 from tests.test_appbar import DISPLAYS, PretendWindows
 from tests.test_sliver import make_view
 from tests.test_ui import MAIN, NO_OUTLOOK, SECOND, hover, picture
+from winfo import placement
 from winfo.config import Align, Design, Edge, GadgetId, Layer, StripConfig
 from winfo.groups import design_name, next_design
 from winfo.placement import Display, Rect
@@ -200,6 +201,32 @@ def test_design_button_stays_under_the_pointer(room, edge, align):
     normal = c._toolbar_rect(c.strip.display())
     assert (bar.x(), bar.y()) == (normal.x, normal.y)
     assert not rect(bar).overlaps(rect(c.strip))
+
+
+@pytest.mark.parametrize("edge", [Edge.LEFT, Edge.RIGHT, Edge.TOP, Edge.BOTTOM])
+@pytest.mark.parametrize("group", [0, 1, 2])
+def test_cycling_the_designs_of_one_group_in_a_stack_of_three(room, edge, group):
+    configs = [replace(c, edge=edge, align=Align.START) for c in (SPEED, NET, TIME)]
+    strips = room.start(*configs)
+    before = [rect(s) for s in strips]
+    thickness = [s.width() if placement.is_vertical(edge) else s.height() for s in strips]
+    c = room.controllers[group]
+    c.show_toolbar()
+    button = c.toolbar.button_rect(toolbar.DESIGN).center().toPoint()
+    for design in [*list(Design)[1:], Design.SLIVER]:
+        QTest.mouseClick(c.toolbar, Qt.MouseButton.LeftButton, pos=button)
+        assert [x.config.design for x in room.controllers] == [
+            design if n == group else Design.SLIVER for n in range(3)
+        ]
+        assert_apart(strips)
+        along = [(s.y() if placement.is_vertical(edge) else s.x()) for s in strips]
+        assert along == sorted(along)  # they keep their order
+        assert all(MAIN.work.union(rect(s)) == MAIN.work for s in strips)
+        assert not any(s.left_out for s in strips)
+        for n, s in enumerate(strips):
+            if n != group:
+                assert (s.width() if placement.is_vertical(edge) else s.height()) == thickness[n]
+    assert [rect(s) for s in strips] == before
 
 
 def test_going_back_one_design(room):

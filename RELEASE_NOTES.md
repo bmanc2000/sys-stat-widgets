@@ -2,6 +2,7 @@
 
 ## Added
 - Groups: several strips, each with its own gadgets, design, place, layer and glass
+- A button in the toolbar for the next design of a group
 - A wider design, Wide (300 px), with more figures, the busiest processes and pinned processes
 - Claude plan limits and token usage, as claude-usage shows them
 - Events from a calendar published from Outlook on the web, added by its link

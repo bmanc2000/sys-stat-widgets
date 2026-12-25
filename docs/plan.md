@@ -90,16 +90,23 @@ Asked for by the user on 2026-12-24. Look: [groups.html](../mockups/groups.html)
 bmanc2000/claude-usage (MIT), cloned to the git-ignored `build/ref/claude-usage`.
 
 - [x] 37. Mockup: groups, the Wide design, settings with tabs
-- [ ] 38. **Groups** (branch `v1/groups`): several strips, each with a name, gadgets, design, place, layer and glass of its own;
+- [x] 38. **Groups** (branch `v1/groups`): several strips, each with a name, gadgets, design, place, layer and glass of its own;
   dragged and docked like one strip; groups at the same edge never overlap. A toolbar button cycles through the designs of
   that group alone
-- [ ] 39. **Settings window** (`v1/groups`): wide, with tabs Groups, Performance, Calendar, Claude, General; glass tint 66%
-- [ ] 40. **Claude** (`v1/claude`): everything claude-usage does, as gadgets in all four designs
-- [ ] 41. **Wide** (`v1/wide`): 300 px design for the other gadgets with more figures; top processes, pinned processes
-- [ ] 42. **Outlook calendar link** (`v1/link`): events from a published calendar, with the HTTPS (HTML) or the ICS link
-- [ ] 43. **Release** (`v1/release`): bump-my-version and `hatch_dynamic_version.py` as in claude-usage, release workflow, one-line
+  - Differs: groups dropped onto each other find the nearest free place; the first start spreads them to both sides if one is too short
+- [x] 39. **Settings window** (`v1/groups`): wide, with tabs Groups, Performance, Calendar, Claude, General; glass tint 66%
+  - Differs: the tint is 72%, for enough contrast; theme, second hand and minutes of the graphs apply to all groups
+- [x] 40. **Claude** (`v1/claude`): everything claude-usage does, as gadgets in all four designs
+  - Differs: the backup source's sign-in is never renewed; Sliver's chart always has 14 days. Not tried with the real endpoint
+- [x] 41. **Wide** (`v1/wide`): 300 px design for the other gadgets with more figures; top processes, pinned processes
+  - Differs: lying flat, lists are beside the rest; the CPU and memory pop-ups of the other designs list processes too
+- [x] 42. **Outlook calendar link** (`v1/link`): events from a published calendar, with the HTTPS (HTML) or the ICS link
+  - Differs: while a link is set, classic Outlook is not read. Not tried with a real published calendar
+- [x] 43. **Release** (`v1/release`): bump-my-version and `hatch_dynamic_version.py` as in claude-usage, release workflow, one-line
   installer, licence, release notes
-- [ ] 44. Pictures in the docs on a plain background, as in claude-usage
+  - Differs: the installer also keeps Claude Code from starting winfo's status line while uv works. No release was made yet
+- [x] 44. Pictures in the docs on a plain background, as in claude-usage
+  - Differs: also one of three groups in different designs, which opens the README, and one of every settings page
 - [ ] Review 7, then release 1.0.0
 
 On hold: the Google Calendar setup steps. The user and the orchestrator go through them together.
