@@ -46,6 +46,11 @@ def test_two_samples_give_rates():
     assert "C" in [d.letter for d in r.drives]
 
 
+def _collected(*moments):
+    """Collections that take no time."""
+    return iter([(at, at) for at in moments]).__next__
+
+
 class RawPdh:
     """Stands in for pdh.dll: raw idle time and timestamp per processor."""
 
@@ -69,12 +74,20 @@ def test_processor_idle_for_longer_than_the_time_passed_does_not_hide_the_others
         {"0,0": (0, 1000), "0,1": (0, 1000), "_Total": (0, 1000)},
         {"0,0": (1200, 2000), "0,1": (250, 2000), "_Total": (1100, 2000), "0,2": (5, 2000)},
     )
-    counter = pdh.Counter(raw, None, "test", iter((50.0, 50.0001)).__next__)
+    counter = pdh.Counter(raw, None, "test", _collected(50.0, 50.0001))
     assert counter.busy_percent() is None
     result = counter.busy_percent()
     assert result["0,0"] == pytest.approx(-20)
     assert result["0,1"] == pytest.approx(75)
     assert result["0,2"] is None  # seen for the first time
+
+
+def test_a_collection_that_takes_long_still_gives_a_load():
+    second = 10_000_000
+    raw = RawPdh({"0,0": (0, 50 * second)}, {"0,0": (0, int(51.4 * second))})  # stamped as the first one began
+    counter = pdh.Counter(raw, None, "test", iter([(7.0, 7.4), (8.4, 8.41)]).__next__)
+    counter.busy_percent()
+    assert counter.busy_percent()["0,0"] == pytest.approx(100)
 
 
 @pytest.mark.parametrize(("stamp_seconds", "known"), [(1, True), (1.15, True), (2, False), (0.5, False), (-1, False)])
@@ -85,7 +98,7 @@ def test_correcting_the_pc_clock_gives_no_false_load(stamp_seconds, known):
         {"0,0": (second, int((50 + stamp_seconds) * second))},
         {"0,0": (2 * second, int((51 + stamp_seconds) * second))},
     )
-    counter = pdh.Counter(raw, None, "test", iter((7.0, 8.0, 9.0)).__next__)
+    counter = pdh.Counter(raw, None, "test", _collected(7.0, 8.0, 9.0))
     counter.busy_percent()
     assert (counter.busy_percent() is not None) == known
     assert counter.busy_percent()["0,0"] == pytest.approx(0)
@@ -160,6 +173,6 @@ def test_idle_instances_can_be_left_out():
             count.value = len(rows)
             return 0
 
-    counter = pdh.Counter(FormattedPdh(), None, "test")
+    counter = pdh.Counter(FormattedPdh(), None, "test", _collected())
     assert counter.values() == {"idle": 0.0, "busy": 7.0, "new": None}
     assert counter.values(zeros=False) == {"busy": 7.0}

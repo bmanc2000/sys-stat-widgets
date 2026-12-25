@@ -50,15 +50,16 @@ def _load():
 class Counter:
     """One counter path in a query. Made by ``Query.add``."""
 
-    def __init__(self, pdh, handle: wintypes.HANDLE, path: str, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, pdh, handle: wintypes.HANDLE, path: str, collected: Callable[[], tuple[float, float]]) -> None:
+        """``collected``: when the last collection began and ended."""
         self._pdh = pdh
         self._handle = handle
         self._path = path
         self._buffer = ctypes.create_string_buffer(16 * 1024)
         self._failed = False
-        self._clock = clock
+        self._collected = collected
         self._previous: dict[str, tuple[int, int]] = {}
-        self._previous_time = 0.0
+        self._previous_times = (0.0, 0.0)
 
     def values(self, zeros: bool = True) -> dict[str, float | None] | None:
         """Value per instance from the last collection, or ``None`` if there is none.
@@ -90,20 +91,23 @@ class Counter:
         the result is simply below 0, for the caller to limit.
 
         The counter's timestamps come from the PC's time of day. When that is corrected between two collections, the
-        time that passed is wrong and there is no result. Call this right after collecting.
+        time that passed is wrong and there is no result. A collection can take long, such as the first one or on a busy
+        PC, and Windows stamps the values at any moment of it.
         """
         rows = self._rows(lambda *args: self._pdh.PdhGetRawCounterArrayW(self._handle, *args), _RAW_ITEM)
         if rows is None:
             return None
         current = {ctypes.wstring_at(row[0]): (row[2], row[3]) for row in rows if row[1] <= 1}
         previous, self._previous = self._previous, current
-        now_s = self._clock()
-        passed, self._previous_time = now_s - self._previous_time, now_s
+        began, ended = self._collected()
+        began_before, ended_before = self._previous_times
+        self._previous_times = began, ended
+        least, most = (1 - _CLOCK_TOLERANCE) * (began - ended_before), (1 + _CLOCK_TOLERANCE) * (ended - began_before)
         result: dict[str, float | None] = {}
         for name, (idle, now) in current.items():
             idle_before, before = previous.get(name, (0, now))
             stamped = (now - before) * _TIMESTAMP_S
-            plausible = stamped > 0 and abs(stamped - passed) <= _CLOCK_TOLERANCE * passed
+            plausible = stamped > 0 and least <= stamped <= most
             result[name] = 100 * (1 - (idle - idle_before) / (now - before)) if plausible else None
         return result if any(v is not None for v in result.values()) else None
 
@@ -134,6 +138,7 @@ class Query:
         if status:
             raise OSError(f"PdhOpenQueryW failed (0x{status:08X})")
         self._failed = False
+        self._collected = (0.0, 0.0)
 
     def add(self, path: str) -> Counter | None:
         """Add a counter by its English path. ``None``, and a log line, if this PC does not have it."""
@@ -142,11 +147,13 @@ class Query:
         if status:
             log.warning("Counter %s is not available (0x%08X)", path, status)
             return None
-        return Counter(self._pdh, handle, path)
+        return Counter(self._pdh, handle, path, lambda: self._collected)
 
     def collect(self) -> bool:
         """Take a new sample of every counter."""
+        began = time.monotonic()
         status = self._pdh.PdhCollectQueryData(self._handle)
+        self._collected = began, time.monotonic()
         if status and status != _NO_DATA and not self._failed:
             log.warning("Collecting performance counters failed (0x%08X)", status)
         self._failed = bool(status)
