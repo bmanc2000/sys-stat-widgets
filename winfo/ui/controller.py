@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 
 from winfo import month, placement
-from winfo.config import GadgetId, Layer, StripConfig
+from winfo.config import Edge, GadgetId, Layer, StripConfig
 from winfo.month import Month
 from winfo.placement import Rect
 from winfo.ui import theme, toolbar
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
     from winfo.placement import Display
     from winfo.view import View
+    from winfo.win32.appbar import AppBar
 
 # How long they stay after the pointer has left, so that it can be moved onto them.
 FLYOUT_LINGER_MS = 260
@@ -43,6 +44,7 @@ class StripController(QObject):
         self,
         displays: Callable[[], tuple[Display, ...]] = current_displays,
         open_url: Callable[[str], object] = open_url,
+        appbar: AppBar | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
@@ -51,7 +53,7 @@ class StripController(QObject):
         self._config = StripConfig()
         self._view: View | None = None
         self._gadget: GadgetId | None = None  # the one the flyout is about
-        self.strip = Strip(displays)
+        self.strip = Strip(displays, appbar)
         self.toolbar = Toolbar()
         self.flyout = Flyout()
         self._flyout_timer = self._timer(FLYOUT_LINGER_MS, self.hide_flyout)
@@ -220,7 +222,11 @@ class StripController(QObject):
 
     def _button_clicked(self, button: str) -> None:
         if button == toolbar.LAYER:
-            self.set_on_top(self._config.effective_layer is Layer.BEHIND)
+            layers = list(Layer)
+            if self._config.edge is Edge.FLOAT:  # it has no edge to reserve space at
+                layers.remove(Layer.RESERVE)
+            after = layers.index(self._config.effective_layer) + 1
+            self._change(replace(self._config, layer=layers[after % len(layers)]))
             self.show_toolbar()
         elif button == toolbar.SETTINGS:
             self.settings_requested.emit()

@@ -22,3 +22,8 @@ def config_path() -> Path:
 
 def log_path() -> Path:
     return data_dir() / "winfo.log"
+
+
+def reserved_space_path() -> Path:
+    """Exists while the strip reserves screen space, see ``win32/appbar.py``."""
+    return data_dir() / "reserved-space.txt"

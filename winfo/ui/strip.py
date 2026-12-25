@@ -5,19 +5,21 @@ from dataclasses import replace
 from datetime import date
 from typing import TYPE_CHECKING, override
 
-from PySide6.QtCore import QPointF, QRect, Qt, Signal
+from PySide6.QtCore import QPointF, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
 from winfo import placement
 from winfo.config import Edge, GadgetId, Layer, StripConfig
 from winfo.month import Month
+from winfo.placement import Rect
 from winfo.ui import theme as themes
 from winfo.ui.designs import get_design
 from winfo.ui.designs.base import Browsing, Drawing, Layout, paint
 from winfo.ui.displays import current_displays
 from winfo.ui.flyout import wheel_steps
 from winfo.ui.glass import GlassWindow
+from winfo.win32.appbar import AppBar
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -25,7 +27,7 @@ if TYPE_CHECKING:
     from PySide6.QtCore import QEvent
     from PySide6.QtGui import QMouseEvent, QPaintEvent, QWheelEvent
 
-    from winfo.placement import Display, Rect
+    from winfo.placement import Display
     from winfo.view import View
 
 DRAG_THRESHOLD = 5
@@ -41,9 +43,13 @@ class Strip(GlassWindow):
     drag_started = Signal()
     dropped = Signal(object)  # the StripConfig with the new place
 
-    def __init__(self, displays: Callable[[], tuple[Display, ...]] = current_displays) -> None:
+    def __init__(
+        self, displays: Callable[[], tuple[Display, ...]] = current_displays, appbar: AppBar | None = None
+    ) -> None:
         super().__init__("winfo")
-        self._displays = displays
+        self._all_displays = displays
+        self.appbar = appbar or AppBar()
+        self._reserved: tuple[str, Rect] | None = None  # display and place of the space reserved now
         self._config = StripConfig()
         self._drawings: dict[GadgetId, Drawing] = {}
         self._view: View | None = None
@@ -127,6 +133,32 @@ class Strip(GlassWindow):
 
     # --- place --------------------------------------------------------------------------------
 
+    def _displays(self) -> tuple[Display, ...]:
+        """With the space reserved for this strip counted as free: that is where it goes."""
+        displays = self._all_displays()
+        if self._reserved is None:
+            return displays
+        identity, space = self._reserved
+        return tuple(replace(d, work=d.work.union(space)) if d.identity == identity else d for d in displays)
+
+    def _reserve(self, display: Display, width: int, height: int) -> Rect | None:
+        """Reserve space for a strip of this size, or give it back, as the settings ask. Returns the reserved band."""
+        self._reserved = None
+        if self._config.effective_layer is not Layer.RESERVE or not self.isVisible():
+            self.appbar.release()
+            return None
+        # Displays start at the same point in Qt's units and in pixels; within them everything is scaled.
+        left, top, pixels = display.area.x, display.area.y, display.pixels
+        thickness = math.ceil(round((width if self.vertical else height) * pixels, 3))
+        area = self.appbar.reserve(self.backing.handle(), self._config.edge, left, top, thickness)
+        if area is None:
+            return None
+        x, y = left + round((area.left - left) / pixels), top + round((area.top - top) / pixels)
+        right, bottom = left + round((area.right - left) / pixels), top + round((area.bottom - top) / pixels)
+        space = Rect(x, y, right - x, bottom - y)
+        self._reserved = display.identity, space
+        return space
+
     def refit(self) -> None:
         """Work out size, scale and place again. Needed when content, settings or displays change."""
         displays = self._displays()
@@ -145,13 +177,14 @@ class Strip(GlassWindow):
         self.left_out = tuple(g for g, _ in items[count:])
         self.layout_ = design.arrange(items[:count], vertical)
         width, height = (math.ceil(round(v * self.scale, 3)) for v in (self.layout_.width, self.layout_.height))
+        space = self._reserve(display, width, height)
         if self._config.edge is Edge.FLOAT:
             # A remembered position means nothing on another display.
             known = display.identity == self._config.display or not self._config.display
             x, y = (self._config.x, self._config.y) if known else (work.width - width - 24, 24)
             rect = placement.float_at(display, x, y, width, height)
         else:
-            rect = placement.dock(work, self._config.edge, width, height)
+            rect = placement.dock(space or work, self._config.edge, width, height)
         self.setGeometry(rect.x, rect.y, rect.width, rect.height)
         self.set_panes(self.layout_.panes, self.scale)
         self.update()
@@ -284,6 +317,31 @@ class Strip(GlassWindow):
             else:
                 self.wheel_turned.emit(gadget, steps)
         e.accept()
+
+    @override
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        if self._config.effective_layer is Layer.RESERVE:
+            self.refit()
+
+    @override
+    def hideEvent(self, e) -> None:
+        self._give_space_back()
+        super().hideEvent(e)
+
+    @override
+    def closeEvent(self, e) -> None:
+        self._give_space_back()
+        super().closeEvent(e)
+
+    def _give_space_back(self) -> None:
+        self._reserved = None
+        self.appbar.release()
+
+    @override
+    def space_changed(self) -> None:
+        # Not at once: Windows is waiting for an answer to its message.
+        QTimer.singleShot(0, self, self.refit)
 
     @override
     def leaveEvent(self, _event: QEvent) -> None:

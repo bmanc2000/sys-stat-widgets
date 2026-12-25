@@ -35,6 +35,9 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 ## Layer and tray
 
 - [ ] *Behind windows*: other windows cover the strip and it does not come forward on hover. The tray menu brings it back.
+- [ ] *Reserve space*: a maximized window stops beside the strip, on every edge and display and at 150% scaling. The space is
+      free again after a layer change, hiding, undocking and Quit.
+- [ ] With space reserved, moving the taskbar or making it hide itself keeps the strip beside it.
 - [ ] A tray click hides and shows the strip; Settings opens `config.toml`; an edit there applies on saving; Quit ends winfo.
 - [ ] The strip is not in the taskbar or in Alt+Tab.
 - [ ] Starting winfo a second time shows a hidden strip and starts no second one.

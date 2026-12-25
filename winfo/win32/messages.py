@@ -7,6 +7,8 @@ from enum import Enum, auto
 
 log = logging.getLogger(__name__)
 
+APP_BAR = 0x8057  # sent by Windows to a window that reserves screen space; a number free for apps
+_APP_BARS_MOVED = 1
 _WINDOW_POS_CHANGED = 0x0047
 _SETTING_CHANGE = 0x001A
 _DISPLAY_CHANGE = 0x007E
@@ -21,6 +23,7 @@ _NO_Z_ORDER = 0x0004
 class Event(Enum):
     STACKED = auto()  # the window's place among other windows may have changed
     SETTINGS = auto()  # some Windows setting changed, maybe transparency effects
+    SPACE = auto()  # the taskbar or another app bar moved, so the reserved space may have to
     RENEW = auto()  # what the compositor held may be gone: unlock, resume, display change
 
 
@@ -43,6 +46,8 @@ def read_event(message: int) -> Event | None:
         case n if n == _WINDOW_POS_CHANGED:
             stacked = msg.lParam and not _WindowPos.from_address(msg.lParam).flags & _NO_Z_ORDER
             return Event.STACKED if stacked else None
+        case n if n == APP_BAR:
+            return Event.SPACE if msg.wParam == _APP_BARS_MOVED else None
         case n if n == _SETTING_CHANGE:
             return Event.SETTINGS
         case n if n in (_DISPLAY_CHANGE, _COMPOSITION_CHANGED):

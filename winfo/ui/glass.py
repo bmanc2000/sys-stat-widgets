@@ -241,9 +241,14 @@ class GlassWindow(QWidget):
                     self.shadow.show_below(self.backing.bottom())
             case Event.SETTINGS:
                 self.backing.settings_changed()
+            case Event.SPACE:
+                self.space_changed()
             case Event.RENEW:
                 self._renew_timer.start()
         return False, 0
+
+    def space_changed(self) -> None:
+        """The taskbar or another window that reserves space moved. Only sent to a window that does so itself."""
 
     def _watch_session(self) -> None:
         hwnd = self.backing.handle()

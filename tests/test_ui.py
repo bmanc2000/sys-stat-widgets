@@ -32,11 +32,11 @@ def hover(widget, position, held=Qt.MouseButton.NoButton):
 class Desk:
     """A controller with displays and a browser of its own."""
 
-    def __init__(self):
+    def __init__(self, appbar=None):
         self.displays = [MAIN, SECOND]
         self.opened = []
         self.saved = []
-        self.controller = StripController(lambda: tuple(self.displays), self.opened.append)
+        self.controller = StripController(lambda: tuple(self.displays), self.opened.append, appbar)
         self.controller.config_changed.connect(self.saved.append)
         self.strip = self.controller.strip
 
@@ -277,8 +277,8 @@ def test_flyout_follows_the_readings_and_does_not_get_narrower(desk):
     assert fly.width() == width
 
 
-def test_layer_button_switches_between_on_top_and_behind(desk):
-    desk.start()
+def test_layer_button_of_a_floating_strip_switches_between_on_top_and_behind(desk):
+    desk.start(edge=Edge.FLOAT, x=50, y=50)
     desk.controller.show_toolbar()
     bar = desk.controller.toolbar
     bar.clicked.emit(toolbar.LAYER)

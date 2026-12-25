@@ -16,7 +16,8 @@ def current_displays() -> tuple[Display, ...]:
     found = []
     for s in QGuiApplication.screens():
         identity = identify(s.manufacturer(), s.model(), s.serialNumber(), s.name())
-        found.append((Display(identity, _rect(s.geometry()), _rect(s.availableGeometry()), s is primary), s.name()))
+        area, work = _rect(s.geometry()), _rect(s.availableGeometry())
+        found.append((Display(identity, area, work, s is primary, s.devicePixelRatio(), s.model()), s.name()))
     return unique(found)
 
 

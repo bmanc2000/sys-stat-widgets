@@ -78,6 +78,8 @@ def read(message, wparam=0, lparam=0):
     ("message", "wparam", "event"),
     [
         (0x001A, 0, Event.SETTINGS),
+        (messages.APP_BAR, 1, Event.SPACE),
+        (messages.APP_BAR, 2, None),  # an app went full screen
         (0x007E, 32, Event.RENEW),
         (0x0218, 0x12, Event.RENEW),
         (0x0218, 0x04, None),  # going to sleep

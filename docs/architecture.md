@@ -163,9 +163,14 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py docs
 - `placement.py` takes display rectangles, scaling, edge and strip length, and returns a rectangle. No Windows calls, so
   every multi-display arrangement can be tested, including negative coordinates and mixed scaling.
 - Displays are identified by manufacturer, model and serial number, falling back to device name.
-- *Reserve space* registers the strip as an app bar (`SHAppBarMessage`), which also places it correctly beside the
-  taskbar. It is released on quit, on layer change and on undocking. A crash destroys the window, and startup checks that no space is
-  still reserved.
+- *Reserve space* registers the strip as an app bar (`win32/appbar.py`, `SHAppBarMessage`), which also places it correctly
+  beside the taskbar and other app bars. It is released on quit, hiding, layer change and undocking; while the strip is
+  dragged the space stays until it is dropped. Windows is only told of real changes, so its own message about a new work
+  area causes no loop. The strip counts its own space as free, because Windows takes it out of the work area.
+- After a crash: the window's number is in `reserved-space.txt` while it holds space. At the next start that space is given
+  back if the window no longer exists. In a test with a killed process Windows 11 had already done so within 0.3 s.
+- Tested live on all four edges of one display at 100%: the work area shrank by exactly 64 px each time, above the taskbar
+  at the bottom, and was the same as before afterwards. Not tested live: other scalings and several displays.
 - Display changes, scaling changes and Explorer restarts all trigger placement again.
 
 ## Settings

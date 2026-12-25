@@ -46,6 +46,11 @@ class Rect:
         dy = max(self.y - y, 0, y - (self.bottom - 1))
         return math.hypot(dx, dy)
 
+    def union(self, other: Rect) -> Rect:
+        """The smallest rectangle that holds both."""
+        x, y = min(self.x, other.x), min(self.y, other.y)
+        return Rect(x, y, max(self.right, other.right) - x, max(self.bottom, other.bottom) - y)
+
     def overlaps(self, other: Rect) -> bool:
         return self.x < other.right and other.x < self.right and self.y < other.bottom and other.y < self.bottom
 
@@ -56,6 +61,8 @@ class Display:
     area: Rect
     work: Rect  # the area without the taskbar
     primary: bool = False
+    pixels: float = 1  # physical pixels per unit: 1.5 at 150%
+    name: str = ""  # as people know it
 
 
 def identify(manufacturer: str, model: str, serial: str, device: str) -> str:

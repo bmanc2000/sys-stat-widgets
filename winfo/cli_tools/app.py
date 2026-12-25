@@ -1,5 +1,6 @@
 """The app: the strip, its tray icon and a single running instance."""
 
+import atexit
 import getpass
 import logging
 import os
@@ -139,11 +140,15 @@ class App(QObject):
         from winfo.service import SamplerService, Settings
         from winfo.ui.controller import StripController
         from winfo.ui.tray import Tray
+        from winfo.win32.appbar import AppBar
 
         self._opener = opener
         self.settings = Settings(parent=self)
         self.service = SamplerService(Sampler(WindowsSource()), parent=self)
-        self.controller = StripController(parent=self)
+        self.appbar = AppBar(paths.reserved_space_path())
+        self.appbar.recover()
+        atexit.register(self.appbar.release)  # in case the app ends without closing its windows
+        self.controller = StripController(appbar=self.appbar, parent=self)
         self.shown = False
         self.tray = Tray(lambda: self.shown, self._on_top)
 
@@ -183,6 +188,8 @@ class App(QObject):
         self.service.close()
         self.controller.close()
         self.tray.hide()
+        self.appbar.release()
+        atexit.unregister(self.appbar.release)
 
 
 def _log_uncaught(exc_type, exc, tb) -> None:
