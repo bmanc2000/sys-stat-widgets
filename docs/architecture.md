@@ -222,4 +222,5 @@ saved is kept in memory, joined with later edits by hand, and saved with the nex
   and [Dials](images/dials-mockup-app-difference.png), mockup left, app right of it.
 - By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. The checklist
   is [manual-tests.md](manual-tests.md).
-- Performance: `task perf` runs the app for five minutes and reports CPU and memory against the spec.
+- Performance: `task perf` starts a winfo with scratch settings, measures it for a minute (`-- --seconds 300` for longer)
+  and reports processor time, memory and handles against the spec. `-- --dwm 4` compares dwm.exe with and without the strip.

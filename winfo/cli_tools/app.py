@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
@@ -26,29 +27,35 @@ if TYPE_CHECKING:
     from winfo.ui.settings import SettingsWindow
     from winfo.win32.messages import Event
 
-_SHOW = b"show"
+_SHOW, _QUIT = b"show", b"quit"
 _CONNECT_MS = 500
 _NOTIFY_WAIT_S = 3.0  # how long a later launch keeps trying while the first is still starting
 _RETRY_S = 0.1
 _COVERED_MS = 1000  # how often to look whether a full-screen app is still there
 LOCK_NAME = "winfo.lock"
+QUIT_OPTION = "--quit"  # ends a running winfo in an orderly way; used by the install script
 
 log = logging.getLogger(__name__)
 
 
 def server_name() -> str:
-    """The single-instance pipe name for this Windows user: pipe names are shared by all users of a PC."""
+    """The single-instance pipe name for this Windows user: pipe names are shared by all users of a PC.
+
+    A winfo with a data folder of its own (``WINFO_HOME``) has a name of its own, as it does not share the lock either.
+    """
     try:
         user = getpass.getuser()
     except OSError:
         user = "unknown"
-    return f"winfo-{re.sub(r'[^A-Za-z0-9_-]', '_', user)}"
+    other = f"-{zlib.crc32(str(paths.data_dir()).encode()):08x}" if os.environ.get("WINFO_HOME") else ""
+    return f"winfo-{re.sub(r'[^A-Za-z0-9_-]', '_', user)}{other}"
 
 
 class InstanceServer(QLocalServer):
-    """Emits ``show_requested`` when a later launch asks for the strip. Holds the instance lock until ``close``."""
+    """Emits what a later launch asks for. Holds the instance lock until ``close``."""
 
     show_requested = Signal()
+    quit_requested = Signal()
 
     def __init__(self, parent: QObject | None = None, lock: QLockFile | None = None) -> None:
         super().__init__(parent)
@@ -70,18 +77,21 @@ class InstanceServer(QLocalServer):
             self._read(sock)
 
     def _read(self, sock: QLocalSocket) -> None:
-        if sock.bytesAvailable() and _SHOW in bytes(sock.readAll().data()):
+        asked = bytes(sock.readAll().data()) if sock.bytesAvailable() else b""
+        if _SHOW in asked:
             self.show_requested.emit()
+        if _QUIT in asked:
+            self.quit_requested.emit()
 
 
-def _ask_first_to_show(name: str) -> bool:
-    """Send ``show`` to the running instance, retrying while it may still be starting its server."""
-    deadline = time.monotonic() + _NOTIFY_WAIT_S
+def _ask_first(name: str, what: bytes, wait_s: float = _NOTIFY_WAIT_S) -> bool:
+    """Send a request to the running instance, retrying while it may still be starting its server."""
+    deadline = time.monotonic() + wait_s
     while True:
         sock = QLocalSocket()
         sock.connectToServer(name)
         if sock.waitForConnected(_CONNECT_MS):
-            sock.write(_SHOW)
+            sock.write(what)
             # Closing waits for the bytes to go out; destroying a socket with unsent data would drop them.
             sock.disconnectFromServer()
             if sock.state() != QLocalSocket.LocalSocketState.UnconnectedState:
@@ -102,7 +112,7 @@ def ensure_single_instance(app: QCoreApplication, name: str | None = None) -> In
     lock = QLockFile(str(paths.data_dir() / LOCK_NAME))
     lock.setStaleLockTime(0)  # never by age; a lock left by a process that is gone is still taken over
     if not lock.tryLock(0):
-        if not _ask_first_to_show(name):
+        if not _ask_first(name, _SHOW):
             log.warning("Another winfo holds the lock but did not answer")
         return None
     QLocalServer.removeServer(name)
@@ -308,6 +318,10 @@ def _log_uncaught(exc_type, exc, tb) -> None:
 
 
 def _run() -> int:
+    if QUIT_OPTION in sys.argv[1:]:
+        qt = QCoreApplication.instance() or QCoreApplication(sys.argv)
+        _ask_first(server_name(), _QUIT, wait_s=0)
+        return 0
     qt = QApplication.instance() or QApplication(sys.argv)
     qt.setQuitOnLastWindowClosed(False)
     server = ensure_single_instance(qt)
@@ -318,6 +332,7 @@ def _run() -> int:
         app = App(qt)
         app.tray.quit_requested.connect(qt.quit)
         server.show_requested.connect(lambda: app.set_shown(True))
+        server.quit_requested.connect(qt.quit)
         app.tray.show()
         app.set_shown(True)
         try:

@@ -123,6 +123,29 @@ def test_second_launch_asks_the_first_to_show(qapp, qtbot):
     again.close()
 
 
+def test_quit_option_ends_the_running_one(qapp, qtbot, monkeypatch):
+    first = app_module.ensure_single_instance(qapp)
+    try:
+        with qtbot.waitSignal(first.quit_requested, timeout=20_000):
+            command = [sys.executable, "-m", "winfo.cli_tools.launcher", app_module.QUIT_OPTION]
+            second = subprocess.Popen(command)
+            qtbot.waitUntil(lambda: second.poll() is not None, timeout=20_000)
+        assert second.returncode == 0
+    finally:
+        first.close()
+    monkeypatch.setattr(sys, "argv", ["winfo", app_module.QUIT_OPTION])
+    assert app_module._run() == 0  # nothing to end
+
+
+def test_each_data_folder_has_its_own_instance(monkeypatch, tmp_path):
+    names = {app_module.server_name()}
+    monkeypatch.setenv("WINFO_HOME", str(tmp_path / "other"))
+    names.add(app_module.server_name())
+    monkeypatch.delenv("WINFO_HOME")
+    names.add(app_module.server_name())
+    assert len(names) == 3
+
+
 def test_opening_the_settings_falls_back_to_notepad():
     tried = []
 
