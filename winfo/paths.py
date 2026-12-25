@@ -29,6 +29,12 @@ def google_path() -> Path:
     return data_dir() / "google.dat"
 
 
+def claude_code_dir() -> Path:
+    """Claude Code's own folder, which is there if Claude Code is used on this PC. winfo only looks whether it is."""
+    override = os.environ.get("CLAUDE_CONFIG_DIR")
+    return Path(override) if override else Path.home() / ".claude"
+
+
 def reserved_space_path() -> Path:
     """Exists while the strip reserves screen space, see ``win32/appbar.py``."""
     return data_dir() / "reserved-space.txt"

@@ -9,6 +9,7 @@ from winfo import config as config_module
 from winfo import paths
 from winfo.config import (
     MAX_STRIPS,
+    USUAL_GADGETS,
     Align,
     Config,
     ConfigFile,
@@ -70,8 +71,10 @@ def test_saved_settings_round_trip():
         network="Wi-Fi",
         drives=("C", "E"),
         strips=(
-            StripConfig(),
+            StripConfig(order=(GadgetId.CLOCK,)),
             StripConfig(
+                name='Speed & "more"',
+                visible=False,
                 design=Design.DIALS,
                 display="DEL-4321-ABC",
                 edge=Edge.FLOAT,
@@ -85,7 +88,7 @@ def test_saved_settings_round_trip():
                 blur=False,
                 second_hand=True,
                 graph_minutes=5,
-                order=tuple(reversed(GadgetId)),
+                order=(GadgetId.NETWORK, GadgetId.GPU, GadgetId.CPU),
                 hidden=(GadgetId.GPU,),
             ),
         ),
@@ -159,10 +162,64 @@ def test_place_along_the_edge_is_limited(value, expected):
     assert _strip(f"along = {value}").along == expected
 
 
-def test_order_gains_missing_gadgets_and_drops_repeats():
-    strip = _strip('order = ["network", "cpu", "network"]')
-    assert strip.order[:2] == (GadgetId.NETWORK, GadgetId.CPU)
-    assert sorted(strip.order) == sorted(GadgetId)
+def test_gadgets_a_file_does_not_mention_are_off():
+    assert _strip('order = ["network", "cpu", "network"]').shown == (GadgetId.NETWORK, GadgetId.CPU)
+    assert _strip("order = []").shown == ()
+    assert _strip("blur = true").shown == USUAL_GADGETS
+
+
+FROM_0_1_0 = """
+gpu = ""
+[[strips]]
+design = "panels"
+edge = "left"
+align = "free"
+along = 0.25
+layer = "top"
+opacity = 0.4
+order = ["cpu", "clock", "calendar", "memory", "gpu", "drives", "network"]
+hidden = ["gpu"]
+"""
+
+
+def test_settings_of_0_1_0_load_unchanged_as_one_group():
+    config = _load(FROM_0_1_0)
+    (strip,) = config.strips
+    order = tuple(map(GadgetId, ("cpu", "clock", "calendar", "memory", "gpu", "drives", "network")))
+    look = {"design": Design.PANELS, "edge": Edge.LEFT, "align": Align.FREE, "along": 0.25, "opacity": 0.4}
+    assert strip == StripConfig(order=order, hidden=(GadgetId.GPU,), **look)
+    assert (strip.name, strip.visible) == ("", True)
+    save_config(config)
+    assert copies() == []
+
+
+def test_a_gadget_is_in_one_group_at_most():
+    settings = ConfigFile()
+    text = '[[strips]]\norder = ["cpu", "gpu"]\nhidden = ["gpu"]\n[[strips]]\norder = ["gpu", "cpu", "clock"]\n'
+    paths.config_path().write_text(text, encoding="utf-8", newline="")
+    config = settings.load()
+    assert [s.order for s in config.strips] == [(GadgetId.CPU,), (GadgetId.GPU, GadgetId.CLOCK)]
+    assert config.strips[0].hidden == ()
+    settings.save(config)
+    assert copies() == [text.encode()]  # it did not say what is used now
+
+
+def test_edits_by_hand_and_in_the_app_do_not_double_a_gadget():
+    settings = ConfigFile()
+    cpu, gpu, clock = GadgetId.CPU, GadgetId.GPU, GadgetId.CLOCK
+    settings.save(Config(strips=(StripConfig(order=(cpu,)), StripConfig(order=(gpu,)))))
+    edit('order = ["cpu"]', 'order = ["cpu", "clock"]')
+    saved = settings.save(Config(strips=(StripConfig(order=(cpu,)), StripConfig(order=(gpu, clock)))))
+    assert [s.order for s in saved.strips] == [(cpu, clock), (gpu,)]
+
+
+def test_a_copy_is_kept_on_request():
+    settings = ConfigFile()
+    settings.keep_copy()  # there is nothing yet
+    assert copies() == []
+    settings.save(Config(gpu="A"))
+    settings.keep_copy()
+    assert copies() == [paths.config_path().read_bytes()]
 
 
 def test_hidden_gadgets_keep_their_place_in_the_order():

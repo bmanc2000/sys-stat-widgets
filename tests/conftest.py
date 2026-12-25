@@ -17,6 +17,7 @@ def winfo_home(tmp_path, monkeypatch):
     startup = tmp_path / "Startup"
     startup.mkdir()
     monkeypatch.setenv("WINFO_STARTUP_DIR", str(startup))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "no-claude"))
     return home
 
 

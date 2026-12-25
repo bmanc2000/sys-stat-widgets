@@ -1,8 +1,10 @@
+import random
+
 import pytest
 
 from winfo import placement
 from winfo.config import Align, Edge
-from winfo.placement import Display, Rect, Target
+from winfo.placement import Display, Group, Placed, Rect, Target
 
 # A main display with a taskbar at the bottom, one at 150% to its left and higher up, and one above it.
 MAIN = Display("main", Rect(0, 0, 1920, 1080), Rect(0, 0, 1920, 1032), primary=True)
@@ -223,3 +225,226 @@ def test_flyout_covers_neither_toolbar_nor_strip(display, edge, offset, size, al
     assert r.y >= display.work.y
     assert r.right <= display.work.right
     assert r.bottom <= display.work.bottom
+
+
+# --- several groups ---------------------------------------------------------------------------
+
+EDGES = (Edge.LEFT, Edge.RIGHT, Edge.TOP, Edge.BOTTOM)
+START, MIDDLE, END, FREE = Align.START, Align.MIDDLE, Align.END, Align.FREE
+SCALED = Display("scaled", Rect(-1707, -300, 1707, 960), Rect(-1707, -300, 1707, 912), pixels=1.5)
+GAP = placement.GROUP_GAP
+
+
+def group(edge, length, align=START, along=0.5, thick=64, count=1):
+    """With gadgets that are all equally long."""
+
+    def size(n):
+        return (thick, length * n / count) if placement.is_vertical(edge) else (length * n / count, thick)
+
+    return Group(edge, align, along, count, size)
+
+
+def arrange(display, *groups):
+    return placement.arrange(groups, dict.fromkeys(Edge, display.work))
+
+
+def spans(display, placed, edge):
+    """Beginning and end of each along its edge."""
+    if placement.is_vertical(edge):
+        return [(p.rect.y - display.work.y, p.rect.bottom - display.work.y) for p in placed]
+    return [(p.rect.x - display.work.x, p.rect.right - display.work.x) for p in placed]
+
+
+def assert_apart(display, placed):
+    rects = [p.rect for p in placed if p.count]
+    for i, a in enumerate(rects):
+        assert a.x >= display.work.x
+        assert a.y >= display.work.y
+        assert a.right <= display.work.right
+        assert a.bottom <= display.work.bottom
+        grown = Rect(a.x - GAP, a.y - GAP, a.width + 2 * GAP, a.height + 2 * GAP)
+        assert not any(grown.overlaps(b) for b in rects[i + 1 :])
+
+
+@pytest.mark.parametrize("display", (*ALL, SCALED))
+@pytest.mark.parametrize("edge", EDGES)
+@pytest.mark.parametrize("align", [START, MIDDLE, END, FREE])
+def test_group_that_is_alone_is_where_it_was_before_there_were_groups(display, edge, align):
+    size = (64, 542) if placement.is_vertical(edge) else (542, 64)
+    (placed,) = arrange(display, group(edge, 542, align, 0.3))
+    assert placed == Placed(placement.dock(display.work, edge, *size, align, 0.3), 1, 1)
+
+
+@pytest.mark.parametrize("display", (*ALL, SCALED))
+@pytest.mark.parametrize("edge", EDGES)
+def test_groups_at_the_same_place_lie_one_after_another(display, edge):
+    placed = arrange(display, *(group(edge, n) for n in (300, 200, 100)))
+    assert spans(display, placed, edge) == [(0, 300), (306, 506), (512, 612)]
+    whole = display.work.height if placement.is_vertical(edge) else display.work.width
+    placed = arrange(display, *(group(edge, n, END) for n in (300, 200, 100)))
+    assert spans(display, placed, edge)[-1] == (whole - 100, whole)
+    assert_apart(display, placed)
+
+
+@pytest.mark.parametrize("edge", EDGES)
+def test_neighbours_give_way_as_little_as_possible_and_go_back(edge):
+    def around(length):
+        others = group(edge, 200, START), group(edge, 200, FREE, 0.5), group(edge, 200, END)
+        return arrange(MAIN, others[0], group(edge, length, FREE, 0.3), *others[1:])
+
+    whole = 1032 if placement.is_vertical(edge) else 1920
+    before = spans(MAIN, around(100), edge)
+    middle = (whole - 200) // 2
+    assert (before[0], before[2], before[3]) == ((0, 200), (middle, middle + 200), (whole - 200, whole))
+    grown = around(whole - 600 - 3 * GAP)  # exactly what is free
+    assert_apart(MAIN, grown)
+    assert [p.scale < 1 for p in grown] == [True] * 4  # all alike: some room is always left
+    longer = around(middle - 200 - 2 * GAP + 20)
+    assert spans(MAIN, longer, edge)[0] == (0, 200)  # those that are not in the way stay
+    assert spans(MAIN, longer, edge)[3] == (whole - 200, whole)
+    assert_apart(MAIN, longer)
+    assert spans(MAIN, around(100), edge) == before
+
+
+def test_growing_does_not_change_the_order():
+    for length in range(40, 700, 10):
+        placed = arrange(MAIN, group(Edge.LEFT, 100, FREE, 0.4), group(Edge.LEFT, length, END), group(Edge.LEFT, 90))
+        a, b, c = spans(MAIN, placed, Edge.LEFT)
+        assert c[1] + GAP <= a[0] < a[1] + GAP <= b[0]
+
+
+def test_what_touches_shares_the_way():
+    assert placement.spread([(100, 50), (110, 50)], 0, 1000) == [77, 133]
+    assert placement.spread([(0, 50), (10, 50)], 0, 1000) == [0, 56]
+    assert placement.spread([(950, 50), (960, 40)], 0, 1000) == [904, 960]
+    assert placement.spread([(10, 50), (500, 50)], 0, 1000) == [10, 500]
+    assert placement.spread([], 0, 10) == []
+
+
+@pytest.mark.parametrize("display", [MAIN, SCALED])
+@pytest.mark.parametrize(("upright", "at"), [(Edge.LEFT, START), (Edge.RIGHT, END)])
+@pytest.mark.parametrize(("flat", "corner"), [(Edge.TOP, START), (Edge.BOTTOM, END)])
+def test_corner_shared_by_an_upright_and_a_flat_group(display, upright, at, flat, corner):
+    alone = arrange(display, group(upright, 300, corner, thick=104))[0]
+    both = arrange(display, group(flat, 400, at), group(upright, 300, corner, thick=104))
+    assert both[1] == alone  # the upright one stays
+    distance = both[0].rect.x - alone.rect.right if upright is Edge.LEFT else alone.rect.x - both[0].rect.right
+    assert distance == GAP
+    away = arrange(display, group(flat, 400, at), group(upright, 300, MIDDLE, thick=104))
+    assert away[0] == arrange(display, group(flat, 400, at))[0]  # nothing is in the way there
+
+
+@pytest.mark.parametrize("edge", EDGES)
+def test_groups_shrink_together_and_then_leave_gadgets_out(edge):
+    whole = 1032 if placement.is_vertical(edge) else 1920
+    room = whole - placement.MARGIN - GAP
+    placed = arrange(MAIN, group(edge, room * 0.75, count=5), group(edge, room * 0.5, count=5))
+    assert [(p.count, round(p.scale, 3)) for p in placed] == [(5, 0.8), (5, 0.8)]
+    placed = arrange(MAIN, group(edge, room * 0.75, count=5), group(edge, room * 0.75, count=5))
+    assert [p.count for p in placed] == [5, 3]  # from the end of the last one
+    assert all(p.scale >= 0.75 for p in placed)
+    assert_apart(MAIN, placed)
+    placed = arrange(MAIN, *(group(edge, room, count=1) for _ in range(3)))
+    assert [p.count for p in placed] == [1, 0, 0]  # not even one gadget of each
+    assert_apart(MAIN, placed)
+
+
+def test_group_without_gadgets_takes_no_place():
+    empty = Group(Edge.LEFT, START, 0.5, 0, lambda _n: (1, 1))
+    placed = arrange(MAIN, empty, group(Edge.LEFT, 300))
+    assert placed[0].count == 0
+    assert spans(MAIN, placed[1:], Edge.LEFT) == [(0, 300)]
+
+
+def test_groups_never_cover_each_other():
+    chance = random.Random(7)
+    for _ in range(3000):
+        w = Rect(
+            chance.randint(-3000, 3000),
+            chance.randint(-2000, 2000),
+            chance.randint(600, 2560),
+            chance.randint(400, 1440),
+        )
+        display = Display("any", w, w)
+        places = [
+            (chance.choice(EDGES), chance.choice(list(Align)), chance.random(), chance.randint(1, 7))
+            for _ in range(chance.randint(2, 8))
+        ]
+        placed = arrange(
+            display,
+            *(
+                group(edge, count * chance.randint(40, 110), align, along, chance.choice((64, 104, 136)), count)
+                for edge, align, along, count in places
+            ),
+        )
+        if sum(p.count > 0 for p in placed) > 1:
+            assert_apart(display, placed)
+
+
+def test_what_an_edge_offers_beside_reserved_space():
+    work = Rect(100, 0, 1500, 860)
+    assert placement.edge_area(work, Rect(100, 50, 64, 810), Edge.LEFT) == Rect(100, 50, 1500, 810)
+    assert placement.edge_area(work, Rect(1500, 0, 64, 860), Edge.RIGHT) == Rect(100, 0, 1464, 860)
+    assert placement.edge_area(work, Rect(200, 10, 900, 64), Edge.TOP) == Rect(200, 10, 900, 850)
+    assert placement.edge_area(work, Rect(100, 700, 1500, 64), Edge.BOTTOM) == Rect(100, 0, 1500, 764)
+
+
+# --- dropping one beside others ---------------------------------------------------------------
+
+
+def drop(display, edge, length, begin, *others, thick=64):
+    """Where a group of this length goes, and all of them then."""
+    own = group(edge, length, MIDDLE, thick=thick)
+    areas = dict.fromkeys(Edge, display.work)
+    vertical = placement.is_vertical(edge)
+    first = display.work.y if vertical else display.work.x
+    target = placement.land([own, *others], areas, 0, Target(display, edge), first + begin)
+    assert (target.display, target.edge) == (display, edge)
+    placed = arrange(display, group(edge, length, target.align, target.along, thick), *others)
+    return target, placed
+
+
+@pytest.mark.parametrize("display", (*ALL, SCALED))
+@pytest.mark.parametrize("edge", EDGES)
+def test_dropped_group_lands_at_the_nearest_free_place(display, edge):
+    there = group(edge, 200, FREE, 0.45)
+    (before,) = spans(display, arrange(display, there), edge)
+    for begin in range(0, 700, 9):
+        target, placed = drop(display, edge, 150, begin, there)
+        own, other = spans(display, placed, edge)
+        assert other == before  # it stays
+        assert_apart(display, placed)
+        plain = placement.settle(
+            Target(display, edge), 150, begin + (display.work.y if placement.is_vertical(edge) else display.work.x)
+        )
+        if own[1] + GAP != before[0] and own[0] - GAP != before[1]:
+            assert target == plain  # nothing near: as if it were alone
+        ways = [abs(p - begin) for p in (before[0] - GAP - 150, before[1] + GAP)]
+        if min(ways) <= 16:
+            assert own[0] in (before[0] - GAP - 150, before[1] + GAP)  # exactly beside it
+
+
+def test_dropped_where_no_place_is_large_enough_the_others_give_way():
+    others = group(Edge.LEFT, 400), group(Edge.LEFT, 300, END)
+    _, placed = drop(MAIN, Edge.LEFT, 290, 420, *others)  # 320 are free, without the gaps
+    assert spans(MAIN, placed, Edge.LEFT)[1:] == [(0, 400), (732, 1032)]
+    _, placed = drop(MAIN, Edge.LEFT, 230, 420, group(Edge.LEFT, 400, FREE, 0.2), others[1])
+    assert_apart(MAIN, placed)
+    assert [p.scale for p in placed] == [1, 1, 1]
+
+
+@pytest.mark.parametrize(("flat", "begin"), [(Edge.TOP, 3), (Edge.BOTTOM, 700)])
+def test_upright_group_dropped_onto_a_flat_one_in_a_corner(flat, begin):
+    there = group(flat, 500, END)
+    (before,) = arrange(MAIN, there)
+    _, placed = drop(MAIN, Edge.RIGHT, 300, begin, there)
+    assert placed[1] == before
+    own = placed[0].rect
+    assert (own.y == before.rect.bottom + GAP) if flat is Edge.TOP else (own.bottom == before.rect.y - GAP)
+    _, placed = drop(MAIN, Edge.LEFT, 300, begin, there)
+    assert placed[0].rect.y in (0, 1032 - 300, begin)  # that corner is free
+
+
+def test_flat_group_dropped_into_a_taken_corner_ends_before_it():
+    _, placed = drop(MAIN, Edge.TOP, 400, 1510, group(Edge.RIGHT, 300, START, thick=136))
+    assert placed[0].rect.right == 1920 - 136 - GAP

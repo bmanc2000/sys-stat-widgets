@@ -81,6 +81,16 @@ class GadgetId(StrEnum):
     NETWORK = "network"
 
 
+# On in a new strip. Gadgets that came after 0.1.0 are only shown where the settings name them.
+USUAL_GADGETS = (
+    GadgetId.CLOCK,
+    GadgetId.CALENDAR,
+    GadgetId.CPU,
+    GadgetId.MEMORY,
+    GadgetId.GPU,
+    GadgetId.DRIVES,
+    GadgetId.NETWORK,
+)
 OPACITY_RANGE = (0.05, 0.9)  # the mockup's transparency slider, 10 to 95%
 _RANGES = {"opacity": OPACITY_RANGE, "along": (0.0, 1.0)}
 GRAPH_MINUTES = (1, 5)
@@ -95,8 +105,12 @@ class _EditedMeanwhileError(OSError):
 
 @dataclass(frozen=True, slots=True)
 class StripConfig:
-    """One strip. Field names are the setting names; each default decides which values are accepted."""
+    """One strip, which people know as a group. Field names are the setting names; each default decides which values
+    are accepted.
+    """
 
+    name: str = ""  # empty: it is called after its number
+    visible: bool = True  # turned off in the tray menu
     design: Design = Design.SLIVER
     display: str = ""  # hardware identity; empty means the main display
     edge: Edge = Edge.RIGHT
@@ -110,8 +124,8 @@ class StripConfig:
     blur: bool = True
     second_hand: bool = False
     graph_minutes: int = 1  # how far back the graphs in the pop-ups go
-    order: tuple[GadgetId, ...] = tuple(GadgetId)
-    hidden: tuple[GadgetId, ...] = ()
+    order: tuple[GadgetId, ...] = USUAL_GADGETS  # those that belong to this strip
+    hidden: tuple[GadgetId, ...] = ()  # those of them that are turned off, and keep their place
 
     @property
     def shown(self) -> tuple[GadgetId, ...]:
@@ -139,6 +153,8 @@ _HELP = {
     "drives": 'Drives to show, such as ["C", "D"]. Empty: the first six',
     "calendar": "Where a clicked day opens: automatic (follows the PC's mail app), google, outlook or outlook_web",
     "outlook_events": "Show events of classic Outlook on this PC, when dates open in Outlook",
+    "name": "What the group is called",
+    "visible": "Whether this group is shown; the tray menu turns it on and off",
     "design": "sliver, dials or panels",
     "display": "Which display, by hardware identity. Empty: the main display",
     "edge": "left, right, top, bottom or float",
@@ -151,8 +167,8 @@ _HELP = {
     "blur": "Blur what is behind the glass",
     "second_hand": "Second hand on the clock",
     "graph_minutes": "Minutes shown by the graphs in the pop-ups: 1 or 5",
-    "order": "Gadgets from first to last",
-    "hidden": "Gadgets that are turned off",
+    "order": "Gadgets of this group, from first to last. A gadget is in one group at most",
+    "hidden": "Gadgets of this group that are turned off",
 }
 
 
@@ -210,6 +226,7 @@ class ConfigFile:
             log.warning("Not applying %s: %s", self.path, e)
             return None
         config, conflict = _merge(self._base, unsaved, edited) if unsaved else (edited, False)
+        config = one_group_each(config)
         # A conflict lasts until the save, also when the file is read again before that works.
         conflict = unsaved is not None and (conflict or self._conflict)
         self._remember(data, edited, understood=not problems, conflict=conflict)
@@ -233,6 +250,7 @@ class ConfigFile:
                 keep_copy = True
             else:
                 config, conflict = _merge(self._base, config, edited)
+                config = one_group_each(config)
                 keep_copy = keep_copy or conflict or bool(problems)
         if keep_copy and data is not None and data != self._kept:
             self._keep_copy(data)
@@ -254,6 +272,12 @@ class ConfigFile:
         except FileNotFoundError:
             return None
 
+    def keep_copy(self) -> None:
+        """Copy the file as it is now, before a change that replaces much of it. Raises ``OSError``."""
+        data = retry(self._read)
+        if data is not None:
+            self._keep_copy(data)
+
     def _keep_copy(self, data: bytes) -> None:
         stamp = f"{datetime.now():%Y%m%d-%H%M%S}"  # noqa: DTZ005 - local time, for the user to recognize
         for number in range(1000):
@@ -263,7 +287,7 @@ class ConfigFile:
                     f.write(data)
             except FileExistsError:
                 continue
-            log.warning("Parts of the old settings are not used any more; kept as %s", copy)
+            log.warning("The old settings are kept as %s", copy)
             return
         raise FileExistsError(copy)
 
@@ -312,11 +336,38 @@ def parse_config(data: bytes) -> tuple[Config, list[str]]:
                 StripConfig(**_values(StripConfig, t, f"strips[{i}].", problems))
                 for i, t in enumerate(tables[:MAX_STRIPS])
             )
+            problems += _in_two_groups(values["strips"], tables)
         else:
             problems.append("strips is ignored: expected one or more [[strips]] sections")
     for problem in problems:
         log.warning("Settings: %s", problem)
-    return Config(**values), problems
+    return one_group_each(Config(**values)), problems
+
+
+def one_group_each(config: Config) -> Config:
+    """With every gadget in one strip at most: the first that shows it, or else the first that lists it."""
+    owner: dict[GadgetId, int] = {}
+    for listed in (StripConfig.shown.fget, lambda s: s.order):
+        for i, strip in enumerate(config.strips):
+            for gadget in listed(strip):
+                owner.setdefault(gadget, i)
+    strips = tuple(
+        dataclasses.replace(s, order=order, hidden=tuple(g for g in s.hidden if g in order))
+        for i, s in enumerate(config.strips)
+        for order in [tuple(g for g in s.order if owner[g] == i)]
+    )
+    return config if strips == config.strips else dataclasses.replace(config, strips=strips)
+
+
+def _in_two_groups(strips: tuple[StripConfig, ...], tables: list[dict[str, object]]) -> list[str]:
+    """Gadgets that the file itself puts in a second strip, where they are left out."""
+    seen: set[GadgetId] = set()
+    problems = []
+    for i, (strip, table) in enumerate(zip(strips, tables, strict=False)):
+        if "order" in table:
+            problems += [f"strips[{i}].order: {g} is in another group already" for g in strip.shown if g in seen]
+        seen.update(strip.shown)
+    return problems
 
 
 def _merge[S: (Config, StripConfig)](base: S, ours: S, edited: S) -> tuple[S, bool]:
@@ -393,9 +444,7 @@ def _values(
 
 def _convert(name: str, default: object, value: object) -> object:
     if name in ("order", "hidden"):
-        gadgets = tuple(dict.fromkeys(GadgetId(v) for v in _strings(value)))
-        # A gadget missing from the order, such as one added in a newer version, goes at the end.
-        return gadgets if name == "hidden" else gadgets + tuple(g for g in GadgetId if g not in gadgets)
+        return tuple(dict.fromkeys(GadgetId(v) for v in _strings(value)))
     if name == "drives":
         letters = tuple(dict.fromkeys(v.rstrip(":\\").upper() for v in _strings(value)))
         if not all(len(v) == 1 and "A" <= v <= "Z" for v in letters):
