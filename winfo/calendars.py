@@ -75,6 +75,24 @@ class GoogleStatus:
     updated: datetime | None = None  # when events were last read
 
 
+class LinkState(StrEnum):
+    """How far winfo is with the link to a published calendar."""
+
+    NONE = "none"
+    CHECKING = "checking"
+    CONNECTED = "connected"
+
+
+@dataclass(frozen=True, slots=True)
+class LinkStatus:
+    """The published calendar, as the settings window shows it. Never holds the link."""
+
+    state: LinkState = LinkState.NONE
+    name: str = field(default="", repr=False)  # of the calendar
+    problem: str = ""
+    updated: datetime | None = None
+
+
 def opens(setting: CalendarApp, outlooks: Outlooks) -> Opens:
     outlook = Opens.CLASSIC_OUTLOOK if outlooks.classic else Opens.OUTLOOK_WEB
     match setting:
@@ -103,7 +121,9 @@ _NAMES = {
 }
 
 
-def explain(setting: CalendarApp, outlooks: Outlooks, events_on: bool = True, refused: bool = False) -> str:
+def explain(
+    setting: CalendarApp, outlooks: Outlooks, events_on: bool = True, refused: bool = False, linked: bool = False
+) -> str:
     """What the settings mean on this PC, for the settings window."""
     where = opens(setting, outlooks)
     said = []
@@ -111,7 +131,9 @@ def explain(setting: CalendarApp, outlooks: Outlooks, events_on: bool = True, re
         said.append(f"Dates open in {_NAMES[where]} now, because of this PC's mail app.")
     elif setting is CalendarApp.OUTLOOK and not outlooks.classic:
         said.append("Dates open in Outlook on the web, as the new Outlook can't be told to show a day.")
-    if where is Opens.GOOGLE:
+    if linked:
+        said.append("Outlook events come from the calendar link. While it is set, classic Outlook is not read.")
+    elif where is Opens.GOOGLE:
         said.append("Outlook events are shown only when dates open in Outlook.")
     elif not outlooks.classic:
         said.append("Outlook events need classic Outlook on this PC.")

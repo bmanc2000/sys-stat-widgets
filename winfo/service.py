@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, Signal
 
 from winfo import calendars, outlook, paths
-from winfo.calendars import GoogleStatus, Link, Opens, Outlooks
+from winfo.calendars import GoogleStatus, Link, LinkState, LinkStatus, Opens, Outlooks
 from winfo.config import CalendarApp, Config, ConfigFile, retry
 from winfo.events import Column, Events, Kind, State, ago
 from winfo.history import Trace
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from datetime import date, datetime
     from pathlib import Path
 
+    from winfo.calendar_link import LinkEvents
     from winfo.config import StripConfig
     from winfo.events import EventSource
     from winfo.google import Account, GoogleEvents, Servers, SignIn
@@ -128,6 +129,8 @@ class Pace:
 
 OUTLOOK_PACE = Pace(again=300, on_opening=60, after_failing=15, at_most=60)
 GOOGLE_PACE = Pace(again=600, on_opening=120, after_failing=30, at_most=1800)
+# The link's source keeps the whole calendar and decides itself when to ask for it again, so asking it costs little.
+LINK_PACE = Pace(again=60, on_opening=5, after_failing=60, at_most=60)
 _SAVE_AGAIN_MS = 30_000
 _LAST_REQUEST_S = 3  # when winfo ends just after the user disconnected
 _READ_AFTER_MS = 250
@@ -174,11 +177,16 @@ class Feed(QObject):
         if time.monotonic() < self._not_before:
             return False
         if self._failures:
+            if self._events is not None and self._events.as_of and not self._has_wanted():
+                return True  # the source has the other months in memory
             pause = min(self._pace.after_failing * 2 ** (self._failures - 1), self._pace.at_most)
             return since > (min(pause, self._pace.on_opening) if opened else pause)
-        if self._events is None or (self._events.first, self._events.after) != self._wanted:
+        if self._events is None or not self._has_wanted():
             return True
         return since > (self._pace.on_opening if opened else self._pace.again)
+
+    def _has_wanted(self) -> bool:
+        return (self._events.first, self._events.after) == self._wanted
 
     def ask_again(self) -> None:
         """What is known is out of date, such as after other calendars were chosen. So is an answer on its way."""
@@ -197,6 +205,8 @@ class Feed(QObject):
         late = ""
         if self.state is State.SIGN_IN:
             late = "Sign in again"
+        elif self.state is State.GONE and self._events is not None:
+            late = "Link no longer works"
         elif self._failures and self._events is not None and self.updated is not None:
             late = f"Offline, updated {ago(self.updated, now)}"
         return Column(self.kind, self.state, self._events, late)
@@ -231,8 +241,10 @@ class Feed(QObject):
         self.state = events.state
         if events.state is State.READY:
             self._failures = 0
-            self._events, self.updated = events, local_now()
+            self._events, self.updated = events, events.as_of or local_now()
         else:
+            if events.as_of:
+                self._events, self.updated = events, events.as_of
             self._failures = min(self._failures + 1, 20)
             if events.state.final:
                 self._events = None
@@ -265,6 +277,7 @@ class CalendarService(QObject):
         self._make_source = make_source
         self._open_day = open_day
         self._setting: tuple[CalendarApp, bool] | None = None
+        self._linked = False
         self.outlooks = Outlooks()
         self.opens = Opens.GOOGLE
         self.feeds: dict[Kind, Feed] = {}  # of the calendars that are connected
@@ -288,11 +301,22 @@ class CalendarService(QObject):
         setting, wanted = self._setting or (CalendarApp.AUTOMATIC, True)
         self.outlooks = self._find_outlooks()
         self.opens = calendars.opens(setting, self.outlooks)
+        if self._linked:  # or the same events would show twice
+            return
         possible = wanted and calendars.events_possible(self.opens, self.outlooks)
         if possible and Kind.OUTLOOK not in self.feeds:
             self.connect_source(Kind.OUTLOOK, self._make_source(), OUTLOOK_PACE)
         elif not possible:
             self.disconnect_source(Kind.OUTLOOK)
+
+    def use_link(self, source: EventSource | None) -> None:
+        """Have Outlook's events come from a published calendar, or without one from classic Outlook again."""
+        self._linked = source is not None
+        self.disconnect_source(Kind.OUTLOOK)
+        if source is not None:
+            self.connect_source(Kind.OUTLOOK, source, LINK_PACE)
+        elif self._setting is not None:
+            self.look()
 
     # --- events ---------------------------------------------------------------------------------
 
@@ -336,7 +360,7 @@ class CalendarService(QObject):
         if kind is Kind.GOOGLE:
             where = Opens.GOOGLE
         elif kind is Kind.OUTLOOK and where is Opens.GOOGLE:
-            where = Opens.CLASSIC_OUTLOOK
+            where = Opens.CLASSIC_OUTLOOK if self.outlooks.classic else Opens.OUTLOOK_WEB
         if where is not Opens.CLASSIC_OUTLOOK:
             self._open_url(calendars.url(where, day, whole_month))
             return
@@ -580,6 +604,126 @@ class GoogleAccount(QObject):
             self._save_again.stop()
         if self._revoking is not None:
             self._revoking.join(_LAST_REQUEST_S)
+
+
+class CalendarLink(QObject):
+    """The user's link to a published Outlook calendar: checking it, keeping it, and the source of its events.
+
+    ``winfo.calendar_link`` is imported only by those who use it.
+    """
+
+    changed = Signal()
+    _checked = Signal(object, str)  # from another thread
+
+    def __init__(self, service: CalendarService, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._service = service
+        self._source: LinkEvents | None = None
+        self._attempt: LinkEvents | None = None  # one that is being checked
+        self._problem = ""
+        self._checked.connect(self._check_ended, Qt.ConnectionType.QueuedConnection)
+        service.changed.connect(self._events_changed)
+        if paths.link_path().exists():
+            from winfo import calendar_link
+
+            try:
+                kept = calendar_link.load()
+            except (OSError, ValueError) as e:
+                log.warning("The calendar link can't be read (%s)", type(e).__name__)
+                self._problem = "The link that was kept can't be read. Add it again."
+            else:
+                if kept is not None:
+                    self._use(calendar_link.LinkEvents(kept.address, kept.name))
+
+    def status(self) -> LinkStatus:
+        if self._attempt is not None:
+            return LinkStatus(LinkState.CHECKING)
+        source = self._source
+        if source is None:
+            return LinkStatus(problem=self._problem)
+        problem = self._problem or source.problem
+        if not problem and source.busy_only:
+            from winfo.calendar_link import BUSY_ONLY
+
+            problem = BUSY_ONLY
+        return LinkStatus(LinkState.CONNECTED, source.name, problem, source.updated)
+
+    def add(self, text: str) -> None:
+        """Check the link that the user has pasted, and keep it if there is a calendar."""
+        from winfo.calendar_link import LinkError, LinkEvents, ics_address
+
+        self.cancel()
+        try:
+            attempt = LinkEvents(ics_address(text))
+        except LinkError as e:
+            self._problem = str(e)
+            self.changed.emit()
+            return
+
+        def check() -> None:
+            problem = ""
+            try:
+                attempt.refresh()
+            except LinkError as e:
+                problem = str(e)
+            except Exception as e:
+                log.warning("Checking the calendar link failed (%s)", type(e).__name__)  # its text could hold the link
+                problem = "The link could not be checked."
+            with contextlib.suppress(RuntimeError):  # winfo has ended meanwhile
+                self._checked.emit(attempt, problem)
+
+        self._attempt, self._problem = attempt, ""
+        threading.Thread(target=check, name="check link", daemon=True).start()
+        self.changed.emit()
+
+    def cancel(self) -> None:
+        if self._attempt is not None:
+            self._attempt.close()
+            self._attempt = None
+            self.changed.emit()
+
+    def remove(self) -> None:
+        """Forget the link and its events."""
+        from winfo import calendar_link
+
+        self.cancel()
+        try:
+            calendar_link.delete()
+        except OSError as e:
+            log.warning("The calendar link can't be deleted (%s)", type(e).__name__)
+            self._problem = "The link could not be deleted. Try again."
+        else:
+            self._problem = ""
+            self._use(None)
+        self.changed.emit()
+
+    def _check_ended(self, attempt: LinkEvents, problem: str) -> None:
+        if attempt is not self._attempt:  # canceled
+            return
+        from winfo import calendar_link
+
+        self._attempt = None
+        if not problem:
+            try:
+                calendar_link.save(attempt.kept)
+            except OSError as e:
+                log.warning("The calendar link can't be saved (%s)", type(e).__name__)
+                problem = "The link could not be saved. Try again."
+        self._problem = problem
+        if not problem:
+            self._use(attempt)
+        self.changed.emit()
+
+    def _use(self, source: LinkEvents | None) -> None:
+        self._source = source
+        self._service.use_link(source)
+
+    def _events_changed(self) -> None:
+        if self._source is not None:
+            self.changed.emit()
+
+    def close(self) -> None:
+        self.cancel()
 
 
 class Settings(QObject):
