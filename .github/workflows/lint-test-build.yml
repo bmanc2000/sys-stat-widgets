@@ -27,6 +27,7 @@ jobs:
       - name: Install uv, with its download cache keyed on the lockfile
         uses: astral-sh/setup-uv@v10.4.2
         with:
+          python-version: "3.14" # as in .python-version and install.ps1; the runner has newer ones too
           enable-cache: true
           cache-dependency-glob: uv.lock
           cache-python: true
