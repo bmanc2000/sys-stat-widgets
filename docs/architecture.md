@@ -227,3 +227,6 @@ saved is kept in memory, joined with later edits by hand, and saved with the nex
   is [manual-tests.md](manual-tests.md).
 - Performance: `task perf` starts a winfo with scratch settings, measures it for a minute (`-- --seconds 300` for longer)
   and reports processor time, memory and handles against the spec. `-- --dwm 4` compares dwm.exe with and without the strip.
+  Measured on a 32-thread PC: 0.013% of the PC (0.40% of one core) over five minutes, 79 MB working set of which 37 MB is
+  private, no growth. The font settings in `theme.py` matter: letting Qt look for missing fonts opens every font on the PC,
+  about 50 MB.
