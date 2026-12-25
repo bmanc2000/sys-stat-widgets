@@ -1,6 +1,6 @@
 # sys-stat-widgets
 
-Desktop gadgets for Windows 11 in slim strips of glass: CPU with the busiest programs, memory, GPU, drives, network, a round
+Desktop widgets for Windows 11 in slim strips of glass: CPU with the busiest programs, memory, GPU, drives, network, a round
 clock, a month calendar with your events, and the limits and use of Claude Code. Put them in groups, each with its own design,
 at any side of any display, or floating.
 
