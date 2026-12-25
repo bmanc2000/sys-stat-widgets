@@ -56,7 +56,8 @@ With a uv older than 0.9, write `uv tool run uv@latest` in place of `uv` in the 
 - **Details:** point at a gadget. CPU, GPU and network show graphs of the last 1 or 5 minutes.
 - **Calendar:** point at it for three months. Arrows or the wheel change the month, clicking its name returns to today, clicking
   a day opens it in Google Calendar or Outlook. Events of the day come from Google Calendar, once
-  [you connect it](winfo/google-calendar-setup.md), and from classic Outlook, if it is open on this PC.
+  [you connect it](winfo/google-calendar-setup.md), and from Outlook: by [a link](#outlook-calendar-by-a-link), or from classic
+  Outlook if it is open on this PC.
 - **Tray icon:** a click hides or shows the strip. Its menu has settings, start at login and quit.
 - The strip hides while an app is full screen on its display. A click on the tray icon shows it anyway.
 
@@ -82,10 +83,30 @@ winfo runs. The log `winfo.log` is in the same folder.
 | Open dates in | `calendar` | `automatic` (follows the PC's mail app), `google`, `outlook` or `outlook_web` |
 | Show events from Outlook | `outlook_events` | On by default. Applies when dates open in Outlook and classic Outlook is installed |
 | Google Calendar | (not in this file; the sign-in is in `google.dat`, encrypted) | [Connect it](winfo/google-calendar-setup.md), choose calendars, disconnect |
+| Outlook calendar link | (not in this file; the link is in `calendar-link.dat`, encrypted) | [Add or remove it](#outlook-calendar-by-a-link). While it is set, classic Outlook is not read |
 | GPU | `gpu` | Which graphics card; empty: the busiest |
 | Network | `network` | Which adapter; empty: all connected physical ones together |
 | Drives | `drives` | Which drives, at most six; empty: the first six |
 | Start winfo at login | (a shortcut in the Startup folder) | Off by default. If it is turned off in Task Manager's Startup apps, turn it on there |
+
+## Outlook calendar by a link
+
+This works with every Outlook, also the new one and Outlook.com.
+
+1. Open the calendar in [Outlook on the web](https://outlook.office.com/calendar) and click *Settings* (the gear).
+2. Choose *Calendar*, then *Shared calendars*.
+3. Under *Publish a calendar* choose the calendar and how much to show. Choose to show titles: with only your availability,
+   winfo can show no more than "Busy".
+4. Click *Publish* and copy one of the two links, HTML or ICS.
+5. In winfo's settings, under *Outlook calendar link*, paste it and click *Add*.
+
+**Anyone who has this link can see the calendar.** winfo keeps it encrypted and does not show it again. To make it useless,
+click *Unpublish* in the same place in Outlook; *Remove* in winfo only makes winfo forget it. If there is no *Publish a
+calendar*, your company has probably turned it off. Outlook publishes only a certain time back and ahead, so months far away
+can look empty.
+
+Microsoft's own pages: [Outlook on the web](https://support.microsoft.com/en-us/outlook/share-your-calendar-in-outlook-on-the-web),
+[Outlook.com](https://support.microsoft.com/en-us/outlook/share-your-calendar-in-outlook-com).
 
 ## Working on it
 

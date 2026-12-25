@@ -24,7 +24,9 @@ calendar in as little screen width as possible, looks good, and costs almost not
 - Changing calendar events. winfo only reads them.
 - A Google key of winfo's own. The user makes one in their Google account, see [the steps](../winfo/google-calendar-setup.md).
 - Events of more than one Google account.
-- Events from the new Outlook, from other Outlook calendars than the default one, or from shared calendars in Outlook.
+- Events read from the new Outlook itself. A published calendar shows them, whichever Outlook is used, see "Events from a link".
+- From classic Outlook: other calendars than the default one, and shared ones.
+- More than one calendar link.
 - Temperatures and fan speeds, which generally need a driver or admin rights.
 - Syncing settings between PCs.
 - A history of readings longer than five minutes, or one that survives a restart.
@@ -68,6 +70,15 @@ steps* in settings opens the steps as a page on this PC.
 **Events from Outlook** come from classic Outlook on the same PC while it is open: title, start, end and whether it lasts all
 day, of the default calendar. winfo never starts Outlook to read them. Private events show as "Private"; canceled and
 declined ones are left out. This is on when dates open in Outlook, and can be turned off.
+
+**Events from a link** come from a calendar the user publishes in Outlook on the web and whose link they paste in settings.
+Either link works, HTML or ICS, also with webcal://. The link is checked at once, and settings say what is wrong: not a
+calendar, not published or no longer, only shows busy times (it is used all the same), can't be reached. Recurring events
+with their changed and deleted dates, events over several days and other time zones show as in Outlook; private and untitled
+ones as above, canceled ones are left out. The events show in the Outlook column, wherever dates open. While a link is set
+classic Outlook is not read, so that nothing shows twice; settings say so. The calendar is read again on opening the pop-up,
+and while it is open, once it is older than 15 minutes. Offline the last events stay, with their age. Outlook decides how
+far back and ahead a published calendar goes; days beyond that show no events.
 
 **Graphs in the pop-ups** show the last minute or the last five; the choice is remembered. They move while the pop-up is open.
 Time asleep, locked or hidden is a gap, never a line. With many cores the columns get longer, then the graphs smaller, and in
@@ -133,14 +144,16 @@ Measured in a release install on the current PC (32 threads), Sliver, updating o
 
 ## Privacy
 
-No telemetry. Clicking a day opens a link, or Outlook, with nothing but the date. winfo itself uses the network for one thing
-only: Google Calendar, if the user connects it. Without that it makes no request at all.
+No telemetry. Clicking a day opens a link, or Outlook, with nothing but the date. winfo itself uses the network for two things
+only: Google Calendar and the calendar link, if the user sets them up. Without them it makes no request at all.
 
-Events are kept in memory only, never in a file or the log. From Google, winfo asks for the list of calendars, and for the months
-that are looked at: titles, times, whether an event is private, and the user's own answer to an invitation. The permissions are
-read-only. The key, the sign-in and the names of the calendars are in `google.dat`, encrypted so that only this Windows user on
-this PC can read it. Disconnect takes the sign-in back at Google and deletes it here. From Outlook, winfo reads only what is listed under "Events from
-Outlook", on this PC; nothing of it goes anywhere.
+Events are kept in memory only, never in a file or the log. From Google, winfo asks for the list of calendars, and for the
+months that are looked at: titles, times, whether an event is private, and the user's own answer to an invitation. The
+permissions are read-only. The key, the sign-in and the names of the calendars are in `google.dat`, encrypted so that only
+this Windows user on this PC can read it. Disconnect takes the sign-in back at Google and deletes it here. Whoever has the
+calendar link can read the calendar, so it is kept encrypted in the same way, in `calendar-link.dat`, never shown again once
+it is saved, and never logged. Remove deletes it; to end the link itself, unpublish the calendar in Outlook. From classic
+Outlook, winfo reads only what is listed under "Events from Outlook", on this PC; nothing of it goes anywhere.
 
 ## Must never happen
 
