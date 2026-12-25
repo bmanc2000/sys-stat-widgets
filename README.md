@@ -7,13 +7,16 @@ It docks to any side of any display, or floats. Three designs: Sliver (64 px wid
 |---|---|---|
 | ![Sliver](docs/images/strip-sliver.png) | ![Dials](docs/images/strip-dials.png) | ![Panels](docs/images/strip-panels.png) |
 
-What it does is in [docs/spec.md](docs/spec.md), how it works in [docs/architecture.md](docs/architecture.md).
+What it does is in [docs/spec.md](docs/spec.md), how it works in [docs/architecture.md](docs/architecture.md). What is still to be
+confirmed is in [TODO.md](TODO.md): above all, connecting Google Calendar is not finished in 0.1.0, as its setup steps are incomplete.
 
 ## Install
 
 **On this PC**, from this folder: `task install`. Add `-- -StartAtLogin` to also start it when you sign in.
 
-**On another PC:** run `task build` here, copy the `dist` folder there, and in it run
+**On another PC:** download the wheel (`winfo-*.whl`) and `install.ps1` from the latest
+[release](https://github.com/bmanc2000/winfo/releases) into one folder, or run `task build` here and copy the `dist` folder. In that
+folder run
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File install.ps1
