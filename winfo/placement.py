@@ -23,6 +23,7 @@ _TOOLBAR_INSET = 4
 _FLYOUT_GAP = 12
 _FLYOUT_GAP_PAST_TOOLBAR = 42
 _FLYOUT_MARGIN = 4
+_AT = " @ "  # between a display's name and the output it is connected to
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,25 +66,44 @@ class Display:
     name: str = ""  # as people know it
 
 
-def identify(manufacturer: str, model: str, serial: str, device: str) -> str:
-    """A name for a display that stays the same when displays are renumbered."""
+def identify(manufacturer: str, model: str, serial: str, output: str) -> str:
+    """A name for a display that stays the same when displays are renumbered.
+
+    ``output`` is Windows' name for the connection. It is part of the name of a display without a serial number, whether
+    or not another one like it is connected: the name must not change when that one comes or goes.
+    """
     parts = [p.strip() for p in (manufacturer, model, serial)]
-    return "/".join(p for p in parts if p) if any(parts[1:]) else device
+    if not parts[2].strip("0"):  # some displays report zeros
+        parts[2] = ""
+    if not any(parts[1:]):
+        return output
+    name = "/".join(p for p in parts if p)
+    return name if parts[2] else name + _AT + output
 
 
 def unique(displays: Iterable[tuple[Display, str]]) -> tuple[Display, ...]:
-    """Tell apart displays that report the same identity by adding their device names, given as the second value."""
+    """Tell apart displays that report the same serial number by adding their outputs, given as the second value."""
     displays = list(displays)
     seen = Counter(d.identity for d, _ in displays)
-    return tuple(replace(d, identity=f"{d.identity} {device}") if seen[d.identity] > 1 else d for d, device in displays)
+    return tuple(
+        replace(d, identity=d.identity + _AT + output) if seen[d.identity] > 1 else d for d, output in displays
+    )
+
+
+def match_display(displays: Sequence[Display], identity: str) -> Display | None:
+    """The connected display with this identity, or else one of the same name at another output."""
+    if not identity:
+        return None
+    name = identity.partition(_AT)[0]
+    return next(
+        (d for d in displays if d.identity == identity),
+        next((d for d in displays if d.identity.partition(_AT)[0] == name), None),
+    )
 
 
 def find_display(displays: Sequence[Display], identity: str) -> Display:
     """The display with this identity; the main one if it is not connected or no display is named."""
-    return next(
-        (d for d in displays if d.identity == identity),
-        next((d for d in displays if d.primary), displays[0]),
-    )
+    return match_display(displays, identity) or next((d for d in displays if d.primary), displays[0])
 
 
 def display_at(displays: Sequence[Display], x: float, y: float) -> Display:

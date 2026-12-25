@@ -83,14 +83,23 @@ def test_missing_display_falls_back_to_the_main_one_and_returns():
 
 def test_identity_of_displays():
     assert placement.identify("Dell Inc.", "U3818DW", "97F8 ", "DISPLAY1") == "Dell Inc./U3818DW/97F8"
-    assert placement.identify("Dell Inc.", "U3818DW", "", "DISPLAY1") == "Dell Inc./U3818DW"
-    assert placement.identify("Generic", "", "", "DISPLAY1") == "DISPLAY1"
-    twins = [(Display("same", d.area, d.work), f"DISPLAY{i}") for i, d in enumerate((LEFT, ABOVE), 1)]
-    assert [d.identity for d in placement.unique([*twins, (MAIN, "DISPLAY3")])] == [
-        "same DISPLAY1",
-        "same DISPLAY2",
-        "main",
-    ]
+    assert placement.identify("Dell Inc.", "U3818DW", "", "UID1") == "Dell Inc./U3818DW @ UID1"
+    assert placement.identify("Dell Inc.", "U3818DW", "0000", "UID1") == "Dell Inc./U3818DW @ UID1"
+    assert placement.identify("Generic", "", "", "UID1") == "UID1"
+    twins = [(Display("same", d.area, d.work), f"UID{i}") for i, d in enumerate((LEFT, ABOVE), 1)]
+    assert [d.identity for d in placement.unique([*twins, (MAIN, "UID3")])] == ["same @ UID1", "same @ UID2", "main"]
+
+
+def test_a_display_is_found_again_when_a_twin_comes_or_goes():
+    one, two = (Display(f"Dell/U38 @ {n}", d.area, d.work) for n, d in (("1", LEFT), ("2", ABOVE)))
+    assert placement.find_display((MAIN, one, two), "Dell/U38 @ 2") is two
+    assert placement.find_display((MAIN, one, two), "Dell/U38") is one  # saved while its serial number was unique
+    alone = Display("Dell/U38", LEFT.area, LEFT.work)
+    assert placement.find_display((MAIN, alone), "Dell/U38 @ 2") is alone
+    assert placement.find_display((MAIN, two), "Dell/U38 @ 1") is two  # plugged in elsewhere
+    assert placement.find_display((MAIN, two), "Dell/U3") is MAIN
+    assert placement.match_display((MAIN, two), "gone") is None
+    assert placement.match_display((MAIN, two), "") is None
 
 
 def fit(room):

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from winfo import placement
 from winfo.config import OPACITY_RANGE, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.ui.designs import get_design
 from winfo.ui.toolbar import LAYER_NAMES
@@ -355,7 +356,9 @@ class SettingsWindow(QWidget):
             for n, d in enumerate(self._facts.displays, 1)
         ]
         items = [("Main display", ""), *((text, d.identity) for text, d in displays)]
-        _fill_box(self.display, items, self._strip.display, "Another display, not connected now")
+        found = placement.match_display(self._facts.displays, self._strip.display)
+        chosen = found.identity if found else self._strip.display
+        _fill_box(self.display, items, chosen, "Another display, not connected now")
 
     def _fill_gadgets(self) -> None:
         strip, facts = self._strip, self._facts

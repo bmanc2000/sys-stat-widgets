@@ -5,9 +5,11 @@ from typing import TYPE_CHECKING
 from PySide6.QtGui import QGuiApplication
 
 from winfo.placement import Display, Rect, identify, unique
+from winfo.win32 import monitors
 
 if TYPE_CHECKING:
     from PySide6.QtCore import QRect
+    from PySide6.QtGui import QScreen
 
 
 def current_displays() -> tuple[Display, ...]:
@@ -15,10 +17,17 @@ def current_displays() -> tuple[Display, ...]:
     primary = QGuiApplication.primaryScreen()
     found = []
     for s in QGuiApplication.screens():
-        identity = identify(s.manufacturer(), s.model(), s.serialNumber(), s.name())
+        output = _output(s)
+        identity = identify(s.manufacturer(), s.model(), s.serialNumber(), output)
         area, work = _rect(s.geometry()), _rect(s.availableGeometry())
-        found.append((Display(identity, area, work, s is primary, s.devicePixelRatio(), s.model()), s.name()))
+        found.append((Display(identity, area, work, s is primary, s.devicePixelRatio(), s.model()), output))
     return unique(found)
+
+
+def _output(screen: QScreen) -> str:
+    """Not ``QScreen.name``, which can be the model: the same for two displays that are alike."""
+    native = screen.nativeInterface()
+    return (monitors.output_of(native.handle()) if native is not None else "") or screen.name()
 
 
 def _rect(r: QRect) -> Rect:
