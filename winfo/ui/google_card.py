@@ -16,7 +16,6 @@ from winfo.win32.localtime import local_now
 if TYPE_CHECKING:
     from datetime import date, datetime
 
-SETUP_STEPS = "https://github.com/bmanc2000/winfo/blob/main/docs/google-calendar-setup.md"
 _TEXTS = {
     Link.NO_CLIENT: "Show your Google events in the calendar pop-up. winfo can read them but never change them.\n\n"
     "This needs a key that you make in your own Google account. The setup steps show how. Then choose the file you "

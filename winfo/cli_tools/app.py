@@ -150,6 +150,16 @@ def open_url(url: str) -> bool:
     return QDesktopServices.openUrl(QUrl(url))
 
 
+def show_setup_steps() -> None:
+    """The steps for Google Calendar, as a page on this PC in the browser."""
+    from winfo.ui.setup_steps import make_page
+
+    try:
+        open_url(make_page().as_uri())
+    except OSError:
+        log.exception("Could not write the page with the setup steps")
+
+
 def ask_for_client_file(window: QWidget | None) -> str:
     """The file that Google gave the user. Empty if the user changed their mind."""
     downloads = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
@@ -299,7 +309,6 @@ class App(QObject):
 
     def open_settings(self) -> None:
         if self.settings_window is None:
-            from winfo.ui.google_card import SETUP_STEPS
             from winfo.ui.settings import SettingsWindow
             from winfo.ui.tray import make_icon
 
@@ -310,7 +319,7 @@ class App(QObject):
             window.start_at_login_toggled.connect(self._set_start_at_login)
             card = window.google
             card.file_wanted.connect(self._choose_google_client)
-            card.steps_wanted.connect(lambda: open_url(SETUP_STEPS))
+            card.steps_wanted.connect(show_setup_steps)
             card.sign_in.connect(self.google.sign_in)
             card.canceled.connect(self.google.cancel)
             card.disconnected.connect(self.google.sign_out)

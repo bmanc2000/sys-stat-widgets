@@ -16,6 +16,7 @@ winfo = "winfo.cli_tools.launcher:main"
 
 [dependency-groups]
 dev = [
+    "hatchling>=1.33",
     "pre-commit>=4.3.0",
     "pytest>=9.0",
     "pytest-cov>=7.0.0",

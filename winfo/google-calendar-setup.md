@@ -51,6 +51,7 @@ to 100 users and shows the warning in step 4.
 | winfo needs both permissions | Connect again and leave both boxes ticked |
 | Google needs you to sign in again | Click **Sign in again**. If that comes back every week, publish the app |
 | Google does not know this client any more | It was deleted. Google also deletes clients that were not used for six months. Make a new one |
+| Google does not let winfo read the events of a calendar | Its owner shares only when they are busy. Untick it, or ask for more access |
 | Google can't be reached now | winfo tries again by itself and shows the events it read last |
 
 With a work or school account, the administrator can block such apps **(not checked)**.
