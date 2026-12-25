@@ -24,7 +24,7 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 - [ ] The toolbar appears beside the strip, and nothing in the strip moves.
 - [ ] Every gadget's flyout can be reached with the pointer, and never covers the toolbar.
 - [ ] Typing in another app goes on without interruption while hovering and clicking.
-- [ ] In a full-screen app nothing takes the focus. (Hiding the strip there comes in milestone 4.)
+- [ ] Pressing Win+L while dragging puts the strip back where it was.
 
 ## Settings
 
@@ -54,3 +54,16 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 
 - [ ] Blur is there again after unlocking, after sleep, and after connecting or leaving a remote session.
 - [ ] After a change of resolution or scaling the strip is docked and sized correctly.
+- [ ] While locked, asleep or with the display off, winfo uses no processor time (Task Manager, or `winfo.log` stays quiet).
+      Back again, the numbers are current within two seconds. Tested so far with messages sent to the strip only.
+- [ ] A full-screen video, game and slide show each hide the strip on their display within a second, and it returns after.
+      On another display it stays. Alt+Tab, Start and the volume display do not hide it. A maximized window with a taskbar
+      that hides itself does not either.
+- [ ] After restarting Explorer (Task Manager, Windows Explorer, Restart) the tray icon is back, and with *Reserve space*
+      maximized windows still stop beside the strip.
+
+## Several displays
+
+- [ ] Two displays of the same model: the strip is on the same one after a restart, and after unplugging the other one.
+- [ ] Docked to a display with other scaling than the main one: right size, right edge, and right width of reserved space.
+- [ ] Unplugging the strip's display during a drag leaves it on a connected one.

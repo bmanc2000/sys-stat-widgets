@@ -43,7 +43,7 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 ## Milestone 4: every PC
 
 - [x] 17. Display unplugged and returned, mixed scaling, short displays
-- [ ] 18. Full screen, lock, sleep and Explorer restart
+- [x] 18. Full screen, lock, sleep and Explorer restart
 - [ ] 19. Performance check against the spec
 - [ ] 20. Start at login, install script, README
 - [ ] 21. Manual test checklist run on a second PC

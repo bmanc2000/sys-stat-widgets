@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
-from PySide6.QtCore import QCoreApplication, QLockFile, QObject, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QLockFile, QObject, Qt, QTimer, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -24,11 +24,13 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from winfo.ui.settings import SettingsWindow
+    from winfo.win32.messages import Event
 
 _SHOW = b"show"
 _CONNECT_MS = 500
 _NOTIFY_WAIT_S = 3.0  # how long a later launch keeps trying while the first is still starting
 _RETRY_S = 0.1
+_COVERED_MS = 1000  # how often to look whether a full-screen app is still there
 LOCK_NAME = "winfo.lock"
 
 log = logging.getLogger(__name__)
@@ -142,9 +144,17 @@ class App(QObject):
         from winfo.service import SamplerService, Settings
         from winfo.ui.controller import StripController
         from winfo.ui.tray import Tray
+        from winfo.win32 import zorder
         from winfo.win32.appbar import AppBar
+        from winfo.win32.messages import Presence
 
         self._opener = opener
+        self._full_screen_beside = zorder.full_screen_beside
+        self.presence = Presence()
+        self.covered = False  # by a full-screen app on the strip's display
+        self._covered_timer = QTimer(self)
+        self._covered_timer.setInterval(_COVERED_MS)
+        self._covered_timer.timeout.connect(self._look_for_full_screen)
         self.settings = Settings(parent=self)
         self.service = SamplerService(Sampler(WindowsSource()), parent=self)
         self.appbar = AppBar(paths.reserved_space_path())
@@ -158,8 +168,11 @@ class App(QObject):
         self.settings.changed.connect(self._apply)
         self.service.updated.connect(self.controller.show_view)
         self.service.updated.connect(lambda _view: self._inform_settings_window())
+        self.service.updated.connect(lambda _view: self._look_for_full_screen())
         self.controller.config_changed.connect(self.settings.change_strip)
         self.controller.settings_requested.connect(self.open_settings)
+        self.controller.strip.desktop_event.connect(self._desktop_event)
+        self.controller.strip.pointed_at.connect(self._user_seen)
         self.controller.watch_displays()
         self.tray.toggle_requested.connect(lambda: self.set_shown(not self.shown))
         self.tray.on_top_toggled.connect(self.controller.set_on_top)
@@ -177,14 +190,55 @@ class App(QObject):
             self._inform_settings_window()
 
     def set_shown(self, shown: bool) -> None:
-        """Nothing is sampled while the strip is hidden."""
+        """Show or hide the strip, as the user asks."""
         self.shown = shown
-        if shown:
-            self.service.start()
+        self._update()
+        self.tray.sync()
+
+    def _update(self) -> None:
+        """Nothing is sampled or drawn while the strip is hidden or can't be seen."""
+        visible, away = self.shown and not self.covered, self.presence.away
+        if visible and not away:
+            self.service.start()  # which can find a full-screen app and call this again
+            visible = self.shown and not self.covered
         else:
             self.service.stop()
-        self.controller.set_visible(shown)
-        self.tray.sync()
+        if self.shown and self.covered and not away:
+            self._covered_timer.start()
+        else:
+            self._covered_timer.stop()
+        self.controller.strip.covered = self.shown and self.covered
+        if visible != self.controller.strip.isVisible():
+            self.controller.set_visible(visible)
+        elif not self.shown:
+            self.controller.strip.refit()  # gives back the space it kept during full screen
+
+    def _look_for_full_screen(self) -> None:
+        strip = self.controller.strip
+        found = self._full_screen_beside(strip.backing.handle())
+        if bool(found) == self.covered:
+            return
+        self.covered = bool(found)
+        if found:
+            log.info("Hidden while an app is full screen (%s)", found)
+        else:
+            log.info("Back after an app was full screen")
+        self._update()
+
+    def _desktop_event(self, event: Event) -> None:
+        before = self.presence.away
+        self.presence.note(event)
+        if self.presence.away != before:
+            if not before:
+                self.service.stop()
+                self.controller.hide_extras()
+            # Not at once: Windows waits for an answer to its message.
+            QTimer.singleShot(0, self, self._update)
+
+    def _user_seen(self, _gadget: object) -> None:
+        if self.presence.away:
+            self.presence.seen()
+            self._update()
 
     def open_settings(self) -> None:
         if self.settings_window is None:
@@ -238,6 +292,7 @@ class App(QObject):
         self.settings.flush()
         if self.settings_window is not None:
             self.settings_window.close()
+        self._covered_timer.stop()
         self.service.close()
         self.controller.close()
         self.tray.hide()
