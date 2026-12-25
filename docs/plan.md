@@ -91,7 +91,8 @@ bmanc2000/claude-usage (MIT), cloned to the git-ignored `build/ref/claude-usage`
 
 - [x] 37. Mockup: groups, the Wide design, settings with tabs
 - [ ] 38. **Groups** (branch `v1/groups`): several strips, each with a name, gadgets, design, place, layer and glass of its own;
-  dragged and docked like one strip; groups at the same edge never overlap
+  dragged and docked like one strip; groups at the same edge never overlap. A toolbar button cycles through the designs of
+  that group alone
 - [ ] 39. **Settings window** (`v1/groups`): wide, with tabs Groups, Performance, Calendar, Claude, General; glass tint 66%
 - [ ] 40. **Claude** (`v1/claude`): everything claude-usage does, as gadgets in all four designs
 - [ ] 41. **Wide** (`v1/wide`): 300 px design for the other gadgets with more figures; top processes, pinned processes
