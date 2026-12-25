@@ -115,6 +115,8 @@ class StripController(QObject):
         self.strip.show_view(view)
         if self.flyout.isVisible() and self._gadget is not None:
             self._fill_flyout()
+        for window in (self.strip, self.toolbar, self.flyout):
+            window.backing.refresh()
 
     def set_visible(self, visible: bool) -> None:
         if visible:

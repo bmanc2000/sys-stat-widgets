@@ -35,7 +35,7 @@ class Toolbar(GlassWindow):
     grip_released = Signal(QPointF)
 
     def __init__(self) -> None:
-        super().__init__("winfo toolbar")
+        super().__init__("winfo toolbar", shadow=True)
         self._vertical = True
         self._under_pointer = ""
         self._pressed = ""

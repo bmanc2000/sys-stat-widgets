@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QWidget
 
 from winfo.config import Theme
 from winfo.ui.designs.base import paint_pane
+from winfo.ui.shadow import Shadow
 from winfo.win32 import glass as native
 from winfo.win32 import messages, zorder
 from winfo.win32.glass import Shape
@@ -41,11 +42,11 @@ class Backing:
         self._rect: object = None
         self._showing = False
         # When a glass is made, or put elsewhere in the stack, at the same moment as a window appears behind it, Windows
-        # can go on showing blur of what was there before. Showing it anew a little later cures that.
+        # can go on showing blur of what was there before.
         self._refresh_timer = QTimer(window)
         self._refresh_timer.setSingleShot(True)
         self._refresh_timer.setInterval(_REFRESH_MS)
-        self._refresh_timer.timeout.connect(self._refresh)
+        self._refresh_timer.timeout.connect(self.refresh)
 
     @property
     def active(self) -> bool:
@@ -108,10 +109,14 @@ class Backing:
         self._glass.hide()
         self._showing = False
 
-    def _refresh(self) -> None:
+    def refresh(self) -> None:
+        """Have the blur show what is behind now. Windows misses some changes, so this is called every second."""
         if self._showing:
-            self._glass.hide()
-            self._glass.show()
+            self._glass.refresh()
+
+    def bottom(self) -> int:
+        """The lower of the window and its glass."""
+        return self._glass.hwnd if self._showing else self.handle()
 
     def move_to(self, x: int, y: int) -> bool:
         """Move window and glass in one step, in physical pixels."""
@@ -145,8 +150,9 @@ class Backing:
 class GlassWindow(QWidget):
     """A frameless window without a taskbar entry that never takes the keyboard focus."""
 
-    def __init__(self, title: str) -> None:
+    def __init__(self, title: str, shadow: bool = False) -> None:
         super().__init__()
+        self.shadow = Shadow() if shadow else None
         self.setWindowTitle(title)
         self.setWindowFlags(
             Qt.WindowType.Tool
@@ -171,25 +177,38 @@ class GlassWindow(QWidget):
     def set_appearance(self, theme: Theme, opacity: float, blurred: bool, on_top: bool = True) -> None:
         self.theme, self.opacity = theme, opacity
         self.backing.wanted, self.backing.on_top = blurred, on_top
-        self.backing.follow()
+        self.follow()
         self.update()
 
     def set_panes(self, panes: tuple[Shape, ...], scale: float = 1) -> None:
         self.backing.panes, self.backing.scale = panes, scale
+        self.follow()
+
+    def follow(self) -> None:
+        """Bring glass and shadow to where the window is."""
         self.backing.follow()
+        if self.shadow is None:
+            return
+        if self.isVisible() and not self.backing.concealed:
+            self.shadow.follow(self.geometry(), self._tint())
+            self.shadow.show_below(self.backing.bottom())
+        else:
+            self.shadow.hide()
+
+    def _tint(self) -> float:
+        if self.backing.missing:  # nothing softens what is behind, so let less of it through
+            return 1 - (1 - self.opacity) * 0.6
+        return self.opacity
 
     def conceal(self, concealed: bool) -> None:
         """Make the window invisible while it keeps the mouse."""
         self.setWindowOpacity(0 if concealed else 1)
         self.backing.concealed = concealed
-        self.backing.follow()
+        self.follow()
 
     def paint_glass(self, p: QPainter) -> None:
-        opacity = self.opacity
-        if self.backing.missing:  # nothing softens what is behind, so let less of it through
-            opacity = 1 - (1 - opacity) * 0.6
         for pane in self.backing.panes:
-            paint_pane(p, pane, self.theme, opacity)
+            paint_pane(p, pane, self.theme, self._tint())
 
     def drag_to(self, pointer: QPointF, grab: QPointF) -> None:
         """Move so that the point ``grab`` of the window is under the pointer."""
@@ -210,7 +229,7 @@ class GlassWindow(QWidget):
         handled = super().event(e)
         if e.type() in _FOLLOWED:
             self._watch_session()
-            self.backing.follow()
+            self.follow()
         return handled
 
     @override
@@ -218,6 +237,8 @@ class GlassWindow(QWidget):
         match messages.read_event(int(message)):
             case Event.STACKED:
                 self.backing.restack()
+                if self.shadow is not None and self.shadow.isVisible():
+                    self.shadow.show_below(self.backing.bottom())
             case Event.SETTINGS:
                 self.backing.settings_changed()
             case Event.RENEW:
@@ -237,6 +258,8 @@ class GlassWindow(QWidget):
             messages.watch_session(self._session_watched, on=False)
             self._session_watched = 0
         self.backing.close()
+        if self.shadow is not None:
+            self.shadow.close()
         super().closeEvent(e)
 
 

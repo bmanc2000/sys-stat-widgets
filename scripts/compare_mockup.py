@@ -119,7 +119,7 @@ def mockup_page(raw: dict, design: Design, side: Edge, theme: Theme, flyout: Gad
     clock = f"const Real=Date,NOW=new Real({now});window.setInterval=()=>0;"
     clock += f"window.Date=class extends Real{{constructor(...a){{if(a.length)super(...a);else super({parts})}}}};"
     style = f"#desk{{width:{WIDTH}px;height:{HEIGHT}px}}#win{{display:none!important}}"
-    style += "*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}#fly,#bar{filter:none!important}"
+    style += "*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}"
     if hidden:
         style += ".strip,#bar,#fly{visibility:hidden!important}"
     swap("</style></head>", f"{style}</style></head>")
@@ -193,7 +193,9 @@ def app_picture(
             window.show = lambda: None
         controller.show_toolbar()
         controller.show_flyout(flyout)
-        windows += [controller.toolbar, controller.flyout]
+        for window in (controller.toolbar, controller.flyout):
+            window.shadow.follow(window.geometry(), window.opacity)
+            windows += [window.shadow, window]
     picture = background.copy()
     used = QRect()
     p = QPainter(picture)

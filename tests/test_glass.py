@@ -2,7 +2,7 @@ import ctypes
 from ctypes import wintypes
 
 import pytest
-from PySide6.QtCore import QEvent, QPointF
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QImage
 
 from winfo.config import Theme
@@ -22,7 +22,9 @@ def test_older_windows_has_no_glass_and_every_call_is_harmless(monkeypatch):
     monkeypatch.setattr(glass, "FIRST_BUILD", 10**6)
     g = glass.Glass()
     assert not g.create()
-    assert not any((g.set_shapes([Shape(0, 0, 9, 9)]), g.move(0, 0, 1, 1), g.place_below(1), g.show(), g.hide()))
+    assert not any(
+        (g.set_shapes([Shape(0, 0, 9, 9)]), g.move(0, 0, 1, 1), g.place_below(1), g.show(), g.hide(), g.refresh())
+    )
     g.close()
 
 
@@ -63,6 +65,8 @@ def test_invalid_windows_are_refused():
     assert glass.window_rect(0) is None
     assert not zorder.set_on_top(0, True)
     assert not zorder.set_on_top(0xFFFFFFF0, True)
+    assert not zorder.place_below(0, 0xFFFFFFF0)
+    assert not zorder.place_below(0xFFFFFFF0, 0)
 
 
 def read(message, wparam=0, lparam=0):
@@ -125,6 +129,9 @@ class FakeGlass:
     def hide(self):
         self.calls.append("hide")
 
+    def refresh(self):
+        self.calls.append("refresh")
+
     def close(self):
         self.hwnd = 0
         self.below = False
@@ -168,15 +175,24 @@ def test_glass_is_made_when_the_window_shows_and_put_below_before_it_is_visible(
     assert calls[-5:] == ["create", shape, ("move", 10, 20, 60, 90), ("below", 5), "show"]
 
 
-def test_glass_is_shown_anew_a_little_after_it_was_made_or_restacked(window, qtbot):
+def test_blur_is_refreshed_a_little_after_the_glass_was_made_or_restacked(window, qtbot):
     """Otherwise Windows can go on showing blur of something that is no longer behind it."""
     window.show()
     calls = window.backing._glass.calls
     calls.clear()
-    qtbot.waitUntil(lambda: calls == ["hide", "show"], timeout=2000)
+    qtbot.waitUntil(lambda: calls == ["refresh"], timeout=2000)
     window.backing._glass.below = False
     window.backing.restack()
-    qtbot.waitUntil(lambda: calls == ["hide", "show", ("below", 5), "hide", "show"], timeout=2000)
+    qtbot.waitUntil(lambda: calls == ["refresh", ("below", 5), "refresh"], timeout=2000)
+
+
+def test_hidden_glass_is_not_refreshed(window):
+    window.show()
+    window.backing.refresh()
+    assert window.backing._glass.calls[-1] == "refresh"
+    window.hide()
+    window.backing.refresh()
+    assert window.backing._glass.calls[-1] == "hide"
 
 
 def test_unchanged_window_asks_windows_for_nothing(window):
@@ -276,3 +292,46 @@ def test_scaling_change_redoes_the_shapes(window, monkeypatch):
     monkeypatch.setattr(window, "devicePixelRatioF", lambda: 2.0)
     window.event(QEvent(QEvent.Type.DevicePixelRatioChange))
     assert ("shapes", Shape(0, 0, 120, 180, 30)) in window.backing._glass.calls
+
+
+# --- shadow -----------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def shadowed(qtbot, layers):
+    w = GlassWindow("test", shadow=True)
+    qtbot.addWidget(w)
+    w.setGeometry(300, 200, 100, 60)
+    w.set_panes((Shape(0, 0, 100, 60, 10),))
+    yield w
+    w.close()
+
+
+def test_shadow_comes_goes_and_moves_with_its_window(shadowed):
+    shadow = shadowed.shadow
+    assert not shadow.isVisible()
+    shadowed.show()
+    assert shadow.isVisible()
+    assert shadow.geometry().getRect() == (276, 179, 148, 108)
+    shadowed.move(400, 200)
+    assert shadow.x() == 376
+    shadowed.conceal(True)
+    assert not shadow.isVisible()
+    shadowed.conceal(False)
+    assert shadow.isVisible()
+    shadowed.hide()
+    assert not shadow.isVisible()
+
+
+def test_shadow_lets_clicks_through_and_fades_out(shadowed):
+    shadowed.set_appearance(Theme.DARK, 0.8, True)
+    shadowed.show()
+    shadow = shadowed.shadow
+    assert shadow.windowFlags() & Qt.WindowType.WindowTransparentForInput
+    image = QImage(shadow.size(), QImage.Format.Format_ARGB32)
+    image.fill(0)
+    shadow.render(image, QPoint(), shadow.rect(), shadow.RenderFlag(0))
+    middle, edge = (image.pixelColor(x, 54).alphaF() for x in (74, 24))
+    assert middle == pytest.approx(0.4 * 0.8, abs=0.01)
+    assert edge == pytest.approx(middle / 2, abs=0.01)
+    assert image.pixelColor(0, 0).alpha() == 0

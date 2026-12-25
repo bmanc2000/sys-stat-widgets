@@ -30,7 +30,7 @@ class Flyout(GlassWindow):
     day_clicked = Signal(object)  # a date
 
     def __init__(self) -> None:
-        super().__init__("winfo details")
+        super().__init__("winfo details", shadow=True)
         self.drawing = Drawing(1, 1, ())
         self.spots: tuple[Spot, ...] = ()
         self.month: Month | None = None  # set while a month is shown

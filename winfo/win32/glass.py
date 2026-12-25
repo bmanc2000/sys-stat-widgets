@@ -46,6 +46,7 @@ class Glass:
         self._children: _Com | None = None
         self._brush: _Com | None = None
         self._panes: list[_Pane] = []
+        self._nudged = False
 
     def create(self, saturation: float = 1.5) -> bool:
         """Make the hidden window. Call ``set_shapes``, ``move``, ``place_below`` and ``show`` next."""
@@ -125,6 +126,18 @@ class Glass:
             return False
         _user32().ShowWindow(self.hwnd, _SW_HIDE)
         return True
+
+    def refresh(self) -> bool:
+        """Have Windows take a new look at what is behind.
+
+        Windows keeps the blurred picture until something it considers a change, and misses some, such as a window that
+        slid away. A change of the window's opacity by 1/255, which nobody sees, makes it look again.
+        """
+        if not self.hwnd:
+            return False
+        self._nudged = not self._nudged
+        alpha = 254 if self._nudged else 255
+        return _checked(_user32().SetLayeredWindowAttributes(self.hwnd, 0, alpha, _LWA_ALPHA), "refresh")
 
     def close(self) -> None:
         for pane in self._panes:
@@ -299,6 +312,7 @@ _SWP_NOMOVE = 0x0002
 _SWP_NOZORDER = 0x0004
 _SWP_NOACTIVATE = 0x0010
 _SWP_NOOWNERZORDER = 0x0200
+_LWA_ALPHA = 2
 _DWMWA_USE_HOSTBACKDROPBRUSH = 17
 _ERROR_CLASS_ALREADY_EXISTS = 1410
 
@@ -343,6 +357,8 @@ def _user32() -> ctypes.WinDLL:
         dll.DeferWindowPos.restype = wintypes.HANDLE
         dll.EndDeferWindowPos.argtypes = (wintypes.HANDLE,)
         dll.EndDeferWindowPos.restype = wintypes.BOOL
+        dll.SetLayeredWindowAttributes.argtypes = (wintypes.HWND, wintypes.COLORREF, wintypes.BYTE, wintypes.DWORD)
+        dll.SetLayeredWindowAttributes.restype = wintypes.BOOL
         dll.GetWindow.argtypes = (wintypes.HWND, wintypes.UINT)
         dll.GetWindow.restype = wintypes.HWND
         dll.GetWindowRect.argtypes = (wintypes.HWND, POINTER(wintypes.RECT))

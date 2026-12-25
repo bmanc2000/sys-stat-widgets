@@ -36,6 +36,7 @@ winfo/
     zorder.py       on top, behind, full-screen detection
   ui/
     glass.py        GlassWindow: base of strip, toolbar and flyout; keeps the glass beneath its window
+    shadow.py       soft shadow of toolbar and flyout
     strip.py        the window: layout, drag
     controller.py   strip, toolbar and flyout together: hover, layer, links
     displays.py     Qt's screens as placement displays
@@ -147,10 +148,14 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py docs
   shapes when the scaling changes.
 - **Making it again.** After unlock, resume or a display change the glass is closed and made anew. When a Windows setting
   changes, it is checked again whether transparency effects are on.
-- **Old blur.** If the glass is made or restacked at the same moment as a window appears behind it, Windows can go on showing
-  what was there before (seen in about half of the tries). The glass is therefore shown anew 0.4 s after either. Known
-  rest: showing the strip at the very moment another window appears behind it, or a window sliding out from behind, can
-  leave old blur until something behind changes.
+- **Old blur.** Windows keeps the blurred picture until something it takes for a change, and misses some: a window that
+  slides away left part of its colour in about 6 of 10 tries, and a window that appears just as the strip shows was
+  missed in 11 of 14. Every second, and 0.4 s after the glass is made or restacked, the opacity of the glass window changes
+  between 255 and 254 of 255, which makes Windows look again. That corrected all 21 such cases on this PC. Changing an
+  opacity, offset, size, clip or brush inside the composition did not. Cost, from a test with 20 a second instead of one:
+  about 0.07% of one core in dwm.exe, 0.03% in winfo and 0.01% of the GPU.
+- **Shadow.** The toolbar and flyout have the mockup's shadow (`ui/shadow.py`), in a third window beneath the glass that lets
+  clicks through. Painted in the content window it would catch them, because its pixels are not fully transparent.
 - **Without blur** (Windows 10, transparency effects off, or a failure) the tint is made stronger, so text stays readable.
 
 ## Docking and displays

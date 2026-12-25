@@ -4,7 +4,8 @@ Run on an unlocked, connected desktop:  uv run python scripts/glass_check.py [ou
 
 Windows appear for a few seconds and don't take the focus. Only the backdrop's own area is photographed, and only if
 nothing else covers it. First the panes of all three designs at 100% and 150%, with blur on the left and without on the
-right; then the strip itself with its toolbar and a flyout, showing this PC's readings.
+right; then whether blur follows what is behind; then the strip in each design with its toolbar and a flyout, showing
+this PC's readings.
 """
 
 import ctypes
@@ -18,7 +19,7 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
-from winfo.config import GadgetId, StripConfig, Theme
+from winfo.config import Design, GadgetId, StripConfig, Theme
 from winfo.placement import Display, Rect
 from winfo.sensors.sampler import Sampler
 from winfo.sensors.source import WindowsSource
@@ -173,12 +174,60 @@ def check_panes(app: QApplication, scale: float, target: Path) -> bool:
             window.close()
 
 
-def check_strip(app: QApplication, theme: Theme, target: Path) -> bool:
-    before = user32.GetForegroundWindow()
-    backdrop = show_backdrop(app, 420, 620)
+class Plain(Backdrop):
+    """One colour, so that a photo of it tells whether blur is of what is there now."""
+
+    def __init__(self, color: str) -> None:
+        super().__init__()
+        self._color = QColor(color)
+
+    def paintEvent(self, _event) -> None:
+        QPainter(self).fillRect(self.rect(), self._color)
+
+
+def check_old_blur(app: QApplication) -> bool:
+    """Slide a window away from behind the glass. Windows often keeps showing it until the next refresh."""
+    below, sliding = Plain("#c03020"), Plain("#2040c0")
+    window = Panes((SLIVER[0],), 1, True)
+    window.set_appearance(Theme.DARK, 0.05, True)
+    area = app.primaryScreen().availableGeometry()
+    seen = []
+    try:
+        for w in (below, sliding):
+            w.setGeometry(area.x() + 40, area.y() + 40, 260, 380)
+        window.move(area.x() + 140, area.y() + 60)
+        below.show()
+        wait(app, 0.5)
+        window.show()
+        for slides in (False, True, True, True):
+            if slides:
+                sliding.move(below.pos())
+                sliding.show()
+                window.raise_()
+                wait(app, 1)
+                for step in range(20):
+                    sliding.move(below.x() + step * 14, below.y())
+                    wait(app, 0.01)
+                sliding.hide()
+            wait(app, 0.5)
+            window.backing.refresh()
+            wait(app, 0.3)
+            if window_at(below, 5, 5) != int(below.winId()):
+                print("  not checked: something else is in front")
+                return False
+            photo = below.screen().grabWindow(0, below.x() - area.x(), below.y() - area.y(), 260, 380).toImage()
+            seen.append(photo.pixelColor(130, 60).name())
+        return report("the blur shows what is there now", len(set(seen)) == 1)
+    finally:
+        for w in (window, sliding, below):
+            w.close()
+
+
+def check_strip(app: QApplication, design: Design, theme: Theme, target: Path) -> bool:
+    backdrop = show_backdrop(app, 460, 800)
     area = Rect(backdrop.x(), backdrop.y(), backdrop.width(), backdrop.height())
     controller = StripController(lambda: (Display("backdrop", area, area, True),))
-    controller.set_config(StripConfig(theme=theme))
+    controller.set_config(StripConfig(design=design, theme=theme))
     service = SamplerService(Sampler(WindowsSource()))
     service.updated.connect(controller.show_view)
     strip = controller.strip
@@ -197,8 +246,12 @@ def check_strip(app: QApplication, theme: Theme, target: Path) -> bool:
         controller.show_toolbar()
         controller.show_flyout(GadgetId.CPU)
         wait(app, 1)
-        ok &= report("the focus stayed where it was", user32.GetForegroundWindow() == before)
-        return photograph(backdrop, (strip, controller.toolbar, controller.flyout), target) and ok
+        fly, bar = controller.flyout, controller.toolbar
+        ours = {int(w.winId()) for w in app.topLevelWidgets()}
+        around = [window_at(w, w.width() + 1, w.height() + 6) for w in (fly, bar)]
+        ok &= report("clicks on a shadow pass through", all(hwnd == int(backdrop.winId()) for hwnd in around))
+        ok &= report("no window of ours took the focus", user32.GetForegroundWindow() not in ours)
+        return photograph(backdrop, (strip, bar, fly), target) and ok
     finally:
         service.close()
         controller.close()
@@ -213,9 +266,13 @@ def main() -> int:
     for percent in (100, 150):
         print(f"Panes at {percent}%")
         ok &= check_panes(app, percent / 100, folder / f"glass-{percent}.png")
-    for theme in Theme:
-        print(f"Strip, {theme}")
-        ok &= check_strip(app, theme, folder / f"strip-{theme}.png")
+    print("Old blur")
+    ok &= check_old_blur(app)
+    for design in Design:
+        print(f"Strip, {design}")
+        ok &= check_strip(app, design, Theme.DARK, folder / f"strip-{design}.png")
+    print("Strip, light")
+    ok &= check_strip(app, Design.SLIVER, Theme.LIGHT, folder / "strip-light.png")
     print("All good" if ok else "SOMETHING FAILED")
     return 0 if ok else 1
 
