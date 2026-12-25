@@ -29,7 +29,7 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 - [x] 9. Hover toolbar and flyouts
 - [x] 10. Calendar navigation and Google Calendar links
 - [x] 11. Tray icon, single instance and quit
-- [ ] Review 2
+- [x] Review 2 (no blockers; 13 findings, all fixed)
 
 ## Milestone 3: all designs and layers
 
@@ -38,7 +38,7 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 - [x] 14. Top and bottom layouts for all three designs
 - [x] 15. On top, behind windows and reserve space
 - [x] 16. Settings window
-- [ ] Review 3
+- [x] Review 3 (no blockers; 11 findings, all fixed)
 
 ## Milestone 4: every PC
 
@@ -47,14 +47,15 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 - [x] 19. Performance check against the spec
 - [x] 20. Start at login, install script, README
 - [ ] 21. Manual test checklist run on a second PC
-- [ ] Review 4
+- [x] Review 4 (3 findings to fix and 6 smaller, all fixed; targeted recheck clear)
 
 ## Milestone 5: measure, then decide on Rust
 
-- [ ] 22. Install on this PC with `uv tool install`
-- [ ] 23. Compare each design on screen with the mockup and fix differences
-- [ ] 24. Measure CPU and memory of the installed app for each design, next to the current gadgets
-- [ ] 25. Write up the results and what a Rust version would change, for the user to decide
+- [x] 22. Install on this PC with `uv tool install`
+- [x] 23. Compare each design on screen with the mockup and fix differences
+- [x] 24. Measure CPU and memory of the installed app for each design, next to the current gadgets
+- [x] 25. Write up the results and what a Rust version would change ([performance.md](performance.md))
+- [ ] 26. User tries it with the mouse, and decides on Rust
 
 ## Decisions
 
