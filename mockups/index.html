@@ -65,25 +65,28 @@ button,input{font:inherit;color:inherit}
 .cores em{font-style:normal;color:var(--dim)}
 #guide{position:absolute;z-index:2;display:none;background:#ffd27a40;box-shadow:inset 0 0 0 2px var(--mark);border-radius:10px}
 
-#win{position:absolute;z-index:2;width:430px;left:7%;top:9%;max-height:calc(91% - 12px);display:flex;flex-direction:column;background:#f6f8f8;color:#14252e;border-radius:9px;box-shadow:0 24px 60px #04101877,0 0 0 1px #0410182e;color-scheme:light;overflow:hidden}
+/* settings: always frosted, whatever the strip's own transparency and blur are */
+#win{--op:80%;position:absolute;z-index:2;width:430px;left:7%;top:9%;max-height:calc(91% - 12px);display:flex;flex-direction:column;color:var(--ink);background:color-mix(in srgb,var(--tint) var(--op),transparent);-webkit-backdrop-filter:blur(28px) saturate(1.5);backdrop-filter:blur(28px) saturate(1.5);border-radius:10px;box-shadow:inset 0 0 0 1px var(--edge),0 24px 60px #04101877;color-scheme:dark;overflow:hidden}
+#win.light{color-scheme:light}
 #win.max{border-radius:0}
-#title{display:flex;align-items:center;height:36px;flex:none;padding-left:14px;cursor:grab;touch-action:none;background:#e6ecec;user-select:none}
-#title span{flex:1}#title button{width:46px;height:36px;border:0;background:none;cursor:pointer}#title button:hover{background:#cfd9da}
-#body{padding:18px 20px 20px;overflow:auto;max-width:560px;width:100%}
-h1{font:600 26px/1.15 "Segoe UI Variable Display","Segoe UI",Inter,sans-serif;margin:0 0 6px}
-#body p{margin:0 0 14px;color:#40535c}
+#title{display:flex;align-items:center;height:40px;flex:none;padding-left:20px;cursor:grab;touch-action:none;user-select:none;font-weight:600}
+#title span{flex:1}#title button{width:46px;height:40px;border:0;background:none;cursor:pointer}#title button:hover{background:var(--trk)}
+#body{padding:8px 20px 20px;overflow:auto;max-width:560px;width:100%;scrollbar-width:thin;scrollbar-color:var(--trk) transparent}
+h1{font:600 24px/1.15 "Segoe UI Variable Display","Segoe UI",Inter,sans-serif;margin:0 0 6px}
+#body p{margin:0 0 14px;color:var(--dim)}
 fieldset{border:0;margin:0 0 14px;padding:0}legend{padding:0;margin-bottom:6px;font-weight:600}
 .pick{display:grid;grid-template-columns:62px 1fr 48px;align-items:center;gap:10px;width:100%;border:0;border-radius:6px;background:none;padding:6px 8px;text-align:left;cursor:pointer}
-div.pick{cursor:default;color:#40535c}
-button.pick:hover{background:#e4ebec}.pick[aria-pressed=true]{background:#12303d;color:#fff}
-.pick u{display:block;height:10px;border-radius:0 4px 4px 0;background:#2f7f96}div.pick u{background:#a9b8bc}.pick[aria-pressed=true] u{background:#ffd27a}
+div.pick{cursor:default;color:var(--dim)}
+button.pick:hover,.seg button:hover{background:var(--trk)}
+.pick u{display:block;height:8px;border-radius:4px;background:var(--dim)}div.pick u{background:var(--trk)}
 .pick span:last-child{text-align:right}
 .seg{display:flex;flex-wrap:wrap;gap:4px}
-.seg button{flex:1 0 auto;min-height:32px;border:1px solid #b9c6c9;border-radius:6px;background:#fff;padding:4px 10px;cursor:pointer}
-.seg button:hover{border-color:#12303d}.seg button[aria-pressed=true]{background:#12303d;border-color:#12303d;color:#fff}
+.seg button{flex:1 0 auto;min-height:32px;border:0;box-shadow:inset 0 0 0 1px var(--edge);border-radius:6px;background:none;padding:4px 10px;cursor:pointer}
+#win .pick[aria-pressed=true],#win .seg button[aria-pressed=true]{background:var(--ink);color:var(--tint)}
+.pick[aria-pressed=true] u{background:var(--tint)}
 .seg+.seg{margin-top:4px}
 label{display:inline-flex;align-items:center;gap:6px;margin:0 12px 4px 0;min-height:26px}
-input{accent-color:#12303d}input[type=range]{width:150px}
+input{accent-color:var(--mark)}input[type=range]{width:150px}
 @media(max-width:900px){#win{left:12px;width:min(430px,calc(100% - 400px))}}
 @media(max-width:560px){#win{width:calc(100% - 24px);left:12px;top:auto;bottom:12px;max-height:46%}}
 </style></head><body>
@@ -284,7 +287,7 @@ const seg=(id,key,o)=>{$(id).innerHTML=Object.entries(o).map(([v,l])=>'<button d
  if(key=='side'&&st.host=='float')st.host='screen';if(st.design=='all')st.design=st.last;if(key=='host'&&st.host=='float'){st.x=W()*.6;st.y=12}
  build()}};
 seg('host','host',{screen:'Screen edge',float:'Float free'});seg('align','align',{start:'Top or left corner',center:'Middle',end:'Bottom or right corner'});seg('prov','prov',{google:'Google Calendar',outlook:'Outlook'});seg('side','side',{left:'Left',right:'Right',top:'Top',bottom:'Bottom'});seg('layer','layer',{top:'On top',behind:'Behind windows',reserve:'Reserve space'});seg('tone','tone',{dark:'Dark',light:'Light'});
-function sync(){for(const k of['host','side','align','layer','tone','prov'])$(k).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',st[k]==b.dataset.v&&!((k=='side'||k=='align')&&st.host=='float')&&!(st.design=='all'&&k!='tone'&&k!='prov')));$('picks').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.pick==st.design));strips.forEach(s=>s.classList.toggle('light',st.tone=='light'))}
+function sync(){for(const k of['host','side','align','layer','tone','prov'])$(k).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',st[k]==b.dataset.v&&!((k=='side'||k=='align')&&st.host=='float')&&!(st.design=='all'&&k!='tone'&&k!='prov')));$('picks').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.pick==st.design));[win,...strips].forEach(s=>s.classList.toggle('light',st.tone=='light'))}
 function skin(){const r=document.documentElement.style;r.setProperty('--op',100-$('op').value+'%');r.setProperty('--blur',$('blur').checked?'20px':'0px')}
 $('op').oninput=$('blur').onchange=skin;$('secs').onchange=()=>paint();
 $('which').innerHTML=Object.entries(NAMES).map(([k,n])=>'<label><input type="checkbox" data-k="'+k+'" checked>'+n+'</label>').join('');
