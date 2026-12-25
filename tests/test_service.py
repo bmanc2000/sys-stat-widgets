@@ -1,5 +1,6 @@
 import dataclasses
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -139,3 +140,68 @@ def test_failed_save_keeps_the_change_until_the_end(qtbot, monkeypatch, caplog):
     settings.change_strip(dataclasses.replace(StripConfig(), edge=Edge.TOP))
     assert settings.config.strips[0].edge is Edge.TOP
     assert "Could not save" in caplog.text
+
+
+def test_failed_save_and_a_later_edit_by_hand_both_count(qtbot, monkeypatch):
+    settings = Settings(delay_ms=20)
+    settings.save()
+
+    def fail(_config):
+        raise PermissionError("in use")
+
+    with monkeypatch.context() as m:
+        m.setattr(settings._file, "save", fail)
+        settings.change_strip(StripConfig(edge=Edge.TOP))
+    path = paths.config_path()
+    path.write_text(path.read_text(encoding="utf-8").replace("blur = true", "blur = false"), encoding="utf-8")
+    settings._reload()
+    assert settings.config.strips[0] == StripConfig(edge=Edge.TOP, blur=False)
+    qtbot.waitUntil(lambda: Settings().config == settings.config, timeout=2000)
+
+
+def test_failed_save_is_tried_again_at_the_end(monkeypatch):
+    settings = Settings()
+
+    def fail(_config):
+        raise PermissionError("in use")
+
+    with monkeypatch.context() as m:
+        m.setattr(settings._file, "save", fail)
+        settings.change_strip(StripConfig(edge=Edge.TOP))
+    settings.flush()
+    assert Settings().config.strips[0].edge is Edge.TOP
+
+
+def test_locked_file_is_read_again_by_one_timer_that_ends(qtbot, monkeypatch):
+    path = paths.config_path()
+    path.write_text('gpu = "A"', encoding="utf-8")
+    monkeypatch.setattr("winfo.config._RETRY_S", 0)
+    monkeypatch.setattr("winfo.service._RETRY_READING_MS", 30)
+    real, reads = Path.read_bytes, []
+
+    def locked(self):
+        if self == path:  # not of settings left by other tests
+            reads.append(1)
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(Path, "read_bytes", locked)
+    settings = Settings()
+    for _ in range(20):  # the folder changes while the file stays locked
+        settings._reload()
+    reads.clear()
+    qtbot.wait(300)
+    assert 1 <= len(reads) <= 11
+    monkeypatch.setattr(Path, "read_bytes", real)
+    qtbot.waitUntil(lambda: settings.config.gpu == "A", timeout=2000)
+    assert not settings._retry_timer.isActive()
+
+
+def test_failed_sample_keeps_the_drives_listed(service, monkeypatch):
+    service.start()
+    views = []
+    service.updated.connect(views.append)
+    monkeypatch.setattr(service._sampler, "sample", lambda: 1 / 0)
+    for _ in range(2):
+        service._tick()
+        (drive,) = views[-1].reading.drives
+        assert (drive.letter, drive.read, drive.write) == ("C", None, None)

@@ -343,3 +343,76 @@ def test_failed_replace_leaves_no_temporary_file(monkeypatch):
     with pytest.raises(PermissionError):
         save_config(Config(gpu="new"))
     assert [p.name for p in paths.data_dir().iterdir()] == ["config.toml"]
+
+
+def test_a_restored_copy_is_kept_again():
+    settings = ConfigFile()
+    text = b"unknown = 1\n"
+    paths.config_path().write_bytes(text)
+    settings.load()
+    settings.save(Config())
+    paths.config_path().write_bytes(copies()[0])  # the user puts it back
+    settings.save(Config(gpu="x"))
+    assert copies() == [text, text]
+
+
+@pytest.mark.parametrize("name", ["replace", "read_bytes"])
+def test_edit_while_the_app_is_saving_is_kept(monkeypatch, name):
+    """Whether it comes while the file is written, or between two tries to replace a locked one."""
+    settings = ConfigFile()
+    settings.save(Config())
+    real, calls = getattr(Path, name), []
+
+    def edited(self, *args):
+        calls.append(self.name)
+        if len(calls) == (1 if name == "replace" else 2):
+            with monkeypatch.context() as m:
+                m.undo()
+                edit('gpu = ""', 'gpu = "hand"')
+            monkeypatch.setattr(Path, name, edited)
+            if name == "replace":
+                raise PermissionError(13, "in use")
+        return real(self, *args)
+
+    monkeypatch.setattr(config_module, "_RETRY_S", 0)
+    monkeypatch.setattr(Path, name, edited)
+    saved = settings.save(Config(network="app"))
+    assert (saved.gpu, saved.network) == ("hand", "app")
+
+
+def test_opacity_out_of_range_is_kept_in_a_copy():
+    settings = ConfigFile()
+    paths.config_path().write_bytes(b"[[strips]]\nopacity = 1.0\n")
+    settings.save(settings.load())
+    assert copies() == [b"[[strips]]\nopacity = 1.0\n"]
+
+
+def test_edit_by_hand_keeps_what_could_not_be_saved():
+    settings = ConfigFile()
+    settings.save(Config())
+    edit('gpu = ""', 'gpu = "hand"')
+    merged = settings.reload(Config(network="app"))
+    assert merged == Config(gpu="hand", network="app")
+    settings.save(merged)
+    assert load_config() == merged
+    assert copies() == []
+    edit('"hand"', '"hand again"')
+    assert settings.reload(Config(gpu="app")).gpu == "app"
+    settings.save(Config(gpu="app"))
+    assert b"hand again" in copies()[0]
+
+
+@pytest.mark.parametrize("content", [None, b"= broken"])
+def test_file_that_is_gone_or_broken_is_no_longer_unread(monkeypatch, content):
+    paths.config_path().write_bytes(b'gpu = "A"\n')
+    settings = ConfigFile()
+    with monkeypatch.context() as m:
+        lock(m, "read_bytes", 99)
+        settings.load()
+        assert settings.unread
+    if content is None:
+        paths.config_path().unlink()
+    else:
+        paths.config_path().write_bytes(content)
+    assert settings.reload() is None
+    assert not settings.unread

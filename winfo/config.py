@@ -69,6 +69,10 @@ _TRIES = 5  # another program, such as a virus scanner, may hold the file for a 
 _RETRY_S = 0.1
 
 
+class _EditedMeanwhileError(OSError):
+    """The file was edited between reading and replacing it."""
+
+
 @dataclass(frozen=True, slots=True)
 class StripConfig:
     """One strip. Field names are the setting names; each default decides which values are accepted."""
@@ -136,7 +140,7 @@ class ConfigFile:
     def load(self) -> Config:
         """Read the settings. A missing or unreadable file gives the defaults."""
         try:
-            data = self._read()
+            data = _retry(self._read)
         except OSError as e:
             log.warning("Could not open %s (%s); using defaults", self.path, e)
             self._remember(None, Config(), understood=False)
@@ -153,17 +157,29 @@ class ConfigFile:
         self._remember(data, config, understood=not problems)
         return config
 
-    def reload(self) -> Config | None:
-        """The settings after an edit by hand. ``None``: no change, or not usable now, such as halfway an edit."""
+    def reload(self, unsaved: Config | None = None, tries: int = _TRIES) -> Config | None:
+        """The settings after an edit by hand. ``None``: no change, or not usable now, such as halfway an edit.
+
+        ``unsaved`` holds changes made in the app that could not be saved; they are kept. While the file can't be opened
+        ``unread`` is set, and it is worth trying again.
+        """
         try:
-            data = self._read()
-            if data is None or data == self._seen:
-                return None
-            config, problems = parse_config(data)
-        except (OSError, ValueError) as e:
+            data = _retry(self._read, tries)
+        except OSError as e:
+            if not self.unread:
+                log.warning("Could not open %s (%s); trying again later", self.path, e)
+            self.unread = True
+            return None
+        self.unread = False
+        if data is None or data == self._seen:
+            return None
+        try:
+            edited, problems = parse_config(data)
+        except ValueError as e:
             log.warning("Not applying %s: %s", self.path, e)
             return None
-        self._remember(data, config, understood=not problems)
+        config, conflict = _merge(self._base, unsaved, edited) if unsaved else (edited, False)
+        self._remember(data, edited, understood=not problems and not conflict)
         return config
 
     def save(self, config: Config) -> Config:
@@ -172,6 +188,9 @@ class ConfigFile:
         Settings the user edited by hand meanwhile are kept, except those that ``config`` changes too. Returns what
         was saved.
         """
+        return _retry(lambda: self._save_once(config))
+
+    def _save_once(self, config: Config) -> Config:
         data = self._read()  # if it can't be read it is not replaced either: this raises
         keep_copy = not self._understood
         if data is not None and data != self._seen:
@@ -186,7 +205,8 @@ class ConfigFile:
             self._keep_copy(data)
             self._kept = data
         text = to_toml(config).encode()
-        self._replace(text)
+        self._replace(data, text)
+        self._kept = None  # should the same content come back, such as a restored copy, it needs a copy again
         self._remember(text, config)
         return config
 
@@ -196,7 +216,7 @@ class ConfigFile:
     def _read(self) -> bytes | None:
         """The file's content, or ``None`` if there is no file."""
         try:
-            return _retry(self.path.read_bytes)
+            return self.path.read_bytes()
         except FileNotFoundError:
             return None
 
@@ -213,22 +233,24 @@ class ConfigFile:
             return
         raise FileExistsError(copy)
 
-    def _replace(self, text: bytes) -> None:
+    def _replace(self, old: bytes | None, text: bytes) -> None:
         temporary = self.path.with_name(self.path.name + ".tmp")
         try:
             with temporary.open("wb") as f:
                 f.write(text)
                 f.flush()
                 os.fsync(f.fileno())
-            _retry(lambda: temporary.replace(self.path))
+            if self._read() != old:  # writing takes a moment, and so does waiting for a locked file
+                raise _EditedMeanwhileError(f"{self.path} was edited at the same moment")
+            temporary.replace(self.path)
         except OSError:
             with contextlib.suppress(OSError):
                 temporary.unlink(missing_ok=True)
             raise
 
 
-def _retry[T](action: Callable[[], T]) -> T:
-    for _ in range(_TRIES - 1):
+def _retry[T](action: Callable[[], T], tries: int = _TRIES) -> T:
+    for _ in range(tries - 1):
         try:
             return action()
         except FileNotFoundError:
@@ -328,6 +350,9 @@ def _values(
                 values[name] = _convert(name, fields[name], value)
             except ValueError, TypeError, OverflowError:
                 problems.append(f"{where}{name} = {reprlib.repr(value)} is not an accepted value")
+            else:
+                if name == "opacity" and values[name] != value:
+                    problems.append(f"{where}opacity = {value} is out of range; {values[name]} is used")
     return values
 
 

@@ -90,7 +90,10 @@ class SamplerService(QObject):
             if not self._failed:
                 log.exception("Taking a sample failed")
             self._failed = True
-            return Reading(time=time.monotonic())  # everything unknown, rather than the last values
+            # Everything unknown, rather than the last values. The drives stay listed, so that the strip keeps its size.
+            before = self._history.latest
+            drives = tuple(replace(d, read=None, write=None) for d in before.drives) if before else ()
+            return Reading(time=time.monotonic(), drives=drives)
         self._failed = False
         return reading
 
@@ -108,11 +111,12 @@ class Settings(QObject):
         super().__init__(parent)
         self._file = file or ConfigFile()
         self.config = self._file.load()
+        self._unsaved = False  # the last save failed, so the file lacks something
         # Editors often save by replacing the file, which shows up as a change to its folder. The delay lets them end.
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(delay_ms)
-        self._timer.timeout.connect(self._reload)
+        self._timer.timeout.connect(lambda: self._reload())
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(_SAVE_AFTER_MS)
@@ -120,9 +124,18 @@ class Settings(QObject):
         self._watcher = QFileSystemWatcher(self)
         self._watcher.fileChanged.connect(self._timer.start)
         self._watcher.directoryChanged.connect(self._timer.start)
+        self._retry_timer = QTimer(self)  # one, however often it is started
+        self._retry_timer.setSingleShot(True)
+        self._retry_timer.setInterval(_RETRY_READING_MS)
+        self._retry_timer.timeout.connect(lambda: self._reload(tries=1))
         self._watch()
+        self._retry_if_unread()
+
+    def _retry_if_unread(self) -> None:
         if self._file.unread:
-            QTimer.singleShot(_RETRY_READING_MS, self, self._reload)
+            self._retry_timer.start()
+        else:
+            self._retry_timer.stop()
 
     @property
     def path(self) -> str:
@@ -136,14 +149,15 @@ class Settings(QObject):
             if path.exists() and path.as_posix() not in watched():
                 self._watcher.addPath(path.as_posix())
 
-    def _reload(self) -> None:
+    def _reload(self, tries: int = 5) -> None:
         self._watch()
         if self._save_timer.isActive():
             self.save()  # which also takes over what was edited in the file
             return
-        config = self._file.reload()
-        if self._file.unread:
-            QTimer.singleShot(_RETRY_READING_MS, self, self._reload)
+        config = self._file.reload(self.config if self._unsaved else None, tries)
+        self._retry_if_unread()
+        if config is not None and self._unsaved:
+            self._save_timer.start()
         self._apply(config)
 
     def _apply(self, config: Config | None) -> None:
@@ -161,7 +175,7 @@ class Settings(QObject):
 
     def flush(self) -> None:
         """Save now what still waits for it."""
-        if self._save_timer.isActive():
+        if self._save_timer.isActive() or self._unsaved:
             self.save()
 
     def save(self, config: Config | None = None) -> None:
@@ -170,7 +184,10 @@ class Settings(QObject):
         wanted = config or self.config
         try:
             wanted = self._file.save(wanted)
+            self._unsaved = False
         except OSError:
+            self._unsaved = True
             log.exception("Could not save the settings")
+        self._retry_if_unread()
         self._apply(wanted)
         self._watch()
