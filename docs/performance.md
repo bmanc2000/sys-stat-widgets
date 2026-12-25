@@ -1,7 +1,7 @@
-# winfo: CPU, memory and the Rust question
+# sys-stat-widgets: CPU, memory and the Rust question
 
 Measured 2026-12-24 on the first PC: Core i9-13900K (32 threads), RTX 4070 Ti, 64 GB, one 3840 x 1600 display at 100%.
-winfo was the installed copy (`uv tool install`), one update a second, blur on, left edge, 120 seconds per design. The old
+sys-stat-widgets was the installed copy (`uv tool install`), one update a second, blur on, left edge, 120 seconds per design. The old
 gadgets (`sidebar.exe`: clock, calendar, CPU, drives and network) were measured once for 60 seconds, just before.
 
 ## Results
@@ -20,8 +20,8 @@ gadgets (`sidebar.exe`: clock, calendar, CPU, drives and network) were measured 
   varying by 0.46. The same share for the old gadgets was not measured.
 - After milestone 6 (corners, graphs, calendars, frosted settings) the installed copy was measured again, Sliver closed, 60
   seconds: 0.015% of the PC, 0.47% of one core, 81 MB in use. The other designs were not measured again as installed: the
-  display went to rest during the run and winfo paused. Costs with a pop-up open are in architecture.md.
-- winfo 1.0.0 as a whole, from the source folder: Performance, Time and Claude, all in Wide, with five processes, a pinned one
+  display went to rest during the run and sys-stat-widgets paused. Costs with a pop-up open are in architecture.md.
+- sys-stat-widgets 1.0.0 as a whole, from the source folder: Performance, Time and Claude, all in Wide, with five processes, a pinned one
   and 100,000 made-up messages of Claude Code, 60 seconds: 0.043% of the PC, 1.38% of one core, 93 MB in use. That was in a remote
   session. `task perf -- --groups --design wide --claude --pin explorer` measures it again.
 - Installed size: 215 MB, nearly all Python packages for Qt.

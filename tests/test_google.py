@@ -16,10 +16,10 @@ from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
 import pytest
 
-from winfo import google, paths
-from winfo.calendars import Link, Outlooks
-from winfo.events import Kind, State
-from winfo.google import (
+from sys_stat_widgets import google, paths
+from sys_stat_widgets.calendars import Link, Outlooks
+from sys_stat_widgets.events import Kind, State
+from sys_stat_widgets.google import (
     SCOPES,
     Account,
     Calendar,
@@ -32,8 +32,8 @@ from winfo.google import (
     read_client,
     revoke,
 )
-from winfo.service import CalendarService, GoogleAccount
-from winfo.win32 import localtime, protect
+from sys_stat_widgets.service import CalendarService, GoogleAccount
+from sys_stat_widgets.win32 import localtime, protect
 
 ID = "123-abc.apps.googleusercontent.com"
 CLIENT = Client(ID, "made-up-secret")
@@ -313,7 +313,7 @@ def test_it_is_told_which_calendar_is_skipped(pretend):
     pretend.refused = {"family@group": refusal("requiredAccessLevel")}
     source = GoogleEvents(ACCOUNT, pretend.servers)
     source.read(*MONTHS)
-    assert source.problem == "Google does not let winfo read the events of Family."
+    assert source.problem == "Google does not let sys-stat-widgets read the events of Family."
     pretend.refused["me@example.com"] = refusal("requiredAccessLevel")
     assert source.read(*MONTHS).state is State.FAILED  # rather than a day without events
     pretend.refused = {}
@@ -606,7 +606,7 @@ def test_problems_with_files(make, tmp_path, client_file, monkeypatch):
         raise OSError("no")
 
     monkeypatch.setattr(protect, "protect", fail)
-    monkeypatch.setattr("winfo.config._RETRY_S", 0)
+    monkeypatch.setattr("sys_stat_widgets.config._RETRY_S", 0)
     account.choose_client(client_file)
     assert "could not be saved" in account.status().problem
 
@@ -627,7 +627,7 @@ def disk(monkeypatch):
         save(vault, account)
 
     monkeypatch.setattr(Vault, "save", once)
-    monkeypatch.setattr("winfo.config._RETRY_S", 0)
+    monkeypatch.setattr("sys_stat_widgets.config._RETRY_S", 0)
     return Disk
 
 
@@ -641,7 +641,7 @@ def test_file_that_is_held_for_a_moment(make, disk):
 
 
 def test_connection_that_still_holds_is_never_deleted(make, disk, qtbot, monkeypatch):
-    monkeypatch.setattr("winfo.service._SAVE_AGAIN_MS", 50, raising=False)
+    monkeypatch.setattr("sys_stat_widgets.service._SAVE_AGAIN_MS", 50, raising=False)
     Vault().save(ACCOUNT)
     account = make()
     disk.refuses = 1000
@@ -676,7 +676,7 @@ def test_connection_that_ended_does_not_stay_on_disk(make, pretend, disk):
 
 def test_connection_that_can_not_be_opened_for_a_moment(make, monkeypatch):
     Vault().save(ACCOUNT)
-    monkeypatch.setattr("winfo.config._RETRY_S", 0)
+    monkeypatch.setattr("sys_stat_widgets.config._RETRY_S", 0)
     read_bytes, refused = Path.read_bytes, []
 
     def held(path):

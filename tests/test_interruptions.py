@@ -5,14 +5,14 @@ from ctypes import wintypes
 
 import pytest
 
+from sys_stat_widgets.cli_tools import app as app_module
+from sys_stat_widgets.config import Config, ConfigFile, Layer, StripConfig
+from sys_stat_widgets.ui.glass import Backing
+from sys_stat_widgets.win32 import appbar, messages, zorder
+from sys_stat_widgets.win32.messages import Event, Presence
+from sys_stat_widgets.win32.zorder import TopWindow, is_full_screen
 from tests import fake_pcs
 from tests.test_appbar import PretendWindows
-from winfo.cli_tools import app as app_module
-from winfo.config import Config, ConfigFile, Layer, StripConfig
-from winfo.ui.glass import Backing
-from winfo.win32 import appbar, messages, zorder
-from winfo.win32.messages import Event, Presence
-from winfo.win32.zorder import TopWindow, is_full_screen
 
 MONITOR = (0, 0, 1920, 1080)
 FRAMED, BORDERLESS = 0x16CF0000, 0x96000000
@@ -114,7 +114,7 @@ def test_presence():
 
 @pytest.fixture
 def app(qtbot, monkeypatch):
-    monkeypatch.setattr("winfo.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
+    monkeypatch.setattr("sys_stat_widgets.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
     ConfigFile().save(Config())  # one group, as 0.1.0 made it
     a = app_module.App()
     a.full = ""
@@ -247,8 +247,8 @@ def reserving(app, monkeypatch):
     monkeypatch.setattr(windows, "work", lambda *_a, **_k: appbar.Area(0, 0, 800, 800))
     monkeypatch.setattr(Backing, "handle", lambda _self: 5)
     monkeypatch.setattr(Backing, "follow", lambda _self: None)
-    monkeypatch.setattr("winfo.ui.glass.messages.watch_session", lambda *_a, **_k: None)
-    monkeypatch.setattr("winfo.ui.glass.messages.watch_display", lambda *_a, **_k: 0)
+    monkeypatch.setattr("sys_stat_widgets.ui.glass.messages.watch_session", lambda *_a, **_k: None)
+    monkeypatch.setattr("sys_stat_widgets.ui.glass.messages.watch_display", lambda *_a, **_k: 0)
     app.settings.change(Config(strips=(StripConfig(layer=Layer.RESERVE),)))
     assert windows.bars
     return app
@@ -291,7 +291,7 @@ def test_space_is_reserved_for_a_new_window(reserving, qtbot, monkeypatch):
 
 
 def test_nothing_is_reserved_without_gadgets(reserving):
-    from winfo.config import GadgetId
+    from sys_stat_widgets.config import GadgetId
 
     reserving.settings.change(Config(strips=(StripConfig(layer=Layer.RESERVE, hidden=tuple(GadgetId)),)))
     assert not reserving.windows.bars

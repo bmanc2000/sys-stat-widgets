@@ -37,12 +37,12 @@ values = ["dev", "rc", "final"]
 optional_value = "final"
 
 [[tool.bumpversion.files]]
-filename = "winfo/version.py"
+filename = "sys_stat_widgets/version.py"
 search = '__version__ = "{current_version}"'
 replace = '__version__ = "{new_version}"'
 
 [[tool.bumpversion.files]]
-filename = "hatch_dynamic_version.py"
+filename = "manage_versions.py"
 search = 'build_version = "{current_version}"'
 replace = 'build_version = "{new_version}"'
 

@@ -4,7 +4,7 @@ import runpy
 import tomllib
 from pathlib import Path
 
-import winfo
+import sys_stat_widgets
 
 notes = runpy.run_path(str(Path(__file__).resolve().parent.parent / "scripts" / "release_notes.py"))
 
@@ -40,11 +40,11 @@ def test_current_version_reads_bumpversion_config():
 
 def test_one_version_everywhere():
     root = Path(__file__).resolve().parent.parent
-    hatch = runpy.run_path(str(root / "hatch_dynamic_version.py"))
-    assert winfo.__version__ == hatch["build_version"] == notes["current_version"]()
+    hatch = runpy.run_path(str(root / "manage_versions.py"))
+    assert sys_stat_widgets.__version__ == hatch["build_version"] == notes["current_version"]()
 
 
 def test_the_notes_start_with_this_version():
     first = (Path(__file__).resolve().parent.parent / "RELEASE_NOTES.md").read_text(encoding="utf-8").splitlines()[0]
     # "task bump-version:dev-to-nextdev" counts the dev number up and leaves the heading.
-    assert first.removeprefix("# ").split("-")[0] == winfo.__version__.split("-")[0]
+    assert first.removeprefix("# ").split("-")[0] == sys_stat_widgets.__version__.split("-")[0]

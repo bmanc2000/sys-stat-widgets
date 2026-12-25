@@ -2,13 +2,13 @@ from datetime import date, datetime
 
 import pytest
 
+from sys_stat_widgets import view
+from sys_stat_widgets.config import GadgetId
+from sys_stat_widgets.model import Drive, Gpu, History, Memory, Reading, Topology
+from sys_stat_widgets.month import Month
+from sys_stat_widgets.view import UNKNOWN, View, details
 from tests import fake_pcs
 from tests.fake_pcs import GB
-from winfo import view
-from winfo.config import GadgetId
-from winfo.model import Drive, Gpu, History, Memory, Reading, Topology
-from winfo.month import Month
-from winfo.view import UNKNOWN, View, details
 
 MB = 1024**2
 

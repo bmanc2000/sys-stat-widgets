@@ -1,4 +1,4 @@
-"""Test configuration and fixtures for winfo."""
+"""Test configuration and fixtures for sys-stat-widgets."""
 
 import logging
 import os
@@ -10,13 +10,13 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 
 @pytest.fixture(autouse=True)
-def winfo_home(tmp_path, monkeypatch):
+def widgets_home(tmp_path, monkeypatch):
     """Keep every test away from the real settings, log and Startup folder."""
-    home = tmp_path / "winfo-home"
-    monkeypatch.setenv("WINFO_HOME", str(home))
+    home = tmp_path / "sys-stat-widgets-home"
+    monkeypatch.setenv("SYS_STAT_WIDGETS_HOME", str(home))
     startup = tmp_path / "Startup"
     startup.mkdir()
-    monkeypatch.setenv("WINFO_STARTUP_DIR", str(startup))
+    monkeypatch.setenv("SYS_STAT_WIDGETS_STARTUP_DIR", str(startup))
     # Nor may a test read Claude Code's logs and sign-in, or the history of claude-usage.
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "dot-claude"))
     monkeypatch.setenv("CLAUDE_USAGE_HOME", str(tmp_path / "claude-usage-home"))
@@ -37,7 +37,7 @@ def root_logger():
 @pytest.fixture(autouse=True)
 def no_real_outlook(monkeypatch):
     """No test may start a helper that talks to the Outlook of this PC, or depend on which mail app it has."""
-    from winfo import calendars, service
+    from sys_stat_widgets import calendars, service
 
     monkeypatch.setattr(
         service.CalendarService.__init__, "__defaults__", (calendars.Outlooks, _no_source, _no_day, None)

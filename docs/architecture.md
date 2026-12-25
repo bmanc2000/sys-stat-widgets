@@ -1,4 +1,4 @@
-# winfo: architecture
+# sys-stat-widgets: architecture
 
 Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
 
@@ -14,21 +14,26 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
   The release workflow stamps its version into it, so a release's script installs that release's wheel, taking it from
   beside the script or giving uv its address. It runs inside `& { }` and ends with `exit` only when it runs from a file,
   so it never closes the PowerShell it was piped into. Astral's uv installer runs in a process of its own for that reason.
-- The script closes a running winfo with `winfo --quit`, which goes through the pipe of the
+- The script closes a running sys-stat-widgets with `sys-stat-widgets --quit`, which goes through the pipe of the
   single-instance check, so that settings are saved and reserved space is given back.
   - Before that it loads the wheel in a throwaway environment (`uv tool run --isolated`), which also downloads Python and
-    Qt, so an update that can't be fetched or started changes nothing. It stops if winfo is still running afterwards,
-    also one that hides its path (started as administrator). If installing fails, the winfo that was there is started
-    again, as far as it survived; if it did not, the script says that winfo is not installed now, and how to run it again.
-  - Claude Code can start `winfo-statusline` at any moment, and uv removes the old winfo before it meets a file in use, which would
+    Qt, so an update that can't be fetched or started changes nothing. It stops if sys-stat-widgets is still running afterwards,
+    also one that hides its path (started as administrator). If installing fails, the sys-stat-widgets that was there is started
+    again, as far as it survived; if it did not, the script says that sys-stat-widgets is not installed now, and how to run it again.
+  - Claude Code can start `sys-stat-widgets-statusline` at any moment, and uv removes the old sys-stat-widgets before it meets a file in use, which would
     leave half of it. So that command has another name while uv works, and one that runs is waited for, then ended.
   - uv prints UTF-8, so its folders are read as that, and refused if they can't be right.
-  - Shortcuts are made by the installed winfo (`winfo --make-shortcut <folder>`). `-Uninstall` removes them before it
-    looks for uv, and before removing winfo it runs `winfo-claude-setup --remove`, which takes out only winfo's own line.
+  - Shortcuts are made by the installed sys-stat-widgets (`sys-stat-widgets --make-shortcut <folder>`). `-Uninstall` removes them before it
+    looks for uv, and before removing sys-stat-widgets it runs `sys-stat-widgets-claude-setup --remove`, which takes out only sys-stat-widgets' own line.
+  - Up to 1.0 the app was called winfo. If uv has that installed, the script closes it, installs this app, runs
+    `sys-stat-widgets-claude-setup --replace-winfo`, which changes only winfo's own line, and then removes winfo and its shortcuts.
+    If installing fails, winfo stays and is started again. The folder with the settings is renamed by the app when it first needs it
+    (`paths.py`); while a file in it is in use it goes on in the old one. `protect.py` keeps the old name in what it encrypts with,
+    as sign-ins could not be read otherwise.
 - **One Python:** 3.14 stands in `.python-version`, in both workflows and in `install.ps1`, and a test compares them. Without it
   uv takes the newest one it finds, such as 3.15 on GitHub's runners.
-- **Versions and releases**, as in `claude-usage`: bump-my-version writes `.bumpversion.toml`, `winfo/version.py` and
-  `hatch_dynamic_version.py`, which gives hatchling the version. `release.yml` runs on main by hand, refuses a version that
+- **Versions and releases**, as in `claude-usage`: bump-my-version writes `.bumpversion.toml`, `sys_stat_widgets/version.py` and
+  `manage_versions.py`, which gives hatchling the version. `release.yml` runs on main by hand, refuses a version that
   is not `X.Y.Z`, and attaches the wheel and the stamped `install.ps1`. Only the
   steps that make the release and push the next version get the write token. `release_notes.py` keeps `RELEASE_NOTES.md` in step.
 - Start at login is a shortcut in the Startup folder (`autostart.py`), off by default. Shortcuts are written through the
@@ -40,7 +45,7 @@ config loader, the single-instance check and the Qt-free launcher.
 ## Layout
 
 ```
-winfo/
+sys_stat_widgets/
   model.py          Reading, History, Topology: frozen dataclasses
   config.py         settings: load, validate, save
   paths.py  log.py  autostart.py  startup_error.py
@@ -98,7 +103,7 @@ winfo/
       claude.py     Claude's gadgets for every design, with claude_<design>.py and claude_parts.py
   service.py        timer that connects sampler to UI; events; settings that follow edits of the file
   claude_service.py keeps Claude's numbers current on worker threads
-  cli_tools/        launcher, app, the helper that talks to Outlook, and `winfo-statusline` and `winfo-claude-setup`
+  cli_tools/        launcher, app, the helper that talks to Outlook, and `sys-stat-widgets-statusline` and `sys-stat-widgets-claude-setup`
 ```
 
 Everything outside `ui/`, `service.py`, `claude_service.py` and `cli_tools/` is Qt-free, so it can be tested without a window.
@@ -184,7 +189,7 @@ turns them into the columns of the pop-up. Another source, such as Microsoft Gra
 answer to an older one is dropped, and the feed asks again. Another account or client gets a feed of its own; the old one is
 closed and its answers are ignored. Nothing is read while the pop-up is closed. While it is open Outlook is asked again after 5 minutes, or on opening
 if the last answer is older than a minute; after a failure from 15 seconds on, up to a minute apart. After a refusal it is
-not asked again until winfo restarts or the setting is turned off and on.
+not asked again until sys-stat-widgets restarts or the setting is turned off and on.
 
 **Outlook is read by a helper process** (`cli_tools/outlook_helper.py`) that lives for a moment and writes JSON to a pipe. COM
 calls into Outlook wait as long as Outlook is busy, for example while it shows a question. A thread stuck like that can't be
@@ -202,7 +207,7 @@ answer from the browser and two addresses to read. `http`, `ssl` and the encrypt
   127.0.0.1 that no other program can share. Requests without the right `state` get "404" and do not end the wait. Google's
   addresses are fixed, whatever the client file says, and redirects are not followed, as they would take the token along.
 - *Kept* in `google.dat`, encrypted with DPAPI: client, refresh token, account name, and the calendars with their choice. Not in
-  `config.toml`, which people copy and share. The access token lasts an hour and stays in memory. If saving fails, winfo tries
+  `config.toml`, which people copy and share. The access token lasts an hour and stays in memory. If saving fails, sys-stat-widgets tries
   again for a moment, then every 30 seconds and when it ends. The old file is deleted only if its sign-in no longer holds.
 - *Reading*: `singleEvents` has Google expand recurring events. At most 4 pages of 2500 events for each calendar; days after that
   say so. The list of calendars is read again every hour. Times are converted by Windows with the rules of that year.
@@ -253,7 +258,7 @@ starts over. Loads are smoothed, and two programs change places only when they d
 data, need no further call, and characters that can't be shown are replaced.
 
 Cost on the current PC with 412 processes: 8.7 ms each time on the UI thread, so 0.43% of one core or 0.013% of the PC. The whole
-of winfo, 45 s each: Wide 0.027% of the PC and 87 MB, Sliver 0.014% and 82 MB, Sliver with the CPU pop-up and its list 0.042% and
+of sys-stat-widgets, 45 s each: Wide 0.027% of the PC and 87 MB, Sliver 0.014% and 82 MB, Sliver with the CPU pop-up and its list 0.042% and
 90 MB.
 
 The next events in Wide come from `CalendarService.follow`. It reads the months the pop-up opens with, so both use one answer.
@@ -266,22 +271,22 @@ database (every 30 s), read the logs (60 s), ask the backup source (when due). I
 Claude gadget can be seen. Its `ClaudeView` is a field of `View`. Switches change `Config` and the last view at once, without a new look.
 
 - **Database:** `claude.db` beside the settings if it is there already, else `usage.db` in claude-usage's folder, else a new
-  `claude.db`. So history stays when claude-usage comes later; copying it into the other app's file would risk more. winfo never makes that
+  `claude.db`. So history stays when claude-usage comes later; copying it into the other app's file would risk more. sys-stat-widgets never makes that
   folder. A damaged `claude.db` is renamed to `claude.damaged-<time>.db` and begun anew from the logs. claude-usage's file is never
   moved or replaced; the Claude page says that it is damaged. Both apps write at once: WAL, a busy timeout of 5 s (0.2 s in the status line), `BEGIN IMMEDIATE`, and messages saved by
   their ids, so that reading a log twice counts nothing twice. The schema stays at claude-usage's version 3. A file with a higher
-  number is only read, which is checked again under the lock of every write. A winfo started with `WINFO_HOME` ignores the real
+  number is only read, which is checked again under the lock of every write. A sys-stat-widgets started with `SYS_STAT_WIDGETS_HOME` ignores the real
   `usage.db`, unless `CLAUDE_USAGE_HOME` names it.
 - **Logs** are read on from where they ended the last time; from the start if one shrank or was replaced. A last line without its
   end waits. A line or file that can't be read never stops the others. Days before the oldest log come from `stats-cache.json`, which knows no types and so has no cost.
 - **Which limit counts:** a Claude Code session that is idle can redraw its status line with old numbers. So a status line's number
   is ignored if its window has ended, or if a later reset or more use in the same window is known. The endpoint's
   answer always counts. The rule holds for saving and for reading, as claude-usage's status line writes into the same database.
-- **Times** follow the PC's time zone while winfo runs (`localtime.py`); Python would keep the one it started with.
-- **Status line:** `winfo-statusline` prints first and saves then, always ends with 0 and never loads Qt; it takes about 0.1 s.
-- **Setup** changes only `statusLine` in `settings.json`: a copy first (`settings.json.bak-winfo`, never overwritten, and
-  `settings.json.bak-winfo-<time>` for each change), then a new file in place of the old, unless that changed meanwhile. Nothing is
-  written if any other value would not come back exactly as it was, such as a number with too many digits. claude-usage's own status line serves winfo as well and is left alone.
+- **Times** follow the PC's time zone while sys-stat-widgets runs (`localtime.py`); Python would keep the one it started with.
+- **Status line:** `sys-stat-widgets-statusline` prints first and saves then, always ends with 0 and never loads Qt; it takes about 0.1 s.
+- **Setup** changes only `statusLine` in `settings.json`: a copy first (`settings.json.bak-sys-stat-widgets`, never overwritten, and
+  `settings.json.bak-sys-stat-widgets-<time>` for each change), then a new file in place of the old, unless that changed meanwhile. Nothing is
+  written if any other value would not come back exactly as it was, such as a number with too many digits. claude-usage's own status line serves sys-stat-widgets as well and is left alone.
 - **Backup source:** `limits_api.py` alone knows the undocumented `GET /api/oauth/usage` and the sign-in. Redirects don't get the
   sign-in, and of an error only its kind is logged. An expired sign-in is said, never renewed. A limit of a single model goes when
   the last good answer no longer has it; the two main limits always stay.
@@ -343,7 +348,7 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py` tak
   missed in 11 of 14. Every second, and 0.4 s after the glass is made or restacked, the opacity of the glass window changes
   between 255 and 254 of 255, which makes Windows look again. That corrected all 21 such cases on this PC. Changing an
   opacity, offset, size, clip or brush inside the composition did not. Cost, from a test with 20 a second instead of one:
-  about 0.07% of one core in dwm.exe, 0.03% in winfo and 0.01% of the GPU.
+  about 0.07% of one core in dwm.exe, 0.03% in sys-stat-widgets and 0.01% of the GPU.
 - **Shadow.** The toolbar and flyout have the mockup's shadow (`ui/shadow.py`), in a third window beneath the glass that lets
   clicks through. Painted in the content window it would catch them, because its pixels are not fully transparent.
 - **Without blur** (Windows 10, transparency effects off, or a failure) the tint is made stronger, so text stays readable.
@@ -396,7 +401,7 @@ A group is a `StripConfig`. `App` has one `StripController` for each; they share
   says which kind of window it was.
 - If the match is wrong, the tray offers *Show* while the strip is hidden this way. That window is then disregarded until
   it changes its place or kind, or another one is matched.
-- *Show*, from the tray or by starting winfo again, also ends an assumed absence (lock, sleep, display off), in case the
+- *Show*, from the tray or by starting sys-stat-widgets again, also ends an assumed absence (lock, sleep, display off), in case the
   message that ends it was missed.
 - *Reserve space* registers the strip as an app bar (`win32/appbar.py`, `SHAppBarMessage`), which also places it correctly
   beside the taskbar and other app bars. It is released on quit, hiding, layer change and undocking; while the strip is
@@ -414,9 +419,9 @@ A group is a `StripConfig`. `App` has one `StripController` for each; they share
 
 ## Settings
 
-`%LOCALAPPDATA%\winfo\config.toml`, separate on each PC. Tests redirect it with `WINFO_HOME`. Invalid values fall back
+`%LOCALAPPDATA%\sys-stat-widgets\config.toml`, separate on each PC. Tests redirect it with `SYS_STAT_WIDGETS_HOME`. Invalid values fall back
 to defaults and are logged. Writes go to a temporary file first, then replace the original. A locked file is retried for
-half a second. winfo looks once a second whether the file changed, by the folder's list and
+half a second. sys-stat-widgets looks once a second whether the file changed, by the folder's list and
 without opening it, so edits by hand apply at once. Qt's file watcher kept it open, for which Windows refused an editor's
 save now and then (125 of 1500 tries; without it 1, from some other program).
 
@@ -454,7 +459,7 @@ saved is kept in memory, joined with later edits by hand, and saved with the nex
   the links in step with the script.
 - By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. The checklist
   is [manual-tests.md](manual-tests.md).
-- Performance: `task perf` starts a winfo with scratch settings, measures it for a minute (`-- --seconds 300` for longer)
+- Performance: `task perf` starts a sys-stat-widgets with scratch settings, measures it for a minute (`-- --seconds 300` for longer)
   and reports processor time, memory and handles against the spec. `-- --dwm 4` compares dwm.exe with and without the strip.
   After the pop-ups, Google and the frosted settings window were added: 0.016% closed with 81 MB, 0.020 to 0.026% and 84 to
   89 MB with a pop-up open (30 s each). Before that: measured on a 32-thread PC: 0.013% of the PC (0.40% of one core) over five minutes, 79 MB working set of which 37 MB is

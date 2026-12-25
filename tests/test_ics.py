@@ -7,9 +7,9 @@ from datetime import date, datetime, timedelta
 import pytest
 from dateutil import rrule
 
-from winfo import ics
-from winfo.ics import NotACalendarError, parse, read_rule
-from winfo.win32 import localtime
+from sys_stat_widgets import ics
+from sys_stat_widgets.ics import NotACalendarError, parse, read_rule
+from sys_stat_widgets.win32 import localtime
 
 NEW_YORK = """BEGIN:VTIMEZONE
 TZID:Eastern Standard Time

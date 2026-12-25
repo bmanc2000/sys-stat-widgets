@@ -5,16 +5,16 @@ from datetime import date, datetime
 
 import pytest
 
+from sys_stat_widgets.config import Design, GadgetId
+from sys_stat_widgets.model import History, Memory, Reading, Topology
+from sys_stat_widgets.month import Month
+from sys_stat_widgets.ui import theme as themes
+from sys_stat_widgets.ui.designs import get_design
+from sys_stat_widgets.ui.designs.base import Arc, Box, Browsing, Line, Path, Text
+from sys_stat_widgets.view import UNKNOWN, View
 from tests import fake_pcs
 from tests.fake_pcs import GB
 from tests.test_sliver import GADGETS, NOW, make_view, texts, uniform
-from winfo.config import Design, GadgetId
-from winfo.model import History, Memory, Reading, Topology
-from winfo.month import Month
-from winfo.ui import theme as themes
-from winfo.ui.designs import get_design
-from winfo.ui.designs.base import Arc, Box, Browsing, Line, Path, Text
-from winfo.view import UNKNOWN, View
 
 PANELS, DIALS = get_design(Design.PANELS), get_design(Design.DIALS)
 BOTH = pytest.mark.parametrize("design", [PANELS, DIALS])

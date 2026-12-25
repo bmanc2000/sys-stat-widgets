@@ -7,36 +7,36 @@ import sys
 import zipfile
 from pathlib import Path
 
-import winfo
-from winfo import paths
-from winfo.ui import setup_steps
+import sys_stat_widgets
+from sys_stat_widgets import paths
+from sys_stat_widgets.ui import setup_steps
 
-ROOT = Path(winfo.__file__).parent.parent
-SOURCE = (ROOT / "winfo" / "google-calendar-setup.md").read_text(encoding="utf-8")
+ROOT = Path(sys_stat_widgets.__file__).parent.parent
+SOURCE = (ROOT / "sys_stat_widgets" / "google-calendar-setup.md").read_text(encoding="utf-8")
 
 
 def test_page(qapp):
     page = setup_steps.make_page()
     assert page.parent == paths.data_dir()
     html = page.read_text(encoding="utf-8")
-    assert "<title>Show Google Calendar events in winfo</title>" in html
+    assert "<title>Show Google Calendar events in sys-stat-widgets</title>" in html
     assert html.count("<h2>") == SOURCE.count("\n## ")
     assert html.count("<ol>") == 2
     assert html.count("<table") == 1
     assert "<b>Enable</b>" in html
     assert "<code>client_secret</code>" in html
     assert set(re.findall(r'href="(.*?)"', html)) == set(re.findall(r"\]\((.*?)\)", SOURCE))
-    # Nothing is loaded, and no link needs winfo's folder.
+    # Nothing is loaded, and no link needs sys-stat-widgets' folder.
     assert set(re.findall(r'(?:src|href)="(\w+):', html)) == {"https"}
     assert "style=" not in html
     setup_steps.make_page()  # again, over the first
 
 
 def test_setup_steps_open_the_page_on_this_pc(qtbot, monkeypatch):
+    from sys_stat_widgets.cli_tools import app as app_module
     from tests import fake_pcs
-    from winfo.cli_tools import app as app_module
 
-    monkeypatch.setattr("winfo.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
+    monkeypatch.setattr("sys_stat_widgets.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
     opened = []
     monkeypatch.setattr(app_module, "open_url", opened.append)
     app = app_module.App(opener=lambda _path: None)
@@ -56,11 +56,11 @@ def test_from_a_built_wheel(tmp_path):
     with zipfile.ZipFile(wheel) as z:
         z.extractall(installed)
     code = """
-import winfo
+import sys_stat_widgets
 from PySide6.QtGui import QGuiApplication
-from winfo.ui import setup_steps
+from sys_stat_widgets.ui import setup_steps
 app = QGuiApplication([])
-print(winfo.__file__, setup_steps.make_page(), sep="\\n")
+print(sys_stat_widgets.__file__, setup_steps.make_page(), sep="\\n")
 """
     env = {**os.environ, "PYTHONPATH": str(installed), "PYTHONIOENCODING": "utf-8"}
     done = subprocess.run(

@@ -1,4 +1,4 @@
--- The database as claude-usage makes it at schema version 3. winfo must make the same one.
+-- The database as claude-usage makes it at schema version 3. sys-stat-widgets must make the same one.
 PRAGMA user_version = 3;
 CREATE TABLE api_status (
       id INTEGER PRIMARY KEY CHECK (id = 1),

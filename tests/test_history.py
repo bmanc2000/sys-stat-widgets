@@ -3,10 +3,10 @@ import tracemalloc
 
 import pytest
 
+from sys_stat_widgets import history
+from sys_stat_widgets.history import SECONDS, Trace, highest
+from sys_stat_widgets.model import Gpu, Network, Reading, Topology
 from tests import fake_pcs
-from winfo import history
-from winfo.history import SECONDS, Trace, highest
-from winfo.model import Gpu, Network, Reading, Topology
 
 FOUR = Topology(fake_pcs.four_threads_no_gpu().cores())
 

@@ -1,10 +1,10 @@
-"""Measure what winfo costs: ``task perf``, or ``task perf -- --seconds 300 --design panels``.
+"""Measure what sys-stat-widgets costs: ``task perf``, or ``task perf -- --seconds 300 --design panels``.
 
 ``--popup cpu`` keeps that gadget's pop-up open meanwhile. ``--claude`` also shows the Claude gadgets, with made-up
 logs. As a whole: ``--groups --design wide --claude --pin explorer``.
 
-Starts a winfo of its own with a scratch settings folder, waits until it has settled, and compares processor time and
-memory with the limits in docs/spec.md. A winfo that is already running is left alone and not measured.
+Starts one of its own with a scratch settings folder, waits until it has settled, and compares processor time and
+memory with the limits in docs/spec.md. One that is already running is left alone and not measured.
 """
 
 import argparse
@@ -22,14 +22,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
-from winfo.config import Config, ConfigFile, Design, Edge, GadgetId, StripConfig
-from winfo.groups import arranged
-from winfo.sensors import pdh
+from sys_stat_widgets.config import Config, ConfigFile, Design, Edge, GadgetId, StripConfig
+from sys_stat_widgets.groups import arranged
+from sys_stat_widgets.sensors import pdh
 
 CPU_LIMIT = 0.5  # percent of the whole PC
 MEMORY_LIMIT = 150  # MB
 MB = 1024**2
-LAUNCHER = [sys.executable, "-m", "winfo.cli_tools.launcher"]
+LAUNCHER = [sys.executable, "-m", "sys_stat_widgets.cli_tools.launcher"]
 
 
 class _Entry(ctypes.Structure):
@@ -148,7 +148,7 @@ DWM = r"\Process(*)\% Processor Time", "dwm"
 
 class App:
     def __init__(self, command: list[str], home: str) -> None:
-        self._command, self._env = command, {**os.environ, "WINFO_HOME": home}
+        self._command, self._env = command, {**os.environ, "SYS_STAT_WIDGETS_HOME": home}
         self._process = subprocess.Popen(command, env=self._env)
 
     def main_process(self) -> tuple[int, list[int]]:
@@ -168,10 +168,10 @@ class App:
 
 
 def serve(gadget: GadgetId) -> None:
-    """Run winfo in this process, with a pop-up that opens by itself and stays."""
+    """Run sys-stat-widgets in this process, with a pop-up that opens by itself and stays."""
     from PySide6.QtCore import QTimer
 
-    from winfo.cli_tools import app
+    from sys_stat_widgets.cli_tools import app
 
     class WithPopup(app.App):
         def set_shown(self, shown: bool) -> None:
@@ -235,7 +235,7 @@ def measure(command: list[str], home: str, seconds: float, settle: float) -> boo
     if dwm_load is not None:
         print(f"dwm.exe meanwhile: {dwm_load:.2f}% of one core, for everything on screen")
     if worked < looks:  # with the PC locked or the display off, for example
-        print(f"NOT MEASURED: winfo was paused, it worked in {worked} of {looks} parts of the time.")
+        print(f"NOT MEASURED: sys-stat-widgets was paused, it worked in {worked} of {looks} parts of the time.")
         return False
     ok = whole < CPU_LIMIT and peak < MEMORY_LIMIT
     print("Within the limits." if ok else "OVER THE LIMITS.")
@@ -270,7 +270,7 @@ def main() -> int:
     p.add_argument("--second-hand", action="store_true")
     p.add_argument("--no-blur", action="store_true")
     p.add_argument("--claude", action="store_true", help="show the Claude gadgets, too, with made-up logs")
-    p.add_argument("--exe", help="an installed winfo.exe to measure instead of this folder")
+    p.add_argument("--exe", help="an installed sys-stat-widgets.exe to measure instead of this folder")
     p.add_argument("--groups", action="store_true", help="the groups of a first run, on both sides, not one strip")
     p.add_argument("--pin", action="append", default=[], metavar="NAME", help="a program that is always listed")
     p.add_argument("--dwm", type=int, metavar="PAIRS", help="instead compare dwm.exe with and without the strip")
@@ -283,7 +283,7 @@ def main() -> int:
     command = [a.exe] if a.exe else LAUNCHER
     if a.popup:
         command = [sys.executable, str(Path(__file__).resolve()), "--serve", a.popup]
-    with tempfile.TemporaryDirectory(prefix="winfo-perf-", ignore_cleanup_errors=True) as home:
+    with tempfile.TemporaryDirectory(prefix="sys-stat-widgets-perf-", ignore_cleanup_errors=True) as home:
         strip = StripConfig(design=a.design, edge=a.edge, second_hand=a.second_hand, blur=not a.no_blur)
         # Never the real logs, sign-in or history of Claude Code.
         claude = Path(home) / "claude"

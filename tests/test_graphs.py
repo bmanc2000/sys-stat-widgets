@@ -3,17 +3,17 @@
 import pytest
 from PySide6.QtCore import QPoint, Qt
 
+from sys_stat_widgets import history
+from sys_stat_widgets.config import Edge, GadgetId, StripConfig
+from sys_stat_widgets.history import Trace
+from sys_stat_widgets.model import Core, CoreKind, Gpu, History, Network, Reading, Topology
+from sys_stat_widgets.placement import Display, Rect
+from sys_stat_widgets.ui.designs.base import Graph, Line, Span, Text
+from sys_stat_widgets.ui.graphs import GADGETS, draw_graphs, plot
+from sys_stat_widgets.view import View
 from tests import fake_pcs
 from tests.test_sliver import NOW
 from tests.test_ui import desk, hover, picture  # noqa: F401 - a fixture
-from winfo import history
-from winfo.config import Edge, GadgetId, StripConfig
-from winfo.history import Trace
-from winfo.model import Core, CoreKind, Gpu, History, Network, Reading, Topology
-from winfo.placement import Display, Rect
-from winfo.ui.designs.base import Graph, Line, Span, Text
-from winfo.ui.graphs import GADGETS, draw_graphs, plot
-from winfo.view import View
 
 ROOM = (1900.0, 1000.0)
 
@@ -177,7 +177,7 @@ def test_graphs_go_on_while_open_and_cost_nothing_while_closed(desk, monkeypatch
     desk.start(view_with(topology, 10))
     drawn = []
     real = draw_graphs
-    monkeypatch.setattr("winfo.ui.graphs.draw_graphs", lambda *a: drawn.append(1) or real(*a))
+    monkeypatch.setattr("sys_stat_widgets.ui.graphs.draw_graphs", lambda *a: drawn.append(1) or real(*a))
     desk.controller.show_view(view_with(topology, 11))
     assert drawn == []
     desk.strip.pointed_at.emit(GadgetId.CPU)

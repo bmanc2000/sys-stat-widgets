@@ -2,8 +2,8 @@
 
 import pytest
 
-from winfo import groups
-from winfo.config import (
+from sys_stat_widgets import groups
+from sys_stat_widgets.config import (
     CLAUDE_GADGETS,
     MAX_STRIPS,
     USUAL_GADGETS,

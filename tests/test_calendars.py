@@ -4,9 +4,9 @@ from datetime import date
 
 import pytest
 
-from winfo import calendars
-from winfo.calendars import MailApp, Opens, Outlooks, events_possible, explain, opens, url
-from winfo.config import CalendarApp
+from sys_stat_widgets import calendars
+from sys_stat_widgets.calendars import MailApp, Opens, Outlooks, events_possible, explain, opens, url
+from sys_stat_widgets.config import CalendarApp
 
 DAY = date(2027, 1, 5)
 NEW_ONLY = Outlooks(new=True, mail_app=MailApp.NEW_OUTLOOK)
@@ -79,5 +79,5 @@ def test_settings_say_which_case_applies():
     assert "new Outlook" not in explain(OUTLOOK_WEB, Outlooks())
     assert "can't be told" in explain(OUTLOOK, NEW_ONLY)
     assert "stay on this PC" in explain(AUTOMATIC, BOTH)
-    assert "does not let winfo" in explain(AUTOMATIC, CLASSIC, refused=True)
-    assert "does not let winfo" not in explain(AUTOMATIC, CLASSIC, events_on=False, refused=True)
+    assert "does not let sys-stat-widgets" in explain(AUTOMATIC, CLASSIC, refused=True)
+    assert "does not let sys-stat-widgets" not in explain(AUTOMATIC, CLASSIC, events_on=False, refused=True)

@@ -5,14 +5,14 @@ from pathlib import Path
 import pytest
 from PySide6.QtCore import QFileSystemWatcher
 
+from sys_stat_widgets import paths
+from sys_stat_widgets.config import Config, Edge, StripConfig, retry
+from sys_stat_widgets.processes import ProcessWatch
+from sys_stat_widgets.sensors.processes import Process
+from sys_stat_widgets.sensors.sampler import Sampler
+from sys_stat_widgets.service import SamplerService, Settings, _until_next_second
+from sys_stat_widgets.win32.localtime import local_now
 from tests import fake_pcs
-from winfo import paths
-from winfo.config import Config, Edge, StripConfig, retry
-from winfo.processes import ProcessWatch
-from winfo.sensors.processes import Process
-from winfo.sensors.sampler import Sampler
-from winfo.service import SamplerService, Settings, _until_next_second
-from winfo.win32.localtime import local_now
 
 
 @pytest.fixture
@@ -92,7 +92,7 @@ def test_edits_by_hand_are_applied(qtbot):
     replacement = path.with_name("new.toml")  # how many editors save
     replacement.write_text('gpu = "A"\n', encoding="utf-8")
     with qtbot.waitSignal(settings.changed, timeout=3000):
-        retry(lambda: replacement.replace(path))  # another program can have it open, see below for winfo
+        retry(lambda: replacement.replace(path))  # another program can have it open, see below for sys-stat-widgets
     assert settings.config.gpu == "A"
     path.unlink()
     path.write_text('gpu = "B"\n', encoding="utf-8")
@@ -110,7 +110,7 @@ def test_watching_the_settings_does_not_open_them(qtbot, monkeypatch):
         settings._watch._look()
     seen = []
     settings._watch.changed.connect(lambda: seen.append(1))
-    (paths.config_path().parent / "winfo.log").write_text("something else", encoding="utf-8")
+    (paths.config_path().parent / "sys-stat-widgets.log").write_text("something else", encoding="utf-8")
     settings._watch._look()
     assert seen == []
 
@@ -196,8 +196,8 @@ def test_failed_save_is_tried_again_at_the_end(monkeypatch):
 def test_locked_file_is_read_again_by_one_timer_that_ends(qtbot, monkeypatch):
     path = paths.config_path()
     path.write_text('gpu = "A"', encoding="utf-8")
-    monkeypatch.setattr("winfo.config._RETRY_S", 0)
-    monkeypatch.setattr("winfo.service._RETRY_READING_MS", 30)
+    monkeypatch.setattr("sys_stat_widgets.config._RETRY_S", 0)
+    monkeypatch.setattr("sys_stat_widgets.service._RETRY_READING_MS", 30)
     real, reads = Path.read_bytes, []
 
     def locked(self):

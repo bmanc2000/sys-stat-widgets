@@ -9,8 +9,8 @@ import pytest
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 
-from winfo.config import Design
-from winfo.ui.settings import Tab
+from sys_stat_widgets.config import Design
+from sys_stat_widgets.ui.settings import Tab
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.append(str(ROOT / "scripts"))  # as when the script is run: it imports the script beside it

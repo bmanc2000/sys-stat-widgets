@@ -9,12 +9,12 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
-from winfo.config import Theme
-from winfo.ui import frosted
-from winfo.ui.frosted import Button, CheckBox, CheckList, Choices, ComboBox, FrostedWindow, Page, Slider
-from winfo.win32 import glass as native
-from winfo.win32 import zorder
-from winfo.win32.messages import Event
+from sys_stat_widgets.config import Theme
+from sys_stat_widgets.ui import frosted
+from sys_stat_widgets.ui.frosted import Button, CheckBox, CheckList, Choices, ComboBox, FrostedWindow, Page, Slider
+from sys_stat_widgets.win32 import glass as native
+from sys_stat_widgets.win32 import zorder
+from sys_stat_widgets.win32.messages import Event
 
 if TYPE_CHECKING:
     from PySide6.QtGui import QColor

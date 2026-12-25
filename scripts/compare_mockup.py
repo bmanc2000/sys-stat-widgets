@@ -23,22 +23,22 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
-from winfo.calendars import Outlooks
-from winfo.config import CLAUDE_GADGETS, Design, Edge, GadgetId, StripConfig, Theme
-from winfo.events import CalendarEvent, Column, Events, Kind, State
-from winfo.history import SECONDS as LONG
-from winfo.history import Trace
-from winfo.model import Core, CoreKind, Drive, Gpu, GpuAdapter, History, Memory, Network, Reading, Topology
-from winfo.month import Month
-from winfo.placement import Display, Rect
-from winfo.processes import KEPT, Program, Programs
-from winfo.service import CalendarService
-from winfo.ui.controller import StripController
-from winfo.ui.designs.base import Browsing
-from winfo.ui.flyout import Flyout
-from winfo.ui.graphs import GADGETS as GRAPHS
-from winfo.ui.theme import FLYOUT_OPACITY
-from winfo.view import View
+from sys_stat_widgets.calendars import Outlooks
+from sys_stat_widgets.config import CLAUDE_GADGETS, Design, Edge, GadgetId, StripConfig, Theme
+from sys_stat_widgets.events import CalendarEvent, Column, Events, Kind, State
+from sys_stat_widgets.history import SECONDS as LONG
+from sys_stat_widgets.history import Trace
+from sys_stat_widgets.model import Core, CoreKind, Drive, Gpu, GpuAdapter, History, Memory, Network, Reading, Topology
+from sys_stat_widgets.month import Month
+from sys_stat_widgets.placement import Display, Rect
+from sys_stat_widgets.processes import KEPT, Program, Programs
+from sys_stat_widgets.service import CalendarService
+from sys_stat_widgets.ui.controller import StripController
+from sys_stat_widgets.ui.designs.base import Browsing
+from sys_stat_widgets.ui.flyout import Flyout
+from sys_stat_widgets.ui.graphs import GADGETS as GRAPHS
+from sys_stat_widgets.ui.theme import FLYOUT_OPACITY
+from sys_stat_widgets.view import View
 
 CHROME = Path("C:/Program Files/Google/Chrome/Application/chrome.exe")
 ROOT = Path(__file__).parent.parent

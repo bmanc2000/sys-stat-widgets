@@ -10,8 +10,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from winfo.claude.models import LimitSnapshot, MessageUsage
-from winfo.claude.store import (
+from sys_stat_widgets.claude.models import LimitSnapshot, MessageUsage
+from sys_stat_widgets.claude.store import (
     SCHEMA_VERSION,
     ApiStatus,
     IngestState,
@@ -66,7 +66,7 @@ def test_connect_creates_schema_and_wal(conn):
 
 
 def test_v1_database_migrates_to_latest(tmp_path):
-    from winfo.claude import store
+    from sys_stat_widgets.claude import store
 
     path = tmp_path / "v1.db"
     with closing(sqlite3.connect(path, isolation_level=None)) as raw:
@@ -84,7 +84,7 @@ def test_v1_database_migrates_to_latest(tmp_path):
 
 
 def test_v2_database_migrates_to_v3_keeping_messages(tmp_path):
-    from winfo.claude import store
+    from sys_stat_widgets.claude import store
 
     path = tmp_path / "v2.db"
     with closing(sqlite3.connect(path, isolation_level=None)) as raw:
@@ -105,10 +105,10 @@ def test_v2_database_migrates_to_v3_keeping_messages(tmp_path):
         assert (row["cache_write_1h_tokens"], row["fast"]) == (3, 1)
 
 
-def test_connect_defaults_to_data_dir(winfo_home):
+def test_connect_defaults_to_data_dir(widgets_home):
     with closing(connect()):
         pass
-    assert (winfo_home / "claude.db").is_file()
+    assert (widgets_home / "claude.db").is_file()
 
 
 def test_connect_twice_is_idempotent(tmp_path):
@@ -386,7 +386,7 @@ def test_the_answer_of_the_endpoint_always_counts(conn):
 
 def test_days_begin_where_the_pc_is_now(conn, monkeypatch):
     """Python itself keeps the time zone it found at the start."""
-    from winfo.win32 import localtime
+    from sys_stat_widgets.win32 import localtime
 
     tokyo, to_utc = localtime.find_zone("Asia/Tokyo"), localtime.to_utc
     monkeypatch.setattr(localtime, "to_utc", lambda at, zone=None: to_utc(at, zone or tokyo))

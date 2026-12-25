@@ -6,20 +6,20 @@ import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
 
+from sys_stat_widgets import placement
+from sys_stat_widgets.config import Align, Design, Edge, GadgetId, Layer, StripConfig
+from sys_stat_widgets.groups import design_name, next_design
+from sys_stat_widgets.placement import Display, Rect
+from sys_stat_widgets.service import CalendarService
+from sys_stat_widgets.ui import places as places_module
+from sys_stat_widgets.ui import toolbar
+from sys_stat_widgets.ui.controller import StripController
+from sys_stat_widgets.ui.glass import Backing
+from sys_stat_widgets.ui.places import Places
+from sys_stat_widgets.win32.appbar import AppBars
 from tests.test_appbar import DISPLAYS, PretendWindows
 from tests.test_sliver import make_view
 from tests.test_ui import MAIN, NO_OUTLOOK, SECOND, hover, picture
-from winfo import placement
-from winfo.config import Align, Design, Edge, GadgetId, Layer, StripConfig
-from winfo.groups import design_name, next_design
-from winfo.placement import Display, Rect
-from winfo.service import CalendarService
-from winfo.ui import places as places_module
-from winfo.ui import toolbar
-from winfo.ui.controller import StripController
-from winfo.ui.glass import Backing
-from winfo.ui.places import Places
-from winfo.win32.appbar import AppBars
 
 CPU, MEMORY, NETWORK, CLOCK = GadgetId.CPU, GadgetId.MEMORY, GadgetId.NETWORK, GadgetId.CLOCK
 SPEED = StripConfig(name="Speed", edge=Edge.RIGHT, align=Align.START, order=(CPU, MEMORY))

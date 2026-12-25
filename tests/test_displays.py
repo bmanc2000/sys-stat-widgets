@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 from PySide6.QtCore import QRect
 
-from winfo.ui import displays
-from winfo.win32 import monitors
+from sys_stat_widgets.ui import displays
+from sys_stat_widgets.win32 import monitors
 
 
 def screen(handle, left, serial=""):

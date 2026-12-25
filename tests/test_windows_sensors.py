@@ -4,9 +4,9 @@ import time
 
 import pytest
 
-from winfo.sensors import pdh, topology
-from winfo.sensors.sampler import Sampler
-from winfo.sensors.source import WindowsSource
+from sys_stat_widgets.sensors import pdh, topology
+from sys_stat_widgets.sensors.sampler import Sampler
+from sys_stat_widgets.sensors.source import WindowsSource
 
 
 def test_cores_cover_every_thread_once():

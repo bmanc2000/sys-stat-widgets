@@ -19,17 +19,17 @@ from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
-from winfo.config import Config, Design, GadgetId, StripConfig, Theme
-from winfo.groups import arranged
-from winfo.placement import Display, Rect
-from winfo.sensors.sampler import Sampler
-from winfo.sensors.source import WindowsSource
-from winfo.service import CalendarService, SamplerService
-from winfo.ui.controller import StripController
-from winfo.ui.designs.base import Text, paint
-from winfo.ui.glass import GlassWindow
-from winfo.ui.settings import Facts, SettingsWindow
-from winfo.win32.glass import Shape
+from sys_stat_widgets.config import Config, Design, GadgetId, StripConfig, Theme
+from sys_stat_widgets.groups import arranged
+from sys_stat_widgets.placement import Display, Rect
+from sys_stat_widgets.sensors.sampler import Sampler
+from sys_stat_widgets.sensors.source import WindowsSource
+from sys_stat_widgets.service import CalendarService, SamplerService
+from sys_stat_widgets.ui.controller import StripController
+from sys_stat_widgets.ui.designs.base import Text, paint
+from sys_stat_widgets.ui.glass import GlassWindow
+from sys_stat_widgets.ui.settings import Facts, SettingsWindow
+from sys_stat_widgets.win32.glass import Shape
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -75,12 +75,12 @@ class Backdrop(QWidget):
         font.setPixelSize(20)
         p.setFont(font)
         for y in range(42, self.height(), 60):
-            p.drawText(4, y, "winfo glass check " * 12)
+            p.drawText(4, y, "sys-stat-widgets glass check " * 12)
 
 
 class Panes(GlassWindow):
     def __init__(self, panes: tuple[Shape, ...], scale: float, blur: bool) -> None:
-        super().__init__("winfo glass check")
+        super().__init__("sys-stat-widgets glass check")
         self.set_appearance(Theme.DARK, 0.62, blur)
         self.set_panes(panes, scale)
         self.resize(round(panes[0].width * scale), round((panes[-1].y + panes[-1].height) * scale))

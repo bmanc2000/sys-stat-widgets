@@ -5,9 +5,9 @@ from dataclasses import replace
 import pytest
 from PySide6.QtWidgets import QVBoxLayout
 
-from winfo.config import Config, StripConfig, Theme
-from winfo.ui.frosted import FrostedWindow
-from winfo.ui.performance_page import PerformancePage
+from sys_stat_widgets.config import Config, StripConfig, Theme
+from sys_stat_widgets.ui.frosted import FrostedWindow
+from sys_stat_widgets.ui.performance_page import PerformancePage
 
 
 @pytest.fixture

@@ -6,17 +6,17 @@ from datetime import UTC, datetime
 
 import pytest
 
+from sys_stat_widgets.claude import paths
+from sys_stat_widgets.cli_tools import app as app_module
+from sys_stat_widgets.config import CLAUDE_GADGETS, Config, Design, Edge, StripConfig
+from sys_stat_widgets.placement import Display, Rect
+from sys_stat_widgets.service import Settings
 from tests import fake_pcs
-from winfo.claude import paths
-from winfo.cli_tools import app as app_module
-from winfo.config import CLAUDE_GADGETS, Config, Design, Edge, StripConfig
-from winfo.placement import Display, Rect
-from winfo.service import Settings
 
 
 @pytest.fixture
 def app(qtbot, monkeypatch, claude_dir):
-    monkeypatch.setattr("winfo.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
+    monkeypatch.setattr("sys_stat_widgets.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
     project = claude_dir / "projects" / "example"
     project.mkdir()
     message = {
@@ -73,7 +73,7 @@ def test_a_switch_in_the_strip_changes_settings_strip_and_page(app, qtbot):
 
 
 def test_status_line_is_connected_from_the_page(app, monkeypatch):
-    monkeypatch.setattr("winfo.claude.setup.shutil.which", lambda name: name)
+    monkeypatch.setattr("sys_stat_widgets.claude.setup.shutil.which", lambda name: name)
     app.open_settings()
     page = app.settings_window.claude
     assert not page.connect_button.isHidden()
@@ -107,9 +107,9 @@ def test_refresh_in_any_toolbar(app, monkeypatch):
 
 @pytest.fixture
 def first_start(qtbot, monkeypatch, claude_dir):
-    """winfo on a PC with Claude Code and a display that is too low for three groups at one edge."""
-    monkeypatch.setattr("winfo.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
-    monkeypatch.setattr("winfo.claude_service.ask_anthropic", lambda *_: [])
+    """sys-stat-widgets on a PC with Claude Code and a display that is too low for three groups at one edge."""
+    monkeypatch.setattr("sys_stat_widgets.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
+    monkeypatch.setattr("sys_stat_widgets.claude_service.ask_anthropic", lambda *_: [])
     a = app_module.App(opener=lambda _path: None)
     a.claude._ask = lambda *_: []
     display = Display("main", Rect(0, 0, 1920, 1032), Rect(0, 0, 1920, 1032), True)

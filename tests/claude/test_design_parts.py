@@ -5,14 +5,14 @@ from itertools import pairwise
 
 import pytest
 
+from sys_stat_widgets.claude.models import Split, Usage
+from sys_stat_widgets.claude.view import empty_view
+from sys_stat_widgets.config import ClaudeMeasure
+from sys_stat_widgets.ui.designs import claude_parts as parts
+from sys_stat_widgets.ui.designs.base import Arc, Drawing, Text
+from sys_stat_widgets.ui.theme import text_width
+from sys_stat_widgets.view import UNKNOWN
 from tests.claude.sample import NOW, limit, usage, view
-from winfo.claude.models import Split, Usage
-from winfo.claude.view import empty_view
-from winfo.config import ClaudeMeasure
-from winfo.ui.designs import claude_parts as parts
-from winfo.ui.designs.base import Arc, Drawing, Text
-from winfo.ui.theme import text_width
-from winfo.view import UNKNOWN
 
 pytestmark = pytest.mark.usefixtures("qapp")  # measuring text needs it
 

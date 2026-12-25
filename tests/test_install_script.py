@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from winfo.autostart import SHORTCUT_NAME
+from sys_stat_widgets.autostart import SHORTCUT_NAME
 
 SCRIPT = Path(__file__).parent.parent / "scripts" / "install.ps1"
 TEXT = SCRIPT.read_text(encoding="utf-8")
@@ -23,8 +23,8 @@ PWSH = shutil.which("pwsh")
 SHELLS = [POWERSHELL, pytest.param(PWSH, marks=pytest.mark.skipif(not PWSH, reason="no PowerShell 7"))]
 NAME = "Łukasz Иван José"
 VERSION = "9.8.7"
-WHEEL_NAME = f"winfo-{VERSION}-py3-none-any.whl"
-RELEASE = f"https://github.com/bmanc2000/winfo/releases/download/v{VERSION}/{WHEEL_NAME}"
+WHEEL_NAME = f"sys_stat_widgets-{VERSION}-py3-none-any.whl"
+RELEASE = f"https://github.com/bmanc2000/sys-stat-widgets/releases/download/v{VERSION}/{WHEEL_NAME}"
 
 # Defines the script's functions without running the rest of it.
 LOAD = f"""
@@ -63,12 +63,10 @@ def test_it_agrees_with_the_app():
     assert "'--make-shortcut'" in TEXT
     code = [line.split("#")[0] for line in TEXT.splitlines()]
     assert not any("$ErrorActionPreference" in line for line in code)
-    (login,) = (line for line in code if "New-WinfoShortcut $Startup" in line)
+    (login,) = (line for line in code if "New-AppShortcut $Startup" in line)
     assert login.strip().startswith("if ($StartAtLogin ")
-    # Everything is fetched and tried before the running winfo is closed.
-    assert (
-        TEXT.index("tool run --isolated") < TEXT.index("\n        Close-Winfo\n") < TEXT.index("tool install --force")
-    )
+    # Everything is fetched and tried before the running sys-stat-widgets is closed.
+    assert TEXT.index("tool run --isolated") < TEXT.index("\n        Close-App\n") < TEXT.index("tool install --force")
 
 
 @pytest.mark.parametrize("page", [437, 850])
@@ -104,11 +102,11 @@ def test_a_folder_that_can_not_be_right(tmp_path, folder, usable):
 
 
 @pytest.mark.parametrize(("session", "found"), [("$mine", ["7"]), ("($mine + 1)", [])])
-def test_a_winfo_that_hides_its_path(tmp_path, session, found):
+def test_an_app_that_hides_its_path(tmp_path, session, found):
     body = f"""
     $mine = [Diagnostics.Process]::GetCurrentProcess().SessionId
     function Get-Process {{ [pscustomobject]@{{ Id = 7; Path = $null; SessionId = {session} }} }}
-    $result = @(Get-UnknownWinfo | ForEach-Object Id)
+    $result = @(Get-UnknownApp | ForEach-Object Id)
     """
     assert powershell(tmp_path, body) == found
 
@@ -153,21 +151,21 @@ def run_copy(tmp_path, *arguments, path, version=None):
 
 
 def stand_in_for_uv(tmp_path, fails="nothing", installs=None):
-    """A uv that writes down how it was called, and whether Claude Code could start winfo's status line meanwhile.
+    """A uv that writes down how it was called, and whether Claude Code could start the app's status line meanwhile.
 
     ``installs``: a program that "tool install" puts in place.
     """
     install = []
     if installs:
-        scripts = "%~dp0tools\\winfo\\Scripts"
+        scripts = "%~dp0tools\\sys-stat-widgets\\Scripts"
         install = [
             f'if "%2"=="install" mkdir "{scripts}" 2>nul',
-            f'if "%2"=="install" copy /y "{installs}" "{scripts}\\winfo.exe" >nul',
+            f'if "%2"=="install" copy /y "{installs}" "{scripts}\\sys-stat-widgets.exe" >nul',
         ]
     lines = (
         "@echo off",
         'echo %*>>"%~dp0calls.txt"',
-        'if exist "%~dp0bin\\winfo-statusline.exe" echo status line can start>>"%~dp0calls.txt"',
+        'if exist "%~dp0bin\\sys-stat-widgets-statusline.exe" echo status line can start>>"%~dp0calls.txt"',
         'if "%1"=="--version" (echo uv 9.9.0& exit /b 0)',
         'if "%1 %2 %3"=="tool dir --bin" (echo %~dp0bin& exit /b 0)',
         'if "%1 %2"=="tool dir" (echo %~dp0tools& exit /b 0)',
@@ -184,7 +182,7 @@ def calls(tmp_path):
 
 @pytest.fixture(scope="module")
 def program(tmp_path_factory):
-    """A program without a window that does nothing and succeeds, to stand in for the installed winfo."""
+    """A program without a window that does nothing and succeeds, to stand in for the installed sys-stat-widgets."""
     return compiled(tmp_path_factory, "return 0;")
 
 
@@ -213,9 +211,9 @@ def compiled(tmp_path_factory, code):
 )
 def test_a_status_line_that_runs(tmp_path, program, slow_program, seconds, fails, arguments, stays):
     stand_in_for_uv(tmp_path, fails, installs=program)
-    (tmp_path / "winfo-9-py3-none-any.whl").touch()
+    (tmp_path / "sys_stat_widgets-9-py3-none-any.whl").touch()
     (tmp_path / "bin").mkdir()
-    line = tmp_path / "bin" / "winfo-statusline.exe"
+    line = tmp_path / "bin" / "sys-stat-widgets-statusline.exe"
     shutil.copy(slow_program, line)
     running = subprocess.Popen([line, str(seconds)])
     try:
@@ -245,40 +243,40 @@ def test_uninstall_without_uv_removes_the_shortcuts(tmp_path):
 @pytest.mark.parametrize(("fails", "message"), [("run", "Nothing was changed"), ("install", "Installing failed")])
 def test_an_update_that_fails(tmp_path, fails, message):
     stand_in_for_uv(tmp_path, fails)
-    wheel = tmp_path / "winfo-9-py3-none-any.whl"
+    wheel = tmp_path / "sys_stat_widgets-9-py3-none-any.whl"
     wheel.touch()
     code, said = run_copy(tmp_path, "-Wheel", str(wheel), "-NoStart", path=[str(tmp_path)])
     assert code == 1
     assert message in said
     assert ("tool install" in calls(tmp_path)) == (fails == "install")
-    assert ("winfo is not installed now" in said) == (fails == "install")
+    assert ("sys-stat-widgets is not installed now" in said) == (fails == "install")
     if fails == "install":
         again = f'powershell -ExecutionPolicy Bypass -File "{tmp_path / "install.ps1"}" -Wheel "{wheel}" -NoStart'
         assert again in said.replace("\n", "")
 
 
-def test_a_failed_update_that_leaves_winfo_there(tmp_path, program):
+def test_a_failed_update_that_leaves_the_app_there(tmp_path, program):
     stand_in_for_uv(tmp_path, "install", installs=program)
-    (tmp_path / "tools" / "winfo" / "Scripts").mkdir(parents=True)
-    shutil.copy(program, tmp_path / "tools" / "winfo" / "Scripts" / "winfo.exe")
-    (tmp_path / "winfo-9-py3-none-any.whl").touch()
+    (tmp_path / "tools" / "sys-stat-widgets" / "Scripts").mkdir(parents=True)
+    shutil.copy(program, tmp_path / "tools" / "sys-stat-widgets" / "Scripts" / "sys-stat-widgets.exe")
+    (tmp_path / "sys_stat_widgets-9-py3-none-any.whl").touch()
     code, said = run_copy(tmp_path, "-NoStart", path=[str(tmp_path)])
     assert code == 1
     assert "To try again, run:" in said
     assert "not installed now" not in said
 
 
-@pytest.mark.parametrize("result", [0, 1, None])  # done, failed, and an older winfo without the command
+@pytest.mark.parametrize("result", [0, 1, None])  # done, failed, and an older sys-stat-widgets without the command
 def test_uninstalling_takes_the_status_line_out(tmp_path, tmp_path_factory, result):
     stand_in_for_uv(tmp_path)
     (tmp_path / "bin").mkdir()
     told = tmp_path / "told.txt"
     if result is not None:
         code = f'System.IO.File.WriteAllText(@"{told}", a[0]); return {result};'
-        shutil.copy(compiled(tmp_path_factory, code), tmp_path / "bin" / "winfo-claude-setup.exe")
+        shutil.copy(compiled(tmp_path_factory, code), tmp_path / "bin" / "sys-stat-widgets-claude-setup.exe")
     code, said = run_copy(tmp_path, "-Uninstall", path=[str(tmp_path)])
     assert code == 0, said
-    assert "tool uninstall winfo" in calls(tmp_path)
+    assert "tool uninstall sys-stat-widgets" in calls(tmp_path)
     assert (told.read_text() if told.exists() else None) == (None if result is None else "--remove")
     assert ("still has the status line" in said) == (result == 1)
 
@@ -286,9 +284,13 @@ def test_uninstalling_takes_the_status_line_out(tmp_path, tmp_path_factory, resu
 @pytest.mark.parametrize(
     ("version", "beside", "taken"),
     [
-        (None, ["winfo-9-py3-none-any.whl"], "winfo-9-py3-none-any.whl"),  # the source folder's script
-        (VERSION, [WHEEL_NAME, "winfo-99-py3-none-any.whl"], WHEEL_NAME),  # a release's: its own wheel
-        (VERSION, ["winfo-99-py3-none-any.whl"], RELEASE),  # downloaded next to an old wheel
+        (
+            None,
+            ["sys_stat_widgets-9-py3-none-any.whl"],
+            "sys_stat_widgets-9-py3-none-any.whl",
+        ),  # the source folder's script
+        (VERSION, [WHEEL_NAME, "sys_stat_widgets-99-py3-none-any.whl"], WHEEL_NAME),  # a release's: its own wheel
+        (VERSION, ["sys_stat_widgets-99-py3-none-any.whl"], RELEASE),  # downloaded next to an old wheel
     ],
 )
 def test_which_wheel_a_script_file_installs(tmp_path, program, version, beside, taken):
@@ -319,7 +321,7 @@ def test_a_script_without_a_version_from_the_web(tmp_path):
     harness = tmp_path / "harness.ps1"
     harness.write_text(f"Get-Content -Raw '{copy}' | Invoke-Expression\n'still here'\n", encoding="utf-8-sig")
     _, said = run(tmp_path, harness, path=[str(tmp_path)])
-    assert "No winfo wheel found" in said
+    assert "No sys-stat-widgets wheel found" in said
     assert "tool install" not in (calls(tmp_path) if (tmp_path / "calls.txt").exists() else "")
 
 
@@ -371,7 +373,52 @@ def test_from_the_web(tmp_path, program, web, shell, fails, install):
         assert "Start at login" not in said  # asked for with -StartAtLogin
         assert "caught:" not in said
     else:
-        assert "caught: The winfo installer stopped" in said
+        assert "caught: The sys-stat-widgets installer stopped" in said
+
+
+def winfo_installed(tmp_path, program):
+    """What an installed winfo, the app's former name, leaves on a PC. The stand-in for uv does not remove any of it."""
+    scripts = tmp_path / "tools" / "winfo" / "Scripts"
+    scripts.mkdir(parents=True)
+    shutil.copy(program, scripts / "winfo.exe")
+    for name in ("Programs", "Startup"):
+        (tmp_path / name).mkdir(exist_ok=True)
+        (tmp_path / name / "winfo.lnk").touch()
+
+
+def test_winfo_is_replaced(tmp_path, tmp_path_factory, program):
+    stand_in_for_uv(tmp_path, installs=program)
+    winfo_installed(tmp_path, program)
+    (tmp_path / "bin").mkdir()
+    told = tmp_path / "told.txt"
+    code = f'System.IO.File.WriteAllText(@"{told}", a[0]); return 0;'
+    shutil.copy(compiled(tmp_path_factory, code), tmp_path / "bin" / "sys-stat-widgets-claude-setup.exe")
+    code, said = run_copy(tmp_path, "-NoStart", path=[str(tmp_path)], version=VERSION)
+    assert code == 0, said
+    called = calls(tmp_path)
+    assert called.index("tool install") < called.index("tool uninstall winfo")
+    assert told.read_text() == "--replace-winfo"
+    assert not list(tmp_path.glob("*/winfo.lnk"))
+    assert "Start at login" not in said  # it was on for winfo, so it is on now
+
+
+def test_winfo_stays_if_installing_fails(tmp_path, program):
+    stand_in_for_uv(tmp_path, "install")
+    winfo_installed(tmp_path, program)
+    code, said = run_copy(tmp_path, "-NoStart", path=[str(tmp_path)], version=VERSION)
+    assert code == 1, said
+    assert "tool uninstall" not in calls(tmp_path)
+    assert len(list(tmp_path.glob("*/winfo.lnk"))) == 2
+
+
+def test_uninstalling_where_there_is_only_winfo(tmp_path, program):
+    stand_in_for_uv(tmp_path)
+    winfo_installed(tmp_path, program)
+    code, said = run_copy(tmp_path, "-Uninstall", path=[str(tmp_path)])
+    assert code == 0, said
+    assert "tool uninstall winfo" in calls(tmp_path)
+    assert "tool uninstall sys-stat-widgets" not in calls(tmp_path)
+    assert not list(tmp_path.glob("*/winfo.lnk"))
 
 
 def test_an_option_that_is_not_one(tmp_path):

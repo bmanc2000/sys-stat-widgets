@@ -2,8 +2,8 @@
 
 import pytest
 
-from winfo.claude.models import Split
-from winfo.claude.pricing import Price, quote
+from sys_stat_widgets.claude.models import Split
+from sys_stat_widgets.claude.pricing import Price, quote
 
 OPUS = Price(4, 20, 5, 8, 0.20)
 OPUS_4 = Price(15, 75, 18.75, 30, 1.50)

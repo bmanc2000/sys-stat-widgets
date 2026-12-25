@@ -11,12 +11,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from winfo.claude import ingest, limits_api, paths, store
-from winfo.claude.models import LimitSnapshot
-from winfo.claude.setup import Line
-from winfo.claude.view import REFRESH_FAILED_TEXT
-from winfo.claude_service import ASK, LOOK, ClaudeService
-from winfo.config import ClaudeMeasure, Config
+from sys_stat_widgets.claude import ingest, limits_api, paths, store
+from sys_stat_widgets.claude.models import LimitSnapshot
+from sys_stat_widgets.claude.setup import Line
+from sys_stat_widgets.claude.view import REFRESH_FAILED_TEXT
+from sys_stat_widgets.claude_service import ASK, LOOK, ClaudeService
+from sys_stat_widgets.config import ClaudeMeasure, Config
 
 NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
 CORE = ("five_hour", "seven_day")
@@ -235,7 +235,7 @@ def test_limits_per_model_keep_the_backup_going_while_it_has_them(make, run, ret
     seed_model_row()
     service = make()
     if returned is not None:
-        from winfo.claude.view import LastPoll
+        from sys_stat_widgets.claude.view import LastPoll
 
         service._last_poll = LastPoll(NOW - timedelta(hours=1), frozenset(returned))
     run(service)
@@ -303,7 +303,7 @@ def test_failed_job_does_not_stop_later_jobs(make, run, caplog):
 
 
 def test_three_failed_looks_in_a_row_are_shown(make, run, monkeypatch):
-    import winfo.claude_service as module
+    import sys_stat_widgets.claude_service as module
 
     real = module.build_view
     service = make(NO_BACKUP, read_logs=lambda *_: None)
@@ -375,14 +375,14 @@ def test_turning_the_backup_on_asks(qtbot, make, run):
 
 
 def test_status_line_is_changed_only_as_asked(make, claude_dir, monkeypatch):
-    monkeypatch.setattr("winfo.claude.setup.shutil.which", lambda name: None)
+    monkeypatch.setattr("sys_stat_widgets.claude.setup.shutil.which", lambda name: None)
     settings = claude_dir / "settings.json"
     service = make()
     told = []
     service.status_changed.connect(lambda: told.append(service.status()))
     service.connect_line()
     assert "does not find" in told[-1].problem
-    monkeypatch.setattr("winfo.claude.setup.shutil.which", lambda name: name)
+    monkeypatch.setattr("sys_stat_widgets.claude.setup.shutil.which", lambda name: name)
     service.connect_line()
     assert (told[-1].line, told[-1].problem) == (Line.OURS, "")
     assert "statusLine" in json.loads(settings.read_text(encoding="utf-8"))

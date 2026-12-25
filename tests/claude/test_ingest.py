@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from winfo.claude import ingest
-from winfo.claude.ingest import ingest_all, ingest_file, load_backfill, parse_line
-from winfo.claude.paths import long_path
-from winfo.claude.store import get_ingest_state, usage_by_day
+from sys_stat_widgets.claude import ingest
+from sys_stat_widgets.claude.ingest import ingest_all, ingest_file, load_backfill, parse_line
+from sys_stat_widgets.claude.paths import long_path
+from sys_stat_widgets.claude.store import get_ingest_state, usage_by_day
 
 FIX = Path(__file__).parents[1] / "fixtures" / "claude"
 D = date(2026, 12, 14)

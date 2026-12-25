@@ -3,14 +3,14 @@
 import pytest
 from PySide6.QtCore import QPoint, QPointF
 
+from sys_stat_widgets.config import Align, Design, Edge, Layer
+from sys_stat_widgets.placement import Display, Rect
+from sys_stat_widgets.ui import toolbar
+from sys_stat_widgets.ui.glass import Backing
+from sys_stat_widgets.win32 import appbar
+from sys_stat_widgets.win32.appbar import EDGES, AppBar, AppBars, Area, Note
+from sys_stat_widgets.win32.messages import APP_BAR
 from tests.test_ui import MAIN, Desk, picture, room_for
-from winfo.config import Align, Design, Edge, Layer
-from winfo.placement import Display, Rect
-from winfo.ui import toolbar
-from winfo.ui.glass import Backing
-from winfo.win32 import appbar
-from winfo.win32.appbar import EDGES, AppBar, AppBars, Area, Note
-from winfo.win32.messages import APP_BAR
 
 MAIN_MIDDLE, SECOND_LEFT = QPoint(800, 400), QPoint(1610, 300)
 DISPLAYS = (Area(0, 0, 1600, 900), Area(1600, 0, 2800, 800))
@@ -230,8 +230,8 @@ def test_unreadable_note(windows, note, caplog):
 def desk(qtbot, windows, note, monkeypatch):
     monkeypatch.setattr(Backing, "handle", lambda _self: 5)
     monkeypatch.setattr(Backing, "follow", lambda _self: None)
-    monkeypatch.setattr("winfo.ui.glass.messages.watch_session", lambda *_a, **_k: None)
-    monkeypatch.setattr("winfo.ui.glass.native.window_rect", lambda _hwnd: None)
+    monkeypatch.setattr("sys_stat_widgets.ui.glass.messages.watch_session", lambda *_a, **_k: None)
+    monkeypatch.setattr("sys_stat_widgets.ui.glass.native.window_rect", lambda _hwnd: None)
     d = Desk(AppBars(note, windows))
     yield d
     d.controller.close()

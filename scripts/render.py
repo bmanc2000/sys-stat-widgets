@@ -24,23 +24,23 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
-from winfo.calendars import GoogleStatus, Link, LinkState, LinkStatus, Outlooks
-from winfo.claude.models import DayUsage, Split, Usage
-from winfo.claude.setup import ClaudeStatus, Line
-from winfo.claude.view import ClaudeView, LimitRow, format_reset, window_label
-from winfo.config import CLAUDE_GADGETS, Align, Config, Design, Edge, GadgetId, StripConfig, Theme
-from winfo.google import Calendar
-from winfo.groups import PERFORMANCE, TIME
-from winfo.placement import Display, Rect
-from winfo.ui.controller import StripController
-from winfo.ui.places import Places
-from winfo.ui.settings import Facts, SettingsWindow, Tab
-from winfo.ui.strip import Strip
+from sys_stat_widgets.calendars import GoogleStatus, Link, LinkState, LinkStatus, Outlooks
+from sys_stat_widgets.claude.models import DayUsage, Split, Usage
+from sys_stat_widgets.claude.setup import ClaudeStatus, Line
+from sys_stat_widgets.claude.view import ClaudeView, LimitRow, format_reset, window_label
+from sys_stat_widgets.config import CLAUDE_GADGETS, Align, Config, Design, Edge, GadgetId, StripConfig, Theme
+from sys_stat_widgets.google import Calendar
+from sys_stat_widgets.groups import PERFORMANCE, TIME
+from sys_stat_widgets.placement import Display, Rect
+from sys_stat_widgets.ui.controller import StripController
+from sys_stat_widgets.ui.places import Places
+from sys_stat_widgets.ui.settings import Facts, SettingsWindow, Tab
+from sys_stat_widgets.ui.strip import Strip
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from winfo.view import View
+    from sys_stat_widgets.view import View
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "docs" / "images"
@@ -50,7 +50,7 @@ MARGIN = 24
 _GAP = 16  # between strips that are side by side
 _AREA = Rect(0, 0, 1600, 1200)
 _DISPLAY = Display("sample", _AREA, _AREA, primary=True, name="Display 1")
-# One for each part of winfo, each in another design.
+# One for each part of sys-stat-widgets, each in another design.
 GROUPS = (
     StripConfig(name="Performance", design=Design.WIDE, edge=Edge.LEFT, align=Align.START, order=PERFORMANCE),
     StripConfig(name="Time", design=Design.DIALS, edge=Edge.RIGHT, align=Align.START, order=TIME),

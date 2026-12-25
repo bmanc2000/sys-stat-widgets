@@ -5,13 +5,13 @@ from datetime import datetime
 
 import pytest
 
+from sys_stat_widgets.config import USUAL_GADGETS, GadgetId
+from sys_stat_widgets.model import Core, CoreKind, Drive, Gpu, History, Memory, Network, Reading, Topology
+from sys_stat_widgets.ui.designs.base import Box, Circle, Line, Path, Text
+from sys_stat_widgets.ui.designs.sliver import Sliver
+from sys_stat_widgets.view import UNKNOWN, View
 from tests import fake_pcs
 from tests.fake_pcs import GB
-from winfo.config import USUAL_GADGETS, GadgetId
-from winfo.model import Core, CoreKind, Drive, Gpu, History, Memory, Network, Reading, Topology
-from winfo.ui.designs.base import Box, Circle, Line, Path, Text
-from winfo.ui.designs.sliver import Sliver
-from winfo.view import UNKNOWN, View
 
 NOW = datetime(2026, 12, 24, 15, 7, 36)  # noqa: DTZ001
 SLIVER = Sliver()

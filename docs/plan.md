@@ -1,4 +1,4 @@
-# winfo: implementation plan
+# sys-stat-widgets: implementation plan
 
 Status: approved 2026-12-24. Read [spec.md](spec.md) and [architecture.md](architecture.md) first.
 
@@ -83,7 +83,7 @@ Look: the updated mockup. Work happens in a worktree on `feature/corners-and-pop
     wait 30 minutes after a failure; "updated" now uses the strip's clock; the setup steps are in the package
 - [ ] 35. Events with the new Outlook: waits for the user (a Microsoft sign-in can need a company's approval)
 
-## Milestone 7: winfo 1.0.0
+## Milestone 7: sys-stat-widgets 1.0.0
 
 Asked for by the user on 2026-12-24. Look: [groups.html](../mockups/groups.html) (groups, Wide, settings). Work happens on
 `build/1.0`, with a worktree and branch for each part. The reference for Claude is the user's own repository
@@ -102,9 +102,9 @@ bmanc2000/claude-usage (MIT), cloned to the git-ignored `build/ref/claude-usage`
   - Differs: lying flat, lists are beside the rest; the CPU and memory pop-ups of the other designs list processes too
 - [x] 42. **Outlook calendar link** (`v1/link`): events from a published calendar, with the HTTPS (HTML) or the ICS link
   - Differs: while a link is set, classic Outlook is not read. Not tried with a real published calendar
-- [x] 43. **Release** (`v1/release`): bump-my-version and `hatch_dynamic_version.py` as in claude-usage, release workflow, one-line
+- [x] 43. **Release** (`v1/release`): bump-my-version and `manage_versions.py` as in claude-usage, release workflow, one-line
   installer, licence, release notes
-  - Differs: the installer also keeps Claude Code from starting winfo's status line while uv works. No release was made yet
+  - Differs: the installer also keeps Claude Code from starting sys-stat-widgets' status line while uv works. No release was made yet
 - [x] 44. Pictures in the docs on a plain background, as in claude-usage
   - Differs: also one of three groups in different designs, which opens the README, and one of every settings page
 - [x] Review 7 (two reviews; all findings real and fixed, each with a test, except one that was declined)
@@ -114,7 +114,7 @@ bmanc2000/claude-usage (MIT), cloned to the git-ignored `build/ref/claude-usage`
   - Calendar link: the full time limit after connecting, a hard end for the whole request, a budget for repeating events, and
     5000 events in 0.02 s instead of 0.6 s
   - Groups that were deleted kept 6 windows each
-  - Installer: a failed update that leaves no winfo says so; uninstalling takes the status line out
+  - Installer: a failed update that leaves no sys-stat-widgets says so; uninstalling takes the status line out
   - Settings of 0.1.0 get the usual gadgets that they don't mention
   - Release: go-task is pinned, the write token goes only to the steps that need it; Python 3.14 everywhere (CI had taken 3.15)
   - Two tests that failed now and then showed real faults: Qt's file watcher kept `config.toml` open, so saving it could be
@@ -138,8 +138,8 @@ On hold: the Google Calendar setup steps. The user and the orchestrator go throu
   the user's groups; only a file of 0.1.0 gets the usual ones. Claude gadgets are offered only when Claude Code's folder exists.
 - **Settings of the whole app** (`Config`): Claude: `claude_measure` (cost, tokens), `claude_days` (7, 30, 90), `claude_warn`,
   `claude_critical`, `claude_backup_source`. Processes: `top_processes` (0, 5, 10), `pinned_processes` (names, at most 5).
-- **Claude data:** if `%LOCALAPPDATA%\claude-usage\usage.db` exists, and winfo has no `claude.db` yet, winfo uses it where it is, so history and the status line go
-  on working beside claude-usage. Otherwise winfo keeps `claude.db` in its own folder. The schema stays version 3.
+- **Claude data:** if `%LOCALAPPDATA%\claude-usage\usage.db` exists, and sys-stat-widgets has no `claude.db` yet, sys-stat-widgets uses it where it is, so history and the status line go
+  on working beside claude-usage. Otherwise sys-stat-widgets keeps `claude.db` in its own folder. The schema stays version 3.
 - **Secrets** (the calendar link, Google, Claude's token) never appear in config.toml, logs, errors or pictures. The link is kept
   like `google.dat`, encrypted for the Windows user, in `calendar-link.dat`.
 - **Settings pages:** *Groups* makes the window and its pages. The other parts deliver their card or page as a widget of its

@@ -5,12 +5,12 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QImage
 
-from winfo.config import Theme
-from winfo.ui import glass as ui_glass
-from winfo.ui.glass import GlassWindow
-from winfo.win32 import glass, messages, zorder
-from winfo.win32.glass import Shape
-from winfo.win32.messages import Event
+from sys_stat_widgets.config import Theme
+from sys_stat_widgets.ui import glass as ui_glass
+from sys_stat_widgets.ui.glass import GlassWindow
+from sys_stat_widgets.win32 import glass, messages, zorder
+from sys_stat_widgets.win32.glass import Shape
+from sys_stat_widgets.win32.messages import Event
 
 SWP_NOZORDER = 4
 

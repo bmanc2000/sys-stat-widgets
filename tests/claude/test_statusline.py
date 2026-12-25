@@ -13,11 +13,11 @@ from pathlib import Path
 
 import pytest
 
-from winfo import paths as app_paths
-from winfo.claude import paths
-from winfo.claude.statusline import format_line, parse_rate_limits, run
-from winfo.claude.store import connect, latest_limits
-from winfo.cli_tools import statusline as cli
+from sys_stat_widgets import paths as app_paths
+from sys_stat_widgets.claude import paths
+from sys_stat_widgets.claude.statusline import format_line, parse_rate_limits, run
+from sys_stat_widgets.claude.store import connect, latest_limits
+from sys_stat_widgets.cli_tools import statusline as cli
 
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "claude"
@@ -25,7 +25,7 @@ FULL_LINE = "Opus 5.5 ███░░░░░░░ 34% · 5h 23%"
 
 
 @pytest.fixture(autouse=True)
-def isolated(winfo_home):
+def isolated(widgets_home):
     """Keep every test off the real profile and drop the log handlers it added."""
     root = logging.getLogger()
     before, level = list(root.handlers), root.level
@@ -165,11 +165,11 @@ def test_run_prints_when_db_locked(tmp_path, full, out, caplog):
 
 
 def cli_run(args, home, stdin=b""):
-    env = {**os.environ, "WINFO_HOME": str(home)}
+    env = {**os.environ, "SYS_STAT_WIDGETS_HOME": str(home)}
     return subprocess.run([sys.executable, *args], input=stdin, env=env, capture_output=True, timeout=30)
 
 
-def test_cli_end_to_end_under_300ms(winfo_home, full):
+def test_cli_end_to_end_under_300ms(widgets_home, full):
     connect(paths.db_path()).close()
     for window in full["rate_limits"].values():
         window["resets_at"] = time.time() + 3600  # the command goes by the real clock
@@ -177,7 +177,7 @@ def test_cli_end_to_end_under_300ms(winfo_home, full):
     times = []
     for _ in range(5):
         start = time.perf_counter()
-        result = cli_run(["-m", "winfo.cli_tools.statusline"], winfo_home, stdin)
+        result = cli_run(["-m", "sys_stat_widgets.cli_tools.statusline"], widgets_home, stdin)
         times.append(time.perf_counter() - start)
         assert result.returncode == 0, result.stderr
         assert result.stdout.decode("utf-8").splitlines() == [FULL_LINE]
@@ -190,15 +190,15 @@ def test_cli_end_to_end_under_300ms(winfo_home, full):
 @pytest.mark.parametrize(
     "stdin", [b"", b"\xff\xfe garbage", b"\xef\xbb\xbf{}", b'{"model":{"display_name":"\\ud800"}}']
 )
-def test_cli_exits_zero_on_bad_bytes(winfo_home, stdin):
-    result = cli_run(["-m", "winfo.cli_tools.statusline"], winfo_home, stdin)
+def test_cli_exits_zero_on_bad_bytes(widgets_home, stdin):
+    result = cli_run(["-m", "sys_stat_widgets.cli_tools.statusline"], widgets_home, stdin)
     assert result.returncode == 0, result.stderr
     assert result.stdout.decode("utf-8").strip().endswith("0%")
 
 
-def test_cli_reads_input_with_byte_order_mark(winfo_home, full):
+def test_cli_reads_input_with_byte_order_mark(widgets_home, full):
     stdin = b"\xef\xbb\xbf" + json.dumps(full).encode()
-    result = cli_run(["-m", "winfo.cli_tools.statusline"], winfo_home, stdin)
+    result = cli_run(["-m", "sys_stat_widgets.cli_tools.statusline"], widgets_home, stdin)
     assert result.stdout.decode("utf-8").strip() == FULL_LINE
 
 
@@ -218,9 +218,12 @@ def test_main_prints_and_exits_zero_on_unexpected_error(monkeypatch, capsys):
     assert capsys.readouterr().out == "Claude ░░░░░░░░░░ 0%\n"
 
 
-def test_statusline_imports_no_qt(winfo_home):
-    code = "import sys, winfo.cli_tools.statusline; print('PySide6' in sys.modules or 'winfo.win32' in sys.modules)"
-    result = cli_run(["-c", code], winfo_home)
+def test_statusline_imports_no_qt(widgets_home):
+    code = (
+        "import sys, sys_stat_widgets.cli_tools.statusline; "
+        "print('PySide6' in sys.modules or 'sys_stat_widgets.win32' in sys.modules)"
+    )
+    result = cli_run(["-c", code], widgets_home)
     assert result.stdout.decode().strip() == "False", result.stderr
 
 
