@@ -177,6 +177,36 @@ def test_space_left_by_a_crash_is_given_back_at_the_next_start(bar, windows, not
     assert windows.sent == []
 
 
+def test_space_that_could_not_be_given_back_is_not_forgotten(bar, windows, note, monkeypatch):
+    bar.reserve(5, Edge.RIGHT, 0, 0, 64)
+    send = windows.send
+
+    def fail(message, data):
+        if message == appbar.REMOVE:
+            raise OSError("no Explorer")
+        return send(message, data)
+
+    monkeypatch.setattr(windows, "send", fail)
+    bar.reserve(6, Edge.LEFT, 0, 0, 64)  # Qt made a new window
+    assert note.read_text().split() == ["5", "6"]
+    monkeypatch.setattr(windows, "send", send)
+    windows.windows.clear()
+    AppBar(note, windows).recover()
+    assert windows.bars == {}
+    assert not note.exists()
+
+
+def test_giving_space_back_is_tried_again(bar, windows, note, monkeypatch):
+    bar.reserve(5, Edge.RIGHT, 0, 0, 64)
+    with monkeypatch.context() as m:
+        m.setattr(windows, "send", lambda *_: (_ for _ in ()).throw(OSError("no Explorer")))
+        bar.release()
+    assert note.exists()
+    bar.release()
+    assert windows.bars == {}
+    assert not note.exists()
+
+
 def test_note_of_a_window_that_exists_is_not_trusted(windows, note):
     note.write_text("6")  # Windows gave the number to another program's window
     windows.bars[6] = Edge.LEFT, Area(0, 0, 100, 860)

@@ -437,3 +437,13 @@ def test_closing_ends_the_watch_for_good(qtbot, layers, monkeypatch):
     assert watched == [True, False, 9]
     w.show()
     assert watched == [True, False, 9, True]
+
+
+def test_a_new_glass_starts_at_full_opacity(monkeypatch):
+    g = glass.Glass()
+    g._nudged = True
+    monkeypatch.setattr(glass, "available", lambda: True)
+    monkeypatch.setattr(glass, "_shared", lambda: None)
+    monkeypatch.setattr(glass, "_create_window", lambda: 0)
+    g.create()
+    assert not g._nudged
