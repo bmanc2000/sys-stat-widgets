@@ -39,6 +39,7 @@ _SHOW, _QUIT = b"show", b"quit"
 _CONNECT_MS = 500
 _NOTIFY_WAIT_S = 3.0  # how long a later launch keeps trying while the first is still starting
 _RETRY_S = 0.1
+_CLAUDE_FIRST_S = 10  # how long new groups wait at most for Claude's numbers, which decide how high they are
 _COVERED_MS = 1000  # how often to look whether a full-screen app is still there
 LOCK_NAME = "winfo.lock"
 QUIT_OPTION = "--quit"  # ends a running winfo in an orderly way; used by the install script
@@ -225,6 +226,7 @@ class App(QObject):
         self.settings_window: SettingsWindow | None = None  # made when it is first opened
         self.tray = Tray(self._visible_to_user, self._on_top, autostart.is_enabled, groups=self._groups_for_tray)
         self._just_made: tuple[StripConfig, ...] = ()  # groups that may not fit one below another
+        self._waits_until: float | None = None  # for Claude, before that is found out
 
         self.settings.changed.connect(self._apply)
         self.service.updated.connect(self._show_view)
@@ -257,8 +259,7 @@ class App(QObject):
         before = [c.config for c in self.controllers]
         found = groups.match(before, strips)
         for number in set(range(len(before))) - set(found):
-            self.controllers[number].close()
-            self.controllers[number].deleteLater()
+            self.controllers[number].discard()
         self.controllers = [self._new_controller() if n is None else self.controllers[n] for n in found]
         for number, controller in enumerate(self.controllers):
             controller.set_group(number, groups.label(strips, number))
@@ -290,7 +291,7 @@ class App(QObject):
         self._spread_groups()
 
     def _make_groups(self, strips: tuple[StripConfig, ...]) -> None:
-        self._just_made = strips
+        self._just_made, self._waits_until = strips, None
         self.settings.save(replace(self.settings.config, strips=strips))
         if not self.controllers:
             self._apply(self.settings.config)
@@ -301,8 +302,12 @@ class App(QObject):
         strips = [c.strip for c in self.controllers]
         if not self._just_made or not self._view:
             return
-        if self._view.claude is None and self.claude.running:
-            return  # how high its gadgets are is known in a moment
+        if self._view.claude is None and self.claude.available and any(c.shows_claude for c in self.controllers):
+            # How high its gadgets are is known in a moment. This is called again with every view.
+            if self._waits_until is None:
+                self._waits_until = time.monotonic() + _CLAUDE_FIRST_S
+            if time.monotonic() < self._waits_until:
+                return
         untouched, self._just_made = self._just_made == self.settings.config.strips, ()
         if untouched and self.places.tight(strips):
             log.info("The groups do not fit one below another")

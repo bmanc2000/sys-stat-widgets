@@ -1,10 +1,13 @@
+import gc
 import subprocess
 import sys
 import uuid
+import weakref
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QSystemTrayIcon
 
 from tests import fake_pcs
@@ -15,6 +18,7 @@ from winfo.config import Config, ConfigFile, Design, Edge, GadgetId, Layer, Stri
 from winfo.groups import next_design
 from winfo.placement import Display, Rect
 from winfo.service import Settings
+from winfo.ui import glass as ui_glass
 from winfo.ui.tray import Tray, make_icon
 from winfo.win32.zorder import FullScreen
 
@@ -420,3 +424,60 @@ def test_group_dropped_in_the_map_lands_beside_the_others(three):
     three.controllers[2].set_config(config)
     rects = [s.geometry() for s in strips_of(three) if s.isVisible()]
     assert not [1 for i, a in enumerate(rects) for b in rects[i + 1 :] if a.intersects(b)]
+
+
+@pytest.fixture
+def glasses(monkeypatch):
+    """The panes of glass that there are. None of them reaches Windows."""
+    glasses = set()
+
+    class CountedGlass(ui_glass.native.Glass):
+        def create(self):
+            self.hwnd = id(self)
+            glasses.add(self)
+            return True
+
+        def close(self):
+            self.hwnd = 0
+            glasses.discard(self)
+
+        def __getattribute__(self, name):  # nothing reaches Windows
+            own = name in ("create", "close", "hwnd") or name.startswith("__")
+            return super().__getattribute__(name) if own else lambda *_: True
+
+    monkeypatch.setattr(ui_glass.native, "Glass", CountedGlass)
+    monkeypatch.setattr(ui_glass.native, "window_rect", lambda _hwnd: (10, 20, 60, 90))
+    monkeypatch.setattr(ui_glass.native, "available", lambda: True)
+    monkeypatch.setattr(ui_glass.Backing, "handle", lambda _self: 5)
+    monkeypatch.setattr(ui_glass.zorder, "set_on_top", lambda *_: None)
+    monkeypatch.setattr(ui_glass.messages, "watch_session", lambda *_a, **_k: None)
+    monkeypatch.setattr(ui_glass.messages, "watch_display", lambda _hwnd: 0)
+    return glasses
+
+
+def test_a_group_that_is_gone_leaves_nothing(glasses, three, qapp):
+    """Neither windows nor glass, which each take memory of Windows, nor the controller that has them."""
+
+    def windows():
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        gc.collect()
+        return len(qapp.topLevelWidgets())
+
+    config = three.settings.config
+    fourth = StripConfig(name="Fourth", design=Design.WIDE, edge=Edge.LEFT, order=(GadgetId.DRIVES, GadgetId.CPU))
+    before, kept = windows(), len(glasses)
+    gone = []
+    for _ in range(5):
+        three.settings.save(replace(config, strips=(*config.strips, fourth)))
+        controller = three.controllers[3]
+        controller.show_flyout(GadgetId.CPU)
+        controller.show_toolbar()
+        assert len(glasses) == kept + 3
+        gone.append(weakref.ref(controller))
+        del controller
+        three.settings.save(config)
+        assert len(glasses) == kept
+        assert not three.service._watchers
+    assert windows() == before
+    assert [ref() for ref in gone] == [None] * 5
+    three.service._tick()  # nobody calls a controller that is gone

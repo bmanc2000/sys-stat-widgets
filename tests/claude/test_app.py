@@ -9,7 +9,8 @@ import pytest
 from tests import fake_pcs
 from winfo.claude import paths
 from winfo.cli_tools import app as app_module
-from winfo.config import CLAUDE_GADGETS, Config, Design, StripConfig
+from winfo.config import CLAUDE_GADGETS, Config, Design, Edge, StripConfig
+from winfo.placement import Display, Rect
 from winfo.service import Settings
 
 
@@ -102,3 +103,46 @@ def test_refresh_in_any_toolbar(app, monkeypatch):
     for controller in app.controllers:
         controller.refresh_requested.emit()
     assert asked == [1, 1]
+
+
+@pytest.fixture
+def first_start(qtbot, monkeypatch, claude_dir):
+    """winfo on a PC with Claude Code and a display that is too low for three groups at one edge."""
+    monkeypatch.setattr("winfo.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
+    monkeypatch.setattr("winfo.claude_service.ask_anthropic", lambda *_: [])
+    a = app_module.App(opener=lambda _path: None)
+    a.claude._ask = lambda *_: []
+    display = Display("main", Rect(0, 0, 1920, 1032), Rect(0, 0, 1920, 1032), True)
+    a.places._all_displays = lambda: (display,)
+    yield a
+    a.close()
+
+
+def edges(app):
+    return {s.name: s.edge for s in app.settings.config.strips}
+
+
+def test_first_groups_are_spread_when_claude_is_there(first_start, qtbot):
+    app = first_start
+    app.set_shown(True)
+    assert app.claude.view is None
+    assert set(edges(app).values()) == {Edge.RIGHT}  # how high Claude's gadgets are is not known yet
+    qtbot.waitUntil(lambda: app.claude.view is not None, timeout=5000)
+    assert set(edges(app).values()) == {Edge.LEFT, Edge.RIGHT}
+    assert all(c.strip.scale == 1 and not c.strip.left_out for c in app.controllers)
+
+
+def test_arranging_waits_for_claude_too_but_not_for_ever(first_start, monkeypatch):
+    app = first_start
+    monkeypatch.setattr(app.claude, "start", lambda: None)  # it never has anything
+    app.set_shown(True)
+    app._make_groups(app.settings.config.strips)
+    decided = []
+    monkeypatch.setattr(app.places, "tight", lambda _strips: decided.append(1))
+    app.service._tick()
+    assert decided == []
+    now = app_module.time.monotonic()
+    monkeypatch.setattr(app_module.time, "monotonic", lambda: now + 11)
+    app.service._tick()
+    app.service._tick()
+    assert decided == [1]

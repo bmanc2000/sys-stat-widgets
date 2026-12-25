@@ -279,6 +279,13 @@ class GlassWindow(QWidget):
                 messages.unwatch_display(self._display_watch)
                 self._display_watch = messages.watch_display(hwnd)
 
+    def discard(self) -> None:
+        """Close it for good. It has no parent that would delete it, and neither has its shadow."""
+        self.close()
+        if self.shadow is not None:
+            self.shadow.deleteLater()
+        self.deleteLater()
+
     @override
     def closeEvent(self, e) -> None:
         self._renew_timer.stop()

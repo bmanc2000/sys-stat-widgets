@@ -518,6 +518,12 @@ class Strip(GlassWindow):
         super().hideEvent(e)
 
     @override
+    def discard(self) -> None:
+        self.guide.close()
+        self.guide.deleteLater()
+        super().discard()
+
+    @override
     def closeEvent(self, e) -> None:
         self.takes_place = False
         self.places.remove(self)

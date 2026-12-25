@@ -83,6 +83,7 @@ class StripController(QObject):
         self.flyout = Flyout()
         self._flyout_timer = self._timer(FLYOUT_LINGER_MS, self.hide_flyout)
         self._toolbar_timer = self._timer(TOOLBAR_LINGER_MS, self._hide_toolbar)
+        self._displays_timer = self._timer(0, self._place_again)
 
         self.strip.pointed_at.connect(self._pointed_at)
         self.strip.left.connect(self._left)
@@ -139,7 +140,7 @@ class StripController(QObject):
 
     def _displays_changed(self, *_) -> None:
         # Not at once: Windows reports one change in several steps, and Qt's list of displays is updated in between.
-        QTimer.singleShot(0, self, self._place_again)
+        self._displays_timer.start()
 
     def _place_again(self) -> None:
         before = self.strip.geometry()
@@ -253,6 +254,13 @@ class StripController(QObject):
         for window in (self.strip.guide, self.toolbar, self.flyout, self.strip):
             window.close()
         self._ask_for_processes()  # not any more
+
+    def discard(self) -> None:
+        """For a group that is gone. Its windows have no parent, so deleting the controller alone would leave them."""
+        self.close()
+        for window in (self.toolbar, self.flyout, self.strip):
+            window.discard()
+        self.deleteLater()
 
     # --- toolbar and flyout -------------------------------------------------------------------
 
