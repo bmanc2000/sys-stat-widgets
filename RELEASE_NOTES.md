@@ -1,4 +1,4 @@
-# 1.0.0-dev0
+# 1.0.0
 
 ## Added
 - Groups: put gadgets in up to eight strips, each with its own name, design and place. A new winfo starts with *Performance*,

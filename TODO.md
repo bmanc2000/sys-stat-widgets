@@ -36,6 +36,10 @@ on hold by the user. Until this is done, treat events from Google Calendar as un
 - [ ] Limits asked from Anthropic while Claude Code is closed. The real address was never called in a test.
 - [ ] winfo beside a running claude-usage, with one history.
 
+- [ ] A limit that Anthropic raises or resets early shows only after winfo has asked Anthropic, about 10 minutes later, or
+  after the window resets if that is off. Decide whether that is good enough.
+- [ ] claude-usage installed after winfo and serving the status line: winfo then gets limits only by asking Anthropic.
+
 ## Using it
 
 - [ ] Docking to corners, sliding along the edge and dropping groups between others with a real mouse.

@@ -120,7 +120,8 @@ bmanc2000/claude-usage (MIT), cloned to the git-ignored `build/ref/claude-usage`
   - Two tests that failed now and then showed real faults: Qt's file watcher kept `config.toml` open, so saving it could be
     refused, and a slow first reading of the processors gave no load
   - Declined: private host names behind a system proxy (low impact; a known limit in architecture.md)
-- [ ] Release 1.0.0
+  - The fixes were reviewed once more by a fresh reviewer: nothing serious; two small open points are in TODO.md
+- [x] Release 1.0.0
 
 On hold: the Google Calendar setup steps. The user and the orchestrator go through them together.
 
