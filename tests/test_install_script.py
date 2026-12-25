@@ -3,10 +3,13 @@
 The whole script is only run as a copy whose shortcut folders are redirected, with a stand-in for uv.
 """
 
+import functools
 import os
 import shutil
 import subprocess
 import sys
+import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -16,7 +19,12 @@ from winfo.autostart import SHORTCUT_NAME
 SCRIPT = Path(__file__).parent.parent / "scripts" / "install.ps1"
 TEXT = SCRIPT.read_text(encoding="utf-8")
 POWERSHELL = shutil.which("powershell") or "powershell"
+PWSH = shutil.which("pwsh")
+SHELLS = [POWERSHELL, pytest.param(PWSH, marks=pytest.mark.skipif(not PWSH, reason="no PowerShell 7"))]
 NAME = "Łukasz Иван José"
+VERSION = "9.8.7"
+WHEEL_NAME = f"winfo-{VERSION}-py3-none-any.whl"
+RELEASE = f"https://github.com/bmanc2000/winfo/releases/download/v{VERSION}/{WHEEL_NAME}"
 
 # Defines the script's functions without running the rest of it.
 LOAD = f"""
@@ -56,9 +64,9 @@ def test_it_agrees_with_the_app():
     code = [line.split("#")[0] for line in TEXT.splitlines()]
     assert not any("$ErrorActionPreference" in line for line in code)
     (login,) = (line for line in code if "New-WinfoShortcut $Startup" in line)
-    assert login.startswith("if ($StartAtLogin ")
+    assert login.strip().startswith("if ($StartAtLogin ")
     # Everything is fetched and tried before the running winfo is closed.
-    assert TEXT.index("tool run --isolated") < TEXT.index("\nClose-Winfo") < TEXT.index("tool install --force")
+    assert TEXT.index("tool run --isolated") < TEXT.index("\n    Close-Winfo\n") < TEXT.index("tool install --force")
 
 
 @pytest.mark.parametrize("page", [437, 850])
@@ -103,21 +111,83 @@ def test_a_winfo_that_hides_its_path(tmp_path, session, found):
     assert powershell(tmp_path, body) == found
 
 
-def run_copy(tmp_path, *arguments, path):
-    """Run a copy of the script that keeps its shortcuts in the test's folder, with only ``path`` to find uv on."""
+def test_it_leaves_the_session_alone():
+    assert TEXT.count("'__VERSION__'") == 1  # the release workflow puts the version there
+    code = "\n".join(line.split("#")[0] for line in TEXT.splitlines())
+    for word in ("$script:", "$global:", "$PSScriptRoot"):
+        assert word not in code
+    assert code.count("exit 1") == 1  # only for a script that runs from a file
+    assert "if ($File) { exit 1 }" in code
+
+
+def copy_of_the_script(tmp_path, version=None):
+    """A copy that keeps its shortcuts in the test's folder, as a release's script if ``version`` is given."""
     text = TEXT
+    if version:
+        text = text.replace("__VERSION__", version)
     for name in ("Programs", "Startup"):
         line = f"${name} = [Environment]::GetFolderPath('{name}')"
         assert text.count(line) == 1
         text = text.replace(line, f"${name} = '{tmp_path / name}'")
     assert "GetFolderPath" not in text
     copy = tmp_path / "install.ps1"
-    copy.write_text(text, encoding="utf-8-sig")
+    copy.write_text(text, encoding="ascii")
+    return copy
+
+
+def run(tmp_path, script, *arguments, path, shell=POWERSHELL):
+    """Run a script file, with only ``path`` to find uv on."""
     system = Path(os.environ["SYSTEMROOT"]) / "System32"
     env = {**os.environ, "PATH": os.pathsep.join([*path, str(system)])}
-    command = [POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(copy)]
-    done = subprocess.run([*command, *arguments], env=env, capture_output=True, text=True, timeout=60)
+    if shell == PWSH:
+        env.pop("PSModulePath", None)
+    command = [shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(script)]
+    done = subprocess.run([*command, *arguments], env=env, capture_output=True, text=True, timeout=90)
     return done.returncode, done.stdout + done.stderr
+
+
+def run_copy(tmp_path, *arguments, path, version=None):
+    return run(tmp_path, copy_of_the_script(tmp_path, version), *arguments, path=path)
+
+
+def stand_in_for_uv(tmp_path, fails="nothing", installs=None):
+    """A uv that writes down how it was called. ``installs``: a program that "tool install" puts in place."""
+    install = []
+    if installs:
+        scripts = "%~dp0tools\\winfo\\Scripts"
+        install = [
+            f'if "%2"=="install" mkdir "{scripts}" 2>nul',
+            f'if "%2"=="install" copy /y "{installs}" "{scripts}\\winfo.exe" >nul',
+        ]
+    lines = (
+        "@echo off",
+        'echo %*>>"%~dp0calls.txt"',
+        'if "%1"=="--version" (echo uv 9.9.0& exit /b 0)',
+        'if "%1 %2 %3"=="tool dir --bin" (echo %~dp0bin& exit /b 0)',
+        'if "%1 %2"=="tool dir" (echo %~dp0tools& exit /b 0)',
+        f'if "%2"=="{fails}" exit /b 1',
+        *install,
+        "exit /b 0",
+    )
+    (tmp_path / "uv.cmd").write_text("\n".join(lines) + "\n")
+
+
+def calls(tmp_path):
+    return (tmp_path / "calls.txt").read_text()
+
+
+@pytest.fixture(scope="module")
+def program(tmp_path_factory):
+    """A program without a window that does nothing and succeeds, to stand in for the installed winfo."""
+    exe = tmp_path_factory.mktemp("program") / "nothing.exe"
+    make = (
+        "Add-Type -TypeDefinition 'public static class P { public static int Main() { return 0; } }' "
+        f"-OutputAssembly '{exe}' -OutputType WindowsApplication"
+    )
+    command = [POWERSHELL, "-NoProfile", "-NonInteractive", "-Command", make]
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    subprocess.run(command, env=env, check=True, capture_output=True, timeout=60)
+    return exe
 
 
 def test_uninstall_without_uv_removes_the_shortcuts(tmp_path):
@@ -132,20 +202,108 @@ def test_uninstall_without_uv_removes_the_shortcuts(tmp_path):
 
 @pytest.mark.parametrize(("fails", "message"), [("run", "Nothing was changed"), ("install", "Installing failed")])
 def test_an_update_that_fails(tmp_path, fails, message):
-    lines = (
-        "@echo off",
-        'echo %*>>"%~dp0calls.txt"',
-        'if "%1"=="--version" (echo uv 9.9.0& exit /b 0)',
-        'if "%1 %2 %3"=="tool dir --bin" (echo %~dp0bin& exit /b 0)',
-        'if "%1 %2"=="tool dir" (echo %~dp0tools& exit /b 0)',
-        f'if "%2"=="{fails}" exit /b 1',
-        "exit /b 0",
-    )
-    (tmp_path / "uv.cmd").write_text("\n".join(lines) + "\n")
+    stand_in_for_uv(tmp_path, fails)
     wheel = tmp_path / "winfo-9-py3-none-any.whl"
     wheel.touch()
     code, said = run_copy(tmp_path, "-Wheel", str(wheel), "-NoStart", path=[str(tmp_path)])
     assert code == 1
     assert message in said
-    calls = (tmp_path / "calls.txt").read_text()
-    assert ("tool install" in calls) == (fails == "install")
+    assert ("tool install" in calls(tmp_path)) == (fails == "install")
+
+
+@pytest.mark.parametrize(
+    ("version", "beside", "taken"),
+    [
+        (None, ["winfo-9-py3-none-any.whl"], "winfo-9-py3-none-any.whl"),  # the source folder's script
+        (VERSION, [WHEEL_NAME, "winfo-99-py3-none-any.whl"], WHEEL_NAME),  # a release's: its own wheel
+        (VERSION, ["winfo-99-py3-none-any.whl"], RELEASE),  # downloaded next to an old wheel
+    ],
+)
+def test_which_wheel_a_script_file_installs(tmp_path, program, version, beside, taken):
+    stand_in_for_uv(tmp_path, installs=program)
+    for name in beside:
+        (tmp_path / name).touch()
+    code, said = run_copy(tmp_path, "-NoStart", path=[str(tmp_path)], version=version)
+    assert code == 0, said
+    wheel = taken if taken.startswith("https:") else str(tmp_path / taken)
+    (install,) = (line for line in calls(tmp_path).splitlines() if line.startswith("tool install"))
+    assert install.strip().strip('"').endswith(wheel)
+    assert "claude-usage" not in said
+
+
+def test_it_only_mentions_claude_usage(tmp_path, program):
+    stand_in_for_uv(tmp_path, installs=program)
+    (tmp_path / "tools" / "claude-usage").mkdir(parents=True)
+    code, said = run_copy(tmp_path, "-NoStart", path=[str(tmp_path)], version=VERSION)
+    assert code == 0, said
+    assert "claude-usage is installed too" in said
+    assert (tmp_path / "tools" / "claude-usage").is_dir()
+    assert "claude-usage" not in calls(tmp_path)
+
+
+def test_a_script_without_a_version_from_the_web(tmp_path):
+    stand_in_for_uv(tmp_path)
+    copy = copy_of_the_script(tmp_path)
+    harness = tmp_path / "harness.ps1"
+    harness.write_text(f"Get-Content -Raw '{copy}' | Invoke-Expression\n'still here'\n", encoding="utf-8-sig")
+    _, said = run(tmp_path, harness, path=[str(tmp_path)])
+    assert "No winfo wheel found" in said
+    assert "tool install" not in (calls(tmp_path) if (tmp_path / "calls.txt").exists() else "")
+
+
+class Quiet(SimpleHTTPRequestHandler):
+    def log_message(self, *_args):
+        pass
+
+
+@pytest.fixture
+def web(tmp_path):
+    """The test's folder, served on this PC only. Gives the address."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(tmp_path)))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    server.shutdown()
+    server.server_close()
+    thread.join()
+
+
+# What a session has afterwards: whether it goes on, and any new variable or function.
+SESSION = """
+$names = {{ @(Get-Variable | ForEach-Object Name) + @(Get-ChildItem function: | ForEach-Object Name) }}
+$before = $null; $new = $null
+$before = & $names
+try {{ {install} }} catch {{ "caught: $_" }}
+$new = & $names | Where-Object {{ $before -notcontains $_ -and $_ -notin 'LASTEXITCODE', 'Matches', 'PSItem', '_' }}
+"new: $new"
+'still here'
+"""
+PIPED = "irm '{url}' | iex"
+WITH_OPTIONS = "& ([scriptblock]::Create((irm '{url}'))) -StartAtLogin -NoStart"
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize(("fails", "install"), [("run", PIPED), ("install", PIPED), ("nothing", WITH_OPTIONS)])
+def test_from_the_web(tmp_path, program, web, shell, fails, install):
+    stand_in_for_uv(tmp_path, fails, installs=program)
+    copy_of_the_script(tmp_path, VERSION)
+    harness = tmp_path / "harness.ps1"
+    harness.write_text(SESSION.format(install=install.format(url=f"{web}/install.ps1")), encoding="utf-8-sig")
+    code, said = run(tmp_path, harness, path=[str(tmp_path)], shell=shell)
+    assert code == 0, said  # the session was not closed
+    assert "still here" in said
+    assert "new: \n" in said, said
+    assert RELEASE in calls(tmp_path)
+    if fails == "nothing":
+        assert "Done." in said
+        assert "Start at login" not in said  # asked for with -StartAtLogin
+        assert "caught:" not in said
+    else:
+        assert "caught: The winfo installer stopped" in said
+
+
+def test_an_option_that_is_not_one(tmp_path):
+    stand_in_for_uv(tmp_path)
+    _code, said = run_copy(tmp_path, "-NoStrat", path=[str(tmp_path)])
+    assert "NoStrat" in said
+    assert not (tmp_path / "calls.txt").exists()

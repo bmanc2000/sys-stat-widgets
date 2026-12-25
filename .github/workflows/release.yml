@@ -1,0 +1,91 @@
+name: Release
+run-name: Release from ${{ github.ref_name }} by ${{ github.actor }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      next_dev_version:
+        description: "After the release, bump main to the next dev version: patch (1.0.0 -> 1.0.1-dev0), minor, major, or none"
+        required: false
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+          - none
+        default: patch
+
+concurrency:
+  group: release # one release at a time; a running one is never cancelled
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest # the app is Windows-only
+    permissions:
+      contents: write # to create the tag and the GitHub release, and to push the next dev version
+    env:
+      QT_QPA_PLATFORM: offscreen
+      UV_LOCKED: "1" # fail if uv.lock does not match pyproject.toml, rather than resolving again
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install uv, with its download cache keyed on the lockfile
+        uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          cache-python: true
+
+      - name: Install Task
+        # Task (taskfile.dev) from PyPI as a uv tool.
+        shell: bash
+        run: |
+          uv tool install go-task-bin
+          uv tool dir --bin >> "$GITHUB_PATH"
+
+      - name: Read the version
+        id: version
+        shell: bash
+        run: |
+          version=$(task get-version | tr -d '\r')
+          echo "Version: $version"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$version is not a release version. Run 'task bump-version:dev-to-prod' and merge that to main first."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Lint, test and build
+        run: task build
+
+      - name: Create the tag and GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          uv run --no-project python scripts/release_notes.py top > "$RUNNER_TEMP/notes.md"
+          # The installer installs its own release: stamp the version into it and attach it.
+          sed "s/__VERSION__/$VERSION/" scripts/install.ps1 > "$RUNNER_TEMP/install.ps1"
+          grep -q "'$VERSION'" "$RUNNER_TEMP/install.ps1"
+          wheel="dist/winfo-$VERSION-py3-none-any.whl" # the name the installer asks for
+          test -f "$wheel"
+          gh release create "v$VERSION" "$wheel" "$RUNNER_TEMP/install.ps1" --title "v$VERSION" \
+            --notes-file "$RUNNER_TEMP/notes.md" --target "$GITHUB_SHA"
+
+      - name: Bump main to the next dev version
+        if: inputs.next_dev_version != 'none'
+        shell: bash
+        env:
+          PART: ${{ inputs.next_dev_version }}
+        run: |
+          task bump-version:prod-to-dev part="$PART"
+          next=$(task get-version | tr -d '\r')
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .bumpversion.toml winfo/version.py hatch_dynamic_version.py RELEASE_NOTES.md
+          git commit -m "Bump version to $next after release"
+          git push origin HEAD:main
