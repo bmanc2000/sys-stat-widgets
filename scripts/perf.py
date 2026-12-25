@@ -1,5 +1,7 @@
 """Measure what winfo costs: ``task perf``, or ``task perf -- --seconds 300 --design panels``.
 
+``--popup cpu`` keeps that gadget's pop-up open meanwhile.
+
 Starts a winfo of its own with a scratch settings folder, waits until it has settled, and compares processor time and
 memory with the limits in docs/spec.md. A winfo that is already running is left alone and not measured.
 """
@@ -16,7 +18,7 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import NamedTuple
 
-from winfo.config import Config, ConfigFile, Design, Edge, StripConfig
+from winfo.config import Config, ConfigFile, Design, Edge, GadgetId, StripConfig
 from winfo.sensors import pdh
 
 CPU_LIMIT = 0.5  # percent of the whole PC
@@ -151,13 +153,28 @@ class App:
         return main, [pid for pid in tree if pid != main]
 
     def quit(self) -> None:
-        subprocess.run([*self._command, "--quit"], env=self._env, check=False, timeout=20)
+        subprocess.run([*LAUNCHER, "--quit"], env=self._env, check=False, timeout=20)
         try:
             self._process.wait(10)
         except subprocess.TimeoutExpired:
             print("It did not quit when asked; ending it.")
             for pid in process_tree(self._process.pid)[::-1]:
                 os.kill(pid, 9)
+
+
+def serve(gadget: GadgetId) -> None:
+    """Run winfo in this process, with a pop-up that opens by itself and stays."""
+    from PySide6.QtCore import QTimer
+
+    from winfo.cli_tools import app
+
+    class WithPopup(app.App):
+        def set_shown(self, shown: bool) -> None:
+            super().set_shown(shown)
+            QTimer.singleShot(2000, self, lambda: self.controller.show_flyout(gadget))
+
+    app.App = WithPopup
+    app.main()
 
 
 def measure(command: list[str], home: str, seconds: float, settle: float) -> bool:
@@ -228,8 +245,15 @@ def main() -> int:
     p.add_argument("--no-blur", action="store_true")
     p.add_argument("--exe", help="an installed winfo.exe to measure instead of this folder")
     p.add_argument("--dwm", type=int, metavar="PAIRS", help="instead compare dwm.exe with and without the strip")
+    p.add_argument("--popup", type=GadgetId, choices=list(GadgetId), help="keep this gadget's pop-up open")
+    p.add_argument("--serve", type=GadgetId, help=argparse.SUPPRESS)  # used by this script itself
     a = p.parse_args()
+    if a.serve:
+        serve(a.serve)
+        return 0
     command = [a.exe] if a.exe else LAUNCHER
+    if a.popup:
+        command = [sys.executable, str(Path(__file__).resolve()), "--serve", a.popup]
     with tempfile.TemporaryDirectory(prefix="winfo-perf-", ignore_cleanup_errors=True) as home:
         strip = StripConfig(design=a.design, edge=a.edge, second_hand=a.second_hand, blur=not a.no_blur)
         ConfigFile(Path(home) / "config.toml").save(Config(strips=(strip,)))
