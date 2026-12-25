@@ -159,7 +159,12 @@ def _events_height(columns: tuple[Column, ...], beside: bool) -> float:
     if not columns:
         return 0
     limit = _limit(beside)
-    heights = [_NAME + (max(c.most, 1) * _EVENT if c.most <= limit else limit * _EVENT + _MORE) for c in columns]
+    heights = [
+        _NAME
+        + (LINE if c.late and not beside else 0)  # which has a line of its own there
+        + (max(c.most, 1) * _EVENT if c.most <= limit else limit * _EVENT + _MORE)
+        for c in columns
+    ]
     lists = max(heights) if beside else sum(heights) + (len(heights) - 1) * _ABOVE
     return _ABOVE + max(_LEAST, 1 + _ABOVE + LINE + 6 + lists)
 
@@ -226,9 +231,12 @@ def _draw_column(
         page.add(Text(x, baseline(y + 2, _SMALL_LINE, _SMALL), more, "dim", _SMALL))
         y += _MORE
     elif not found:
-        note = _NOTES[State.READY if column.covers(day) else column.state]
-        if column.state is State.READY and not column.covers(day):
+        if column.covers(day):
+            note = _NOTES[State.READY]
+        elif column.events is not None and column.events.cut(day):
             note = "Too many events to read them all"
+        else:  # other months than those that were read last are being read now
+            note = _NOTES[State.READING if column.state is State.READY else column.state]
         page.add(Text(x, baseline(y, LINE, SIZE), note, "dim", SIZE))
         y += LINE
     return y

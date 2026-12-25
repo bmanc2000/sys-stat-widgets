@@ -106,6 +106,10 @@ class Events:
     def covers(self, day: date) -> bool:
         return self.first <= day < self.after and (self.until is None or day < self.until.date())
 
+    def cut(self, day: date) -> bool:
+        """Whether there were too many events for the ones of this day to be read."""
+        return self.first <= day < self.after and not self.covers(day)
+
     @property
     def most(self) -> int:
         """Events on the busiest day."""

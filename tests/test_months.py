@@ -18,6 +18,7 @@ from winfo.placement import Display, Rect
 from winfo.service import CalendarService, Pace
 from winfo.ui.designs.base import Box, Circle, OpenIn, Text
 from winfo.ui.months import draw_months, shortened
+from winfo.ui.tables import TOP
 
 pytestmark = pytest.mark.usefixtures("qapp")  # fonts need it
 
@@ -114,6 +115,23 @@ def test_not_all_events_were_read():
     until = datetime(2026, 12, 20)  # noqa: DTZ001
     d = draw(Column(Kind.OUTLOOK, State.READY, Events(State.READY, *MONTH.around(), (), until)))
     assert "Too many events to read them all" in texts(d)
+
+
+def test_months_that_are_still_being_read_do_not_say_too_many():
+    until = datetime(2026, 12, 20)  # noqa: DTZ001
+    for known in (Events(State.READY, *MONTH.around()), Events(State.READY, *MONTH.around(), (), until)):
+        following = MONTH.move(12)
+        d = draw_months(following, TODAY, date(2027, 12, 9), (Column(Kind.GOOGLE, State.READY, known),), ANYWHERE)
+        assert "Reading events\N{HORIZONTAL ELLIPSIS}" in texts(d)
+        assert not any("Too many" in t for t in texts(d))
+
+
+@pytest.mark.parametrize("late", ["", "Offline, updated 2 hours ago"])
+def test_last_row_fits_where_it_is_narrow(late):
+    busy = [column(*(event("x") for _ in range(9)), late=late, kind=k) for k in Kind]
+    d = draw(*busy, room=(230, 1000))
+    last = max(s.y + s.height for s in d.spots if isinstance(s.action, OpenIn))
+    assert d.height - last == pytest.approx(TOP)
 
 
 @pytest.mark.parametrize(("room", "titles"), [((600, 1000), 3), ((230, 300), 1), (ANYWHERE, 3)])
