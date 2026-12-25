@@ -158,6 +158,12 @@ tasks:
       - sleep {{.sleep}} # until the run is listed
       - gh run list --workflow=release.yml -b main
 
+  pictures:
+    desc: "Draw the pictures of the README and the docs again, from made-up data"
+    deps: [dependencies]
+    cmds:
+      - "{{.UV}} run python scripts/render.py {{.CLI_ARGS}}"
+
   icon:
     desc: "Draw winfo.ico again, after a change to the tray icon"
     deps: [dependencies]
