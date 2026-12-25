@@ -8,8 +8,10 @@ import importlib
 import logging
 import sys
 from contextlib import suppress
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+from winfo import autostart
 from winfo.log import configure_logging
 from winfo.startup_error import startup_message, win32_message_box
 
@@ -17,12 +19,27 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 APP_MODULE = "winfo.cli_tools.app"
+SHORTCUT_OPTION = "--make-shortcut"  # followed by a folder; hidden, for the install script
 
 log = logging.getLogger(__name__)
 
 
+def make_shortcut(arguments: list[str]) -> int:
+    """Make a shortcut to this winfo in the folder named. Returns the exit code; Qt is not loaded."""
+    try:
+        configure_logging()
+        (folder,) = arguments
+        autostart.make_shortcut(Path(folder))
+    except OSError, ValueError:
+        log.exception("Could not make the shortcut")
+        return 1
+    return 0
+
+
 def main(notify: Callable[[str], object] = win32_message_box) -> None:
     """Import the app and run it; if the import fails, log it, show ``notify`` a message and exit 1."""
+    if sys.argv[1:2] == [SHORTCUT_OPTION]:
+        sys.exit(make_shortcut(sys.argv[2:]))
     try:
         app = importlib.import_module(APP_MODULE)
     except (ImportError, OSError) as error:

@@ -1,13 +1,17 @@
-"""Start at login: a shortcut in the user's Startup folder, made with PowerShell's ``WScript.Shell``. No Qt here.
+"""Shortcuts to winfo, made through the shell's ``IShellLinkW``: for "Start at login" and for the install script.
+
+No Qt here. ``IShellLinkW`` takes any file name; ``WScript.Shell`` only those in the PC's code page.
 
 ``WINFO_STARTUP_DIR`` overrides the Startup folder (used by tests).
 """
 
+import ctypes
 import logging
 import os
 import shutil
-import subprocess
 import sys
+import uuid
+from ctypes import wintypes
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -15,19 +19,17 @@ log = logging.getLogger(__name__)
 SHORTCUT_NAME = "winfo.lnk"
 ICON = Path(__file__).with_name("winfo.ico")
 _MODULE_ARGS = "-m winfo.cli_tools.launcher"
-# Runs on the UI thread: a PowerShell that never returns must not freeze the strip.
-POWERSHELL_TIMEOUT_S = 15
+_DESCRIPTION = "Desktop gadget strip"
 
-# The paths travel in environment variables, so no quoting of a user's folder names is needed.
-_PS_SCRIPT = (
-    "$ErrorActionPreference = 'Stop'; "
-    "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:WINFO_LNK); "
-    "$s.TargetPath = $env:WINFO_TARGET; "
-    "$s.Arguments = $env:WINFO_ARGS; "
-    "$s.WorkingDirectory = $env:WINFO_WORKDIR; "
-    "$s.IconLocation = $env:WINFO_ICON; "
-    "$s.Save()"
-)
+_CLSID_SHELL_LINK = "00021401-0000-0000-C000-000000000046"
+_IID_SHELL_LINK = "000214F9-0000-0000-C000-000000000046"
+_IID_PERSIST_FILE = "0000010B-0000-0000-C000-000000000046"
+_IN_PROCESS = 1
+_APARTMENT = 2
+_OTHER_APARTMENT = -2147417850  # RPC_E_CHANGED_MODE: COM is already in use on this thread, which will do
+# Places in the interfaces' function tables; the first three of each are IUnknown's.
+_QUERY_INTERFACE, _RELEASE, _SAVE = 0, 2, 6
+_SET_DESCRIPTION, _SET_WORKING_DIRECTORY, _SET_ARGUMENTS, _SET_ICON_LOCATION, _SET_PATH = 7, 9, 11, 17, 20
 
 
 def startup_dir() -> Path:
@@ -43,11 +45,6 @@ def _shortcut() -> Path:
     return startup_dir() / SHORTCUT_NAME
 
 
-def _powershell() -> Path:
-    system = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32"
-    return system / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-
-
 def is_enabled() -> bool:
     return _shortcut().exists()
 
@@ -59,32 +56,85 @@ def set_enabled(on: bool) -> None:
             enable(*launch_target())
         else:
             _shortcut().unlink(missing_ok=True)
-    except (OSError, subprocess.SubprocessError) as e:
-        log.exception(
-            "Could not change Start at login. %s", (getattr(e, "stderr", None) or b"").decode(errors="replace")
-        )
+    except OSError:
+        log.exception("Could not change Start at login")
 
 
 def enable(target: Path, arguments: str = "") -> None:
-    """Make or replace the shortcut. Raises ``CalledProcessError``, or ``TimeoutExpired`` if PowerShell hangs."""
-    env = {
-        **os.environ,
-        "WINFO_LNK": str(_shortcut()),
-        "WINFO_TARGET": str(target),
-        "WINFO_ARGS": arguments,
-        "WINFO_WORKDIR": str(target.parent),
-        "WINFO_ICON": str(ICON),
-    }
-    subprocess.run(
-        # By full path, so a powershell.exe earlier on PATH can't stand in. No -ExecutionPolicy: it only governs script
-        # files, and -Command runs none.
-        [str(_powershell()), "-NoProfile", "-NonInteractive", "-Command", _PS_SCRIPT],
-        check=True,
-        capture_output=True,
-        timeout=POWERSHELL_TIMEOUT_S,
-        env=env,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    """Make or replace the Startup shortcut. Raises ``OSError``."""
+    save_shortcut(_shortcut(), target, arguments)
+
+
+def make_shortcut(folder: Path) -> None:
+    """Make or replace a shortcut to this winfo in ``folder``. Raises ``OSError``."""
+    save_shortcut(folder / SHORTCUT_NAME, *launch_target())
+
+
+def save_shortcut(link: Path, target: Path, arguments: str = "") -> None:
+    """Write the shortcut file ``link``. Raises ``OSError``."""
+    ole32 = ctypes.WinDLL("ole32")
+    ole32.CoInitializeEx.argtypes = (ctypes.c_void_p, wintypes.DWORD)
+    ole32.CoInitializeEx.restype = ctypes.c_long
+    ole32.CoUninitialize.argtypes = ()
+    ole32.CoUninitialize.restype = None
+    ole32.CoCreateInstance.argtypes = (
+        ctypes.c_char_p,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+        ctypes.c_char_p,
+        ctypes.POINTER(ctypes.c_void_p),
     )
+    ole32.CoCreateInstance.restype = ctypes.HRESULT  # which raises OSError when it fails
+    started = ole32.CoInitializeEx(None, _APARTMENT)
+    if started < 0 and started != _OTHER_APARTMENT:
+        raise OSError(f"COM could not be started ({started & 0xFFFFFFFF:#010x})")
+    try:
+        shell_link = ctypes.c_void_p()
+        ole32.CoCreateInstance(
+            _guid(_CLSID_SHELL_LINK), None, _IN_PROCESS, _guid(_IID_SHELL_LINK), ctypes.byref(shell_link)
+        )
+        try:
+            _call(shell_link, _SET_PATH, (wintypes.LPCWSTR,), str(target))
+            _call(shell_link, _SET_ARGUMENTS, (wintypes.LPCWSTR,), arguments)
+            _call(shell_link, _SET_WORKING_DIRECTORY, (wintypes.LPCWSTR,), str(target.parent))
+            _call(shell_link, _SET_ICON_LOCATION, (wintypes.LPCWSTR, ctypes.c_int), str(ICON), 0)
+            _call(shell_link, _SET_DESCRIPTION, (wintypes.LPCWSTR,), _DESCRIPTION)
+            file = ctypes.c_void_p()
+            _call(
+                shell_link,
+                _QUERY_INTERFACE,
+                (ctypes.c_char_p, ctypes.POINTER(ctypes.c_void_p)),
+                _guid(_IID_PERSIST_FILE),
+                ctypes.byref(file),
+            )
+            try:
+                _call(file, _SAVE, (wintypes.LPCWSTR, wintypes.BOOL), str(link.absolute()), True)
+            finally:
+                _release(file)
+        finally:
+            _release(shell_link)
+    finally:
+        if started >= 0:
+            ole32.CoUninitialize()
+
+
+def _guid(text: str) -> bytes:
+    return uuid.UUID(text).bytes_le
+
+
+def _function(interface: ctypes.c_void_p, place: int) -> int:
+    table = ctypes.cast(interface, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+    return table[place]
+
+
+def _call(interface: ctypes.c_void_p, place: int, argtypes: tuple, *arguments: object) -> None:
+    """Call a COM method. Raises ``OSError`` when it reports a failure."""
+    prototype = ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *argtypes)
+    prototype(_function(interface, place))(interface, *arguments)
+
+
+def _release(interface: ctypes.c_void_p) -> None:
+    ctypes.WINFUNCTYPE(wintypes.ULONG, ctypes.c_void_p)(_function(interface, _RELEASE))(interface)
 
 
 def launch_target() -> tuple[Path, str]:
