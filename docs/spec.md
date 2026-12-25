@@ -1,4 +1,4 @@
-# winfo: spec
+# sys-stat-widgets: spec
 
 Status: approved 2026-12-24. Approved look: [mockups/index.html](../mockups/index.html).
 
@@ -22,8 +22,8 @@ calendar in as little screen width as possible, looks good, and costs almost not
 
 - Attaching the strip to other apps' windows.
 - Running existing `.gadget` files.
-- Changing calendar events. winfo only reads them.
-- A Google key of winfo's own. The user makes one in their Google account, see [the steps](../winfo/google-calendar-setup.md).
+- Changing calendar events. sys-stat-widgets only reads them.
+- A Google key of sys-stat-widgets' own. The user makes one in their Google account, see [the steps](../sys_stat_widgets/google-calendar-setup.md).
 - Events of more than one Google account.
 - Events read from the new Outlook itself. A published calendar shows them, whichever Outlook is used, see "Events from a link".
 - From classic Outlook: other calendars than the default one, and shared ones.
@@ -68,11 +68,11 @@ makes themselves and a sign-in on Google's page in the browser. Settings then li
 shows are on at first. Recurring events, events over several days and other time zones show as in Google Calendar. Private events
 show as "Private", those without a title as "(No title)"; canceled and declined ones and working locations are left out. The
 events are read again after 10 minutes, or on opening the pop-up if they are older than 2. When the sign-in runs out, the
-pop-up and settings say so. A calendar whose events Google does not let winfo read is left out, and settings name it. *Setup
+pop-up and settings say so. A calendar whose events Google does not let sys-stat-widgets read is left out, and settings name it. *Setup
 steps* in settings opens the steps as a page on this PC.
 
 **Events from Outlook** come from classic Outlook on the same PC while it is open: title, start, end and whether it lasts all
-day, of the default calendar. winfo never starts Outlook to read them. Private events show as "Private"; canceled and
+day, of the default calendar. sys-stat-widgets never starts Outlook to read them. Private events show as "Private"; canceled and
 declined ones are left out. This is on when dates open in Outlook, and can be turned off.
 
 **Events from a link** come from a calendar the user publishes in Outlook on the web and whose link they paste in settings.
@@ -90,7 +90,7 @@ the end they are left out, so that every core fits on the display.
 
 **Wide** has more figures ([mockup](../mockups/groups.html)): ISO week number and time since Windows started; clock speed, kinds of
 cores and number of processes; memory in use, cached, free and committed; video memory and how busy 3D, decoding and encoding
-are; how busy each drive is; the kind and link speed of the network adapter, peak and total since winfo started. A figure that
+are; how busy each drive is; the kind and link speed of the network adapter, peak and total since sys-stat-widgets started. A figure that
 Windows does not give is left out. Below its month, which works as in Panels, are the next events of the connected calendars with
 their marks; a click opens the day. Lying flat, lists are beside the rest instead of below it.
 
@@ -104,9 +104,9 @@ Wide, and in the CPU pop-up of the other designs. The memory pop-up lists the la
 of them; settings from 0.1.0 stay as they are. They look and work like those of
 claude-usage, whose history they share if it is on this PC.
 
-- *Limits* come from Claude Code's status line, `winfo-statusline`. The user connects and disconnects it on the Claude page of the
-  settings, or with `winfo-claude-setup --add` and `--remove`; nothing else changes it, and another program's status line is never
-  replaced. When it has said nothing for 10 minutes, winfo asks Anthropic instead, at most every 5 minutes. That can be turned off.
+- *Limits* come from Claude Code's status line, `sys-stat-widgets-statusline`. The user connects and disconnects it on the Claude page of the
+  settings, or with `sys-stat-widgets-claude-setup --add` and `--remove`; nothing else changes it, and another program's status line is never
+  replaced. When it has said nothing for 10 minutes, sys-stat-widgets asks Anthropic instead, at most every 5 minutes. That can be turned off.
   Weekly limits of single models are known only from there, and asked for every 15 minutes while there are any.
 - A limit turns amber at 60% and red at 85%, or as set. A number older than 15 minutes is dim, with an amber dot. After the time
   of its reset a limit has no number until there is a new one.
@@ -168,10 +168,10 @@ Gadgets are in groups, at most eight. Each is a strip with its own name, gadgets
 
 ## Installing and updating
 
-One line in PowerShell, `irm .../releases/latest/download/install.ps1 | iex`, installs or updates winfo for the current user,
+One line in PowerShell, `irm .../releases/latest/download/install.ps1 | iex`, installs or updates sys-stat-widgets for the current user,
 without admin rights; the same script installs from a wheel beside it. An update that can't be fetched or started changes
-nothing, and Claude Code running winfo's status line does not get in its way. If an update leaves no winfo behind, the script says
-so and how to try again. Uninstalling also takes winfo's status line out of Claude Code's settings. If `claude-usage` is installed the script says that winfo shows the same, and removes nothing.
+nothing, and Claude Code running sys-stat-widgets' status line does not get in its way. If an update leaves no sys-stat-widgets behind, the script says
+so and how to try again. If winfo, the app's name up to 1.0, is installed, it is replaced, and its settings, history and status line are taken over. Uninstalling also takes sys-stat-widgets' status line out of Claude Code's settings. If `claude-usage` is installed the script says that sys-stat-widgets shows the same, and removes nothing.
 
 ## Displays
 
@@ -208,28 +208,28 @@ Measured in a release install on the current PC (32 threads), Sliver, updating o
 
 ## Privacy
 
-No telemetry. Clicking a day opens a link, or Outlook, with nothing but the date. winfo itself uses the network for three
+No telemetry. Clicking a day opens a link, or Outlook, with nothing but the date. sys-stat-widgets itself uses the network for three
 things, each only when it is used: Google Calendar, if the user connects it; the calendar link, if the user adds one; and Claude's
 limits, while a Claude gadget is shown. Without them it makes no request at all.
 
 Names of processes stay in memory only, never in the log; only pinned names are in the settings. IP addresses and names of
 networks are neither read nor shown.
 
-Events are kept in memory only, never in a file or the log. From Google, winfo asks for the list of calendars, and for the
+Events are kept in memory only, never in a file or the log. From Google, sys-stat-widgets asks for the list of calendars, and for the
 months that are looked at or, with the calendar in Wide, the current one and those beside it: titles, times, whether an event is
 private, and the user's own answer to an invitation. The permissions are read-only. The key, the sign-in and the names of the calendars are in `google.dat`, encrypted so that only
 this Windows user on this PC can read it. Disconnect takes the sign-in back at Google and deletes it here. Whoever has the
 calendar link can read the calendar, so it is kept encrypted in the same way, in `calendar-link.dat`, never shown again once
 it is saved, and never logged. Remove deletes it; to end the link itself, unpublish the calendar in Outlook. From classic
-Outlook, winfo reads only what is listed under "Events from Outlook", on this PC; nothing of it goes anywhere.
+Outlook, sys-stat-widgets reads only what is listed under "Events from Outlook", on this PC; nothing of it goes anywhere.
 
-**Claude.** Nothing is read before a Claude gadget is turned on. Then winfo reads Claude Code's logs and `stats-cache.json` in its
+**Claude.** Nothing is read before a Claude gadget is turned on. Then sys-stat-widgets reads Claude Code's logs and `stats-cache.json` in its
 folder (`.claude`), and keeps when, with which model, in which project folder and with how many tokens each message was answered.
-What the user or Claude wrote is not kept and never in winfo's log. The status line command keeps only the limits that Claude Code
+What the user or Claude wrote is not kept and never in sys-stat-widgets' log. The status line command keeps only the limits that Claude Code
 hands it. All of this stays on this PC, in `claude.db` or in the database of claude-usage.
 
 The only request about Claude is the backup for the limits, to `api.anthropic.com`. It carries Claude Code's own sign-in, which
-winfo reads from Claude Code's file each time, sends nowhere else, and never keeps, renews, logs or shows. With *Ask Anthropic when
+sys-stat-widgets reads from Claude Code's file each time, sends nowhere else, and never keeps, renews, logs or shows. With *Ask Anthropic when
 that is old* turned off, that file is not even opened; the name of the plan, which is in it, is then not shown.
 
 ## Must never happen

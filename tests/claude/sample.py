@@ -2,8 +2,8 @@
 
 from datetime import UTC, datetime, timedelta
 
-from winfo.claude.models import DayUsage, Split, Usage
-from winfo.claude.view import ClaudeView, LimitRow, format_reset, window_label
+from sys_stat_widgets.claude.models import DayUsage, Split, Usage
+from sys_stat_widgets.claude.view import ClaudeView, LimitRow, format_reset, window_label
 
 NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)  # a Thursday
 TODAY = NOW.date()

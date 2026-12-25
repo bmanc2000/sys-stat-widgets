@@ -7,13 +7,13 @@ import sys
 import pytest
 from PySide6.QtGui import QIcon
 
-from winfo import autostart
-from winfo.cli_tools import launcher
+from sys_stat_widgets import autostart
+from sys_stat_widgets.cli_tools import launcher
 
 # Shell.Application, unlike WScript.Shell, reads any file name.
 _READ = (
     "$ErrorActionPreference = 'Stop'; "
-    "$item = (New-Object -ComObject Shell.Application).NameSpace($env:FOLDER).ParseName('winfo.lnk'); "
+    "$item = (New-Object -ComObject Shell.Application).NameSpace($env:FOLDER).ParseName('sys-stat-widgets.lnk'); "
     "$s = $item.GetLink; $icon = ''; [void]$s.GetIconLocation([ref]$icon); "
     "[IO.File]::WriteAllLines($env:OUT, [string[]]($s.Path, $s.Arguments, $s.WorkingDirectory, $s.Description))"
 )
@@ -30,7 +30,7 @@ def read_shortcut(folder, tmp_path):
 
 def test_startup_folder(monkeypatch, tmp_path):
     assert autostart.startup_dir() == tmp_path / "Startup"
-    monkeypatch.delenv("WINFO_STARTUP_DIR")
+    monkeypatch.delenv("SYS_STAT_WIDGETS_STARTUP_DIR")
     monkeypatch.setenv("APPDATA", str(tmp_path))
     assert autostart.startup_dir() == tmp_path / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
 
@@ -39,22 +39,22 @@ def test_startup_folder(monkeypatch, tmp_path):
 def test_a_real_shortcut(monkeypatch, tmp_path, name):
     folder = tmp_path / name
     folder.mkdir()
-    target = folder / "winfo.exe"
+    target = folder / "sys-stat-widgets.exe"
     target.touch()
-    monkeypatch.setenv("WINFO_STARTUP_DIR", str(folder))
-    monkeypatch.setattr(autostart, "launch_target", lambda: (target, "-m winfo"))
+    monkeypatch.setenv("SYS_STAT_WIDGETS_STARTUP_DIR", str(folder))
+    monkeypatch.setattr(autostart, "launch_target", lambda: (target, "-m sys-stat-widgets"))
     assert not autostart.is_enabled()
     autostart.set_enabled(True)
     assert autostart.is_enabled()
-    assert read_shortcut(folder, tmp_path) == [str(target), "-m winfo", str(folder), "Desktop gadget strip"]
-    assert "winfo.ico".encode("utf-16-le") in (folder / "winfo.lnk").read_bytes()
+    assert read_shortcut(folder, tmp_path) == [str(target), "-m sys-stat-widgets", str(folder), "Desktop gadget strip"]
+    assert "sys-stat-widgets.ico".encode("utf-16-le") in (folder / "sys-stat-widgets.lnk").read_bytes()
     autostart.set_enabled(False)
     autostart.set_enabled(False)  # already gone
     assert not autostart.is_enabled()
 
 
 def test_failure_is_logged_not_raised(monkeypatch, caplog, tmp_path):
-    monkeypatch.setenv("WINFO_STARTUP_DIR", str(tmp_path / "no such folder"))
+    monkeypatch.setenv("SYS_STAT_WIDGETS_STARTUP_DIR", str(tmp_path / "no such folder"))
     autostart.set_enabled(True)
     assert "Start at login" in caplog.text
     assert not autostart.is_enabled()
@@ -63,24 +63,24 @@ def test_failure_is_logged_not_raised(monkeypatch, caplog, tmp_path):
 @pytest.mark.parametrize(("folder", "code"), [("made", 0), ("no such folder", 1)])
 def test_the_installer_has_shortcuts_made(monkeypatch, tmp_path, root_logger, folder, code):
     (tmp_path / "made").mkdir()
-    target = tmp_path / "winfo.exe"
+    target = tmp_path / "sys-stat-widgets.exe"
     target.touch()
     monkeypatch.setattr(autostart, "launch_target", lambda: (target, ""))
-    monkeypatch.setattr(sys, "argv", ["winfo", "--make-shortcut", str(tmp_path / folder)])
+    monkeypatch.setattr(sys, "argv", ["sys-stat-widgets", "--make-shortcut", str(tmp_path / folder)])
     monkeypatch.setattr(launcher.importlib, "import_module", lambda _name: pytest.fail("Qt is not needed"))
     with pytest.raises(SystemExit) as ended:
         launcher.main()
     assert ended.value.code == code
-    assert (tmp_path / folder / "winfo.lnk").exists() == (code == 0)
+    assert (tmp_path / folder / "sys-stat-widgets.lnk").exists() == (code == 0)
 
 
 def test_what_is_started(monkeypatch, tmp_path):
     monkeypatch.setattr(autostart.shutil, "which", lambda _name: None)
     monkeypatch.setattr(sys, "executable", str(tmp_path / "python.exe"))
     (tmp_path / "pythonw.exe").touch()
-    assert autostart.launch_target() == (tmp_path / "pythonw.exe", "-m winfo.cli_tools.launcher")
-    (tmp_path / "winfo.exe").touch()
-    assert autostart.launch_target() == (tmp_path / "winfo.exe", "")
+    assert autostart.launch_target() == (tmp_path / "pythonw.exe", "-m sys_stat_widgets.cli_tools.launcher")
+    (tmp_path / "sys-stat-widgets.exe").touch()
+    assert autostart.launch_target() == (tmp_path / "sys-stat-widgets.exe", "")
 
 
 def test_icon_file(qapp):

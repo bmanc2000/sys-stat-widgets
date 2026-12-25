@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from winfo.claude.pace import should_ask_backup
+from sys_stat_widgets.claude.pace import should_ask_backup
 
 NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
 

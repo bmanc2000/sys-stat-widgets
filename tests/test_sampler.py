@@ -2,13 +2,13 @@ import dataclasses
 
 import pytest
 
+from sys_stat_widgets.model import CoreKind, GpuAdapter, History, Reading, Topology
+from sys_stat_widgets.sensors import topology
+from sys_stat_widgets.sensors.sampler import DRIVE_SPACE_S, NETWORK_ADAPTERS_S, REMOVABLE_SPACE_S, Sampler
+from sys_stat_widgets.sensors.system import SystemState, read_system
+from sys_stat_widgets.sensors.topology import NetworkAdapter
 from tests import fake_pcs
 from tests.fake_pcs import DEDICATED, GB, INTEGRATED, SOFTWARE, adapter_memory, core_records, counters, engine
-from winfo.model import CoreKind, GpuAdapter, History, Reading, Topology
-from winfo.sensors import topology
-from winfo.sensors.sampler import DRIVE_SPACE_S, NETWORK_ADAPTERS_S, REMOVABLE_SPACE_S, Sampler
-from winfo.sensors.system import SystemState, read_system
-from winfo.sensors.topology import NetworkAdapter
 
 
 class Clock:
@@ -505,7 +505,7 @@ def adapter(name, received=None, sent=None, connected=True, kind="Ethernet", lin
     return NetworkAdapter(name, connected, kind, link, received, sent)
 
 
-def test_traffic_since_winfo_started(clock):
+def test_traffic_since_the_app_started(clock):
     pc = network_pc()
     pc.network = [adapter(WIFI, 5000, 500, kind="Wi-Fi"), adapter(LAN, 100, 10)]
     sampler, _ = start(pc, clock)

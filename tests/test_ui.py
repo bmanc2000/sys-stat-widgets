@@ -8,18 +8,18 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QApplication
 
+from sys_stat_widgets.calendars import MailApp, Outlooks
+from sys_stat_widgets.config import Align, Design, Edge, GadgetId, Layer, StripConfig, Theme
+from sys_stat_widgets.month import Month
+from sys_stat_widgets.placement import Display, Rect
+from sys_stat_widgets.service import CalendarService
+from sys_stat_widgets.ui import toolbar
+from sys_stat_widgets.ui.controller import StripController
+from sys_stat_widgets.ui.designs.base import Browsing
+from sys_stat_widgets.ui.displays import current_displays
+from sys_stat_widgets.win32.messages import Event
 from tests import fake_pcs
 from tests.test_sliver import GADGETS, NOW, make_view
-from winfo.calendars import MailApp, Outlooks
-from winfo.config import Align, Design, Edge, GadgetId, Layer, StripConfig, Theme
-from winfo.month import Month
-from winfo.placement import Display, Rect
-from winfo.service import CalendarService
-from winfo.ui import toolbar
-from winfo.ui.controller import StripController
-from winfo.ui.designs.base import Browsing
-from winfo.ui.displays import current_displays
-from winfo.win32.messages import Event
 
 NO_OUTLOOK = Outlooks()
 CLASSIC = Outlooks(classic=True, mail_app=MailApp.CLASSIC_OUTLOOK)
@@ -271,8 +271,8 @@ def test_failure_while_painting_is_logged_once_and_ends_the_painter(desk, caplog
 
 @pytest.mark.parametrize("event", [Event.MOUSE_LOST, Event.LOCKED])
 def test_drag_ends_when_the_mouse_goes_elsewhere(desk, qtbot, monkeypatch, event):
-    monkeypatch.setattr("winfo.ui.glass.messages.has_mouse", lambda: False)
-    monkeypatch.setattr("winfo.ui.glass.messages.read_event", lambda _m: event)
+    monkeypatch.setattr("sys_stat_widgets.ui.glass.messages.has_mouse", lambda: False)
+    monkeypatch.setattr("sys_stat_widgets.ui.glass.messages.read_event", lambda _m: event)
     desk.start()
     before = desk.strip.pos()
     desk.controller.show_toolbar()
@@ -285,8 +285,8 @@ def test_drag_ends_when_the_mouse_goes_elsewhere(desk, qtbot, monkeypatch, event
 
 
 def test_drag_goes_on_while_a_window_has_the_mouse(desk, qtbot, monkeypatch):
-    monkeypatch.setattr("winfo.ui.glass.messages.has_mouse", lambda: True)
-    monkeypatch.setattr("winfo.ui.glass.messages.read_event", lambda _m: Event.MOUSE_LOST)
+    monkeypatch.setattr("sys_stat_widgets.ui.glass.messages.has_mouse", lambda: True)
+    monkeypatch.setattr("sys_stat_widgets.ui.glass.messages.read_event", lambda _m: Event.MOUSE_LOST)
     desk.start()
     desk.drag(QPoint(30, 30), QPoint(700, 300))
     desk.strip.nativeEvent(b"", 0)

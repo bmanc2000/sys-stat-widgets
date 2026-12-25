@@ -12,8 +12,8 @@ from urllib.error import HTTPError, URLError
 
 import pytest
 
-from winfo.claude import store
-from winfo.claude.limits_api import (
+from sys_stat_widgets.claude import store
+from sys_stat_widgets.claude.limits_api import (
     BETA_HEADER,
     USAGE_URL,
     BackupError,
@@ -23,7 +23,7 @@ from winfo.claude.limits_api import (
     poll,
     read_token,
 )
-from winfo.claude.models import LimitSnapshot
+from sys_stat_widgets.claude.models import LimitSnapshot
 
 FIXTURES = Path(__file__).parents[1] / "fixtures" / "claude"
 NOW = datetime(2026, 12, 23, 12, 0, tzinfo=UTC)
@@ -168,7 +168,7 @@ def test_fetch_sends_headers():
     assert {k.lower(): v for k, v in request.header_items()} == {
         "authorization": "Bearer tok",
         "anthropic-beta": BETA_HEADER,
-        "user-agent": "winfo",
+        "user-agent": "sys-stat-widgets",
         "accept": "application/json",
     }
 

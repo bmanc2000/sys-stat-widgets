@@ -6,12 +6,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from winfo.model import GpuAdapter, Memory
-from winfo.sensors.source import COUNTERS, Counters
-from winfo.sensors.topology import NetworkAdapter, parse_cores
+from sys_stat_widgets.model import GpuAdapter, Memory
+from sys_stat_widgets.sensors.source import COUNTERS, Counters
+from sys_stat_widgets.sensors.topology import NetworkAdapter, parse_cores
 
 if TYPE_CHECKING:
-    from winfo.sensors.system import SystemState
+    from sys_stat_widgets.sensors.system import SystemState
 
 FIXTURES = Path(__file__).parent / "fixtures"
 GB = 1024**3

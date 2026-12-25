@@ -8,11 +8,22 @@ from PySide6.QtCore import QModelIndex, QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from winfo.calendars import GoogleStatus, Link, LinkState, LinkStatus, MailApp, Outlooks
-from winfo.config import USUAL_GADGETS, Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
-from winfo.google import Calendar
-from winfo.placement import Display, Rect
-from winfo.ui.settings import Facts, SettingsWindow, Tab
+from sys_stat_widgets.calendars import GoogleStatus, Link, LinkState, LinkStatus, MailApp, Outlooks
+from sys_stat_widgets.config import (
+    USUAL_GADGETS,
+    Align,
+    CalendarApp,
+    Config,
+    Design,
+    Edge,
+    GadgetId,
+    Layer,
+    StripConfig,
+    Theme,
+)
+from sys_stat_widgets.google import Calendar
+from sys_stat_widgets.placement import Display, Rect
+from sys_stat_widgets.ui.settings import Facts, SettingsWindow, Tab
 
 STRONG = Qt.FocusPolicy.StrongFocus
 SCREEN = Rect(0, 0, 2560, 1440)
@@ -291,12 +302,12 @@ def test_calendar(window):
     assert "need classic Outlook" in window.calendar_note.text()
     window.set_facts(replace(FACTS, outlooks=classic, events_refused=True))
     window.events.click()
-    assert "does not let winfo" in window.calendar_note.text()
+    assert "does not let sys-stat-widgets" in window.calendar_note.text()
 
 
 def test_google_card_uses_the_clock_of_the_strip(window, monkeypatch):
     now = datetime(2031, 5, 1, 9)  # noqa: DTZ001
-    monkeypatch.setattr("winfo.ui.google_card.local_now", lambda: now, raising=False)
+    monkeypatch.setattr("sys_stat_widgets.ui.google_card.local_now", lambda: now, raising=False)
     status = GoogleStatus(Link.CONNECTED, updated=now - timedelta(hours=3))
     window.set_facts(replace(FACTS, google=status))
     assert window.google.updated.text() == "Updated 3 hours ago"

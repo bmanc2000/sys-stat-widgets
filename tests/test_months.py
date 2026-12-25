@@ -8,17 +8,17 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtWidgets import QApplication
 
+from sys_stat_widgets.calendars import MailApp, Outlooks
+from sys_stat_widgets.config import Align, CalendarApp, Config, Design, Edge, GadgetId
+from sys_stat_widgets.events import CalendarEvent, Column, Events, Kind, State, ago
+from sys_stat_widgets.month import Month
+from sys_stat_widgets.placement import Display, Rect
+from sys_stat_widgets.service import CalendarService, Pace
+from sys_stat_widgets.ui.designs.base import Box, Circle, OpenIn, Text
+from sys_stat_widgets.ui.months import draw_months, shortened
+from sys_stat_widgets.ui.tables import TOP
 from tests.test_sliver import NOW
 from tests.test_ui import CLASSIC, Desk, click, desk, hover  # noqa: F401
-from winfo.calendars import MailApp, Outlooks
-from winfo.config import Align, CalendarApp, Config, Design, Edge, GadgetId
-from winfo.events import CalendarEvent, Column, Events, Kind, State, ago
-from winfo.month import Month
-from winfo.placement import Display, Rect
-from winfo.service import CalendarService, Pace
-from winfo.ui.designs.base import Box, Circle, OpenIn, Text
-from winfo.ui.months import draw_months, shortened
-from winfo.ui.tables import TOP
 
 pytestmark = pytest.mark.usefixtures("qapp")  # fonts need it
 
@@ -92,7 +92,7 @@ def test_size_is_the_same_for_every_day():
     [
         (State.READING, "Reading events"),
         (State.CLOSED, "Open Outlook to see events"),
-        (State.REFUSED, "does not let winfo"),
+        (State.REFUSED, "does not let sys-stat-widgets"),
         (State.SIGN_IN, "Sign in again"),
         (State.FAILED, "can't be read"),
     ],
@@ -259,8 +259,10 @@ class Source:
 def feed(qtbot, monkeypatch):
     """A service with one source, a clock to turn, and no waiting."""
     clock = [1000.0]
-    monkeypatch.setattr("winfo.service.time", type("Clock", (), {"monotonic": staticmethod(lambda: clock[0])}))
-    monkeypatch.setattr("winfo.service._READ_AFTER_MS", 0)
+    monkeypatch.setattr(
+        "sys_stat_widgets.service.time", type("Clock", (), {"monotonic": staticmethod(lambda: clock[0])})
+    )
+    monkeypatch.setattr("sys_stat_widgets.service._READ_AFTER_MS", 0)
     service = CalendarService(lambda _url: None)
     source = Source(event("Piano"))
     service.connect_source(Kind.GOOGLE, source, QUICK)
@@ -399,7 +401,7 @@ def test_source_that_says_how_long_to_wait_is_left_alone_that_long(feed):
 
 def test_age_of_events_is_told_by_the_clock_of_the_strip(feed, monkeypatch):
     now = [datetime(2031, 5, 1, 9)]  # noqa: DTZ001
-    monkeypatch.setattr("winfo.service.local_now", lambda: now[0])
+    monkeypatch.setattr("sys_stat_widgets.service.local_now", lambda: now[0])
     feed.look()
     assert feed.feeds[Kind.GOOGLE].updated == now[0]
     feed.source.state = State.FAILED

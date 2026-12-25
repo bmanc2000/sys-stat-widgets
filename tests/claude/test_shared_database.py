@@ -1,4 +1,4 @@
-"""One file, two programs: winfo and claude-usage write to the same database at the same time."""
+"""One file, two programs: sys-stat-widgets and claude-usage write to the same database at the same time."""
 
 import json
 import os
@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from winfo.claude import ingest, paths, statusline, store
-from winfo.claude.models import LimitSnapshot, MessageUsage
+from sys_stat_widgets.claude import ingest, paths, statusline, store
+from sys_stat_widgets.claude.models import LimitSnapshot, MessageUsage
 
 ROOT = Path(__file__).parents[2]
 FIXTURES = ROOT / "tests" / "fixtures" / "claude"

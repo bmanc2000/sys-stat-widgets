@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from winfo.claude import store
+from sys_stat_widgets.claude import store
 
 
 @pytest.fixture(autouse=True)
@@ -46,7 +46,7 @@ def real_fonts(qapp):
     """Segoe UI, for tests about the width of texts: Qt's offscreen platform has no fonts of its own."""
     from PySide6.QtGui import QFontDatabase
 
-    from winfo.ui import theme
+    from sys_stat_widgets.ui import theme
 
     folder = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "Fonts"
     fonts = [QFontDatabase.addApplicationFont(str(folder / name)) for name in ("segoeui.ttf", "seguisb.ttf")]

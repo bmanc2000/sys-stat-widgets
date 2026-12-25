@@ -8,11 +8,11 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from winfo import outlook
-from winfo.cli_tools import outlook_helper
-from winfo.events import CalendarEvent, Events, State, clock
-from winfo.outlook import OutlookEvents, open_day, pack, read_calendar, show_calendar, unpack
-from winfo.win32 import dispatch
+from sys_stat_widgets import outlook
+from sys_stat_widgets.cli_tools import outlook_helper
+from sys_stat_widgets.events import CalendarEvent, Events, State, clock
+from sys_stat_widgets.outlook import OutlookEvents, open_day, pack, read_calendar, show_calendar, unpack
+from sys_stat_widgets.win32 import dispatch
 
 FIRST, AFTER = date(2026, 11, 1), date(2027, 2, 1)
 SECRET = "Merger with Contoso"
@@ -386,7 +386,7 @@ def test_com_errors_have_the_real_code():
 
 
 def test_dates_for_a_filter_are_in_the_users_format():
-    from winfo.win32.localtime import short_midnight
+    from sys_stat_widgets.win32.localtime import short_midnight
 
     text = short_midnight(date(2026, 12, 24))
     assert "24" in text

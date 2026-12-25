@@ -5,11 +5,11 @@ from datetime import UTC, timedelta
 
 import pytest
 
+from sys_stat_widgets.claude.details import gadget_details, limit_details, usage_details
+from sys_stat_widgets.claude.models import Split, Usage
+from sys_stat_widgets.config import CLAUDE_GADGETS
+from sys_stat_widgets.view import UNKNOWN
 from tests.claude.sample import TODAY, empty_limit, limit, usage, view
-from winfo.claude.details import gadget_details, limit_details, usage_details
-from winfo.claude.models import Split, Usage
-from winfo.config import CLAUDE_GADGETS
-from winfo.view import UNKNOWN
 
 
 def cells(table):

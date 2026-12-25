@@ -5,9 +5,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from winfo.claude import store
-from winfo.claude.models import LimitSnapshot, MessageUsage, Split, Usage
-from winfo.claude.view import (
+from sys_stat_widgets.claude import store
+from sys_stat_widgets.claude.models import LimitSnapshot, MessageUsage, Split, Usage
+from sys_stat_widgets.claude.view import (
     LastPoll,
     bar_color,
     build_view,
@@ -19,7 +19,7 @@ from winfo.claude.view import (
     share,
     window_label,
 )
-from winfo.config import Config
+from sys_stat_widgets.config import Config
 
 TZ = ZoneInfo("America/Los_Angeles")
 NOW = datetime(2026, 12, 23, 9, 18, tzinfo=TZ).astimezone(UTC)  # a Wednesday
@@ -436,8 +436,8 @@ def test_plan_and_age_of_the_tokens(conn):
 
 def test_times_are_those_of_the_place_the_pc_is_in_now(conn, monkeypatch):
     """Python itself keeps the time zone it found at the start."""
-    from winfo.ui.designs.claude_parts import short_resets
-    from winfo.win32 import localtime
+    from sys_stat_widgets.ui.designs.claude_parts import short_resets
+    from sys_stat_widgets.win32 import localtime
 
     tokyo, from_utc = localtime.find_zone("Asia/Tokyo"), localtime.from_utc
     monkeypatch.setattr(localtime, "from_utc", lambda at, zone=None: from_utc(at, zone or tokyo))

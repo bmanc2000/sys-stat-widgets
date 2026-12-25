@@ -7,11 +7,11 @@ import sys
 
 import pytest
 
-from winfo.claude import paths, setup
-from winfo.claude.setup import Line, add_line, line_state, remove_line
-from winfo.cli_tools import claude_setup
+from sys_stat_widgets.claude import paths, setup
+from sys_stat_widgets.claude.setup import Line, add_line, line_state, remove_line
+from sys_stat_widgets.cli_tools import claude_setup
 
-OURS = {"type": "command", "command": "winfo-statusline"}
+OURS = {"type": "command", "command": "sys-stat-widgets-statusline"}
 OTHERS = {"type": "command", "command": "my-line.ps1"}
 
 
@@ -34,7 +34,7 @@ def read(settings):
 
 
 def backup(settings):
-    return settings.with_name("settings.json.bak-winfo")
+    return settings.with_name("settings.json.bak-sys-stat-widgets")
 
 
 def test_added_when_there_is_none_and_other_settings_are_kept(settings):
@@ -43,7 +43,11 @@ def test_added_when_there_is_none_and_other_settings_are_kept(settings):
     assert add_line() is Line.OURS
     assert read(settings) == {"model": "opus", "env": {"A": "é"}, "statusLine": OURS}
     assert backup(settings).read_bytes() == before
-    assert sorted(p.name for p in settings.parent.iterdir()) == ["projects", "settings.json", "settings.json.bak-winfo"]
+    assert sorted(p.name for p in settings.parent.iterdir()) == [
+        "projects",
+        "settings.json",
+        "settings.json.bak-sys-stat-widgets",
+    ]
 
 
 def test_made_when_there_is_no_settings_file(settings):
@@ -88,7 +92,7 @@ def test_settings_with_a_byte_order_mark(settings):
 
 def test_each_change_keeps_a_copy_and_the_first_one_stays(settings):
     def copies():
-        return {p.read_text(encoding="utf-8") for p in settings.parent.glob("settings.json.bak-winfo-*")}
+        return {p.read_text(encoding="utf-8") for p in settings.parent.glob("settings.json.bak-sys-stat-widgets-*")}
 
     backup(settings).write_text("original", encoding="utf-8")
     put(settings, model="opus")
@@ -158,7 +162,7 @@ def test_a_change_at_the_same_moment_wins(settings, monkeypatch, caplog):
     with caplog.at_level(logging.DEBUG):
         assert add_line() is Line.FAILED
     assert read(settings) == {"model": "secret-model"}
-    assert not list(settings.parent.glob("*.tmp-winfo"))
+    assert not list(settings.parent.glob("*.tmp-sys-stat-widgets"))
     assert "secret-model" not in caplog.text
 
 
@@ -171,7 +175,7 @@ def test_a_file_that_cannot_be_replaced(settings, monkeypatch):
     monkeypatch.setattr(type(settings), "replace", refuse)
     assert add_line() is Line.FAILED
     assert read(settings) == {}
-    assert not list(settings.parent.glob("*.tmp-winfo"))
+    assert not list(settings.parent.glob("*.tmp-sys-stat-widgets"))
 
 
 def test_command(settings, capsys):
@@ -180,7 +184,7 @@ def test_command(settings, capsys):
     put(settings, statusLine=OTHERS)
     assert claude_setup.main(["--add"]) == 1
     assert "left alone" in capsys.readouterr().out
-    assert claude_setup.main(["--remove"]) == 0  # nothing of winfo's is left
+    assert claude_setup.main(["--remove"]) == 0  # nothing of sys-stat-widgets' is left
     settings.write_text("{ not json", encoding="utf-8")
     assert claude_setup.main(["--remove"]) == 1
     put(settings, statusLine=OTHERS)
@@ -190,6 +194,41 @@ def test_command(settings, capsys):
     assert set(setup.MESSAGES) == set(Line)
 
 
+WINFOS = {"type": "command", "command": "winfo-statusline"}
+
+
+def test_the_line_of_winfo_is_replaced(settings):
+    put(settings, model="opus", statusLine=WINFOS)
+    assert claude_setup.main(["--replace-winfo"]) == 0
+    assert read(settings) == {"model": "opus", "statusLine": OURS}
+    assert backup(settings).exists()
+
+
+def test_connecting_replaces_the_line_of_winfo(settings):
+    put(settings, statusLine=WINFOS)
+    assert line_state() is Line.NONE
+    assert add_line() is Line.OURS
+    assert read(settings) == {"statusLine": OURS}
+
+
+@pytest.mark.parametrize("data", [{}, {"statusLine": OTHERS}, {"statusLine": OURS}, {"statusLine": {}}])
+def test_nothing_else_is_replaced(settings, data):
+    put(settings, **data)
+    before = settings.read_bytes()
+    assert claude_setup.main(["--replace-winfo"]) == 0
+    assert settings.read_bytes() == before
+
+
+def test_the_line_of_winfo_stays_if_ours_can_not_be_found(settings, monkeypatch):
+    put(settings, statusLine=WINFOS)
+    monkeypatch.setattr(setup.shutil, "which", lambda _name: None)
+    assert claude_setup.main(["--replace-winfo"]) == 1
+    assert read(settings) == {"statusLine": WINFOS}
+
+
 def test_command_does_not_load_qt():
-    code = "import sys, winfo.cli_tools.claude_setup; sys.exit(any(m.startswith('PySide6') for m in sys.modules))"
+    code = (
+        "import sys, sys_stat_widgets.cli_tools.claude_setup; "
+        "sys.exit(any(m.startswith('PySide6') for m in sys.modules))"
+    )
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

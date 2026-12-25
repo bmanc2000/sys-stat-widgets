@@ -10,22 +10,22 @@ import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QSystemTrayIcon
 
+from sys_stat_widgets import autostart, groups, startup_error
+from sys_stat_widgets.cli_tools import app as app_module
+from sys_stat_widgets.cli_tools import launcher
+from sys_stat_widgets.config import Config, ConfigFile, Design, Edge, GadgetId, Layer, StripConfig
+from sys_stat_widgets.groups import next_design
+from sys_stat_widgets.placement import Display, Rect
+from sys_stat_widgets.service import Settings
+from sys_stat_widgets.ui import glass as ui_glass
+from sys_stat_widgets.ui.tray import Tray, make_icon
+from sys_stat_widgets.win32.zorder import FullScreen
 from tests import fake_pcs
-from winfo import autostart, groups, startup_error
-from winfo.cli_tools import app as app_module
-from winfo.cli_tools import launcher
-from winfo.config import Config, ConfigFile, Design, Edge, GadgetId, Layer, StripConfig
-from winfo.groups import next_design
-from winfo.placement import Display, Rect
-from winfo.service import Settings
-from winfo.ui import glass as ui_glass
-from winfo.ui.tray import Tray, make_icon
-from winfo.win32.zorder import FullScreen
 
 
 @pytest.fixture
 def app(qtbot, monkeypatch):
-    monkeypatch.setattr("winfo.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
+    monkeypatch.setattr("sys_stat_widgets.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
     opened = []
     monkeypatch.setattr(app_module, "open_url", lambda _url: True)
     ConfigFile().save(Config())  # one group, as 0.1.0 made it
@@ -108,7 +108,9 @@ def test_calendar_link_is_added_from_the_settings(app, monkeypatch):
     card.field.setText("http://example.com/calendar.ics")
     card.add_button.click()
     assert "https://" in card.problem.text()
-    monkeypatch.setattr("winfo.service.threading.Thread.start", lambda _self: None)  # so that nothing is asked
+    monkeypatch.setattr(
+        "sys_stat_widgets.service.threading.Thread.start", lambda _self: None
+    )  # so that nothing is asked
     card.field.setText("https://example.com/calendar.ics")
     card.add_button.click()
     assert not card.cancel_button.isHidden()
@@ -142,14 +144,14 @@ def test_quit(app, qtbot):
 
 def test_icon_has_every_size(qapp):
     assert len(make_icon().availableSizes()) == 5
-    assert Tray(lambda: True, lambda: True, lambda: True).toolTip() == "winfo"
+    assert Tray(lambda: True, lambda: True, lambda: True).toolTip() == "sys-stat-widgets"
 
 
 def test_second_launch_asks_the_first_to_show(qapp, qtbot):
-    name = f"winfo-test-{uuid.uuid4().hex}"
+    name = f"sys-stat-widgets-test-{uuid.uuid4().hex}"
     code = (
         "import sys; from PySide6.QtCore import QCoreApplication; "
-        "from winfo.cli_tools.app import ensure_single_instance; "
+        "from sys_stat_widgets.cli_tools.app import ensure_single_instance; "
         "app = QCoreApplication([]); sys.exit(0 if ensure_single_instance(app, sys.argv[1]) is None else 3)"
     )
     first = app_module.ensure_single_instance(qapp, name)
@@ -169,21 +171,21 @@ def test_quit_option_ends_the_running_one(qapp, qtbot, monkeypatch):
     first = app_module.ensure_single_instance(qapp)
     try:
         with qtbot.waitSignal(first.quit_requested, timeout=20_000):
-            command = [sys.executable, "-m", "winfo.cli_tools.launcher", app_module.QUIT_OPTION]
+            command = [sys.executable, "-m", "sys_stat_widgets.cli_tools.launcher", app_module.QUIT_OPTION]
             second = subprocess.Popen(command)
             qtbot.waitUntil(lambda: second.poll() is not None, timeout=20_000)
         assert second.returncode == 0
     finally:
         first.close()
-    monkeypatch.setattr(sys, "argv", ["winfo", app_module.QUIT_OPTION])
+    monkeypatch.setattr(sys, "argv", ["sys-stat-widgets", app_module.QUIT_OPTION])
     assert app_module._run() == 0  # nothing to end
 
 
 def test_each_data_folder_has_its_own_instance(monkeypatch, tmp_path):
     names = {app_module.server_name()}
-    monkeypatch.setenv("WINFO_HOME", str(tmp_path / "other"))
+    monkeypatch.setenv("SYS_STAT_WIDGETS_HOME", str(tmp_path / "other"))
     names.add(app_module.server_name())
-    monkeypatch.delenv("WINFO_HOME")
+    monkeypatch.delenv("SYS_STAT_WIDGETS_HOME")
     names.add(app_module.server_name())
     assert len(names) == 3
 
@@ -211,7 +213,7 @@ def test_failure_while_starting_is_shown(monkeypatch, root_logger):
     assert stop.value.code == 1
     assert "RuntimeError: no display" in shown[0]
     assert "second line" not in shown[0]
-    assert "winfo.log" in shown[0]
+    assert "sys-stat-widgets.log" in shown[0]
 
 
 def test_launcher_says_so_when_qt_does_not_load(monkeypatch, root_logger):
@@ -271,7 +273,7 @@ def test_pinning_in_the_strip_is_saved(app):
 
 
 def make_app(monkeypatch):
-    monkeypatch.setattr("winfo.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
+    monkeypatch.setattr("sys_stat_widgets.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
     a = app_module.App(opener=lambda _path: None)
     a.full = {}  # a full-screen app by the window it was asked for
     a._full_screen_beside = a.full.get

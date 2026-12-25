@@ -6,14 +6,14 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtWidgets import QApplication
 
+from sys_stat_widgets.claude.details import Details, Row, Table, gadget_details
+from sys_stat_widgets.config import CLAUDE_GADGETS, ClaudeMeasure, Design, Edge, GadgetId, StripConfig
+from sys_stat_widgets.ui import toolbar
+from sys_stat_widgets.ui.claude_tables import draw_claude_details, wrap
+from sys_stat_widgets.ui.designs.base import Box, Circle, Text
 from tests.claude.sample import TODAY, limit, usage, view
 from tests.test_sliver import make_view
 from tests.test_ui import Desk, hover, picture
-from winfo.claude.details import Details, Row, Table, gadget_details
-from winfo.config import CLAUDE_GADGETS, ClaudeMeasure, Design, Edge, GadgetId, StripConfig
-from winfo.ui import toolbar
-from winfo.ui.claude_tables import draw_claude_details, wrap
-from winfo.ui.designs.base import Box, Circle, Text
 
 LIMITS, USAGE, DAYS = CLAUDE_GADGETS
 LEFT_BUTTON = Qt.MouseButton.LeftButton

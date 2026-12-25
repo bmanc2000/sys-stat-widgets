@@ -11,21 +11,21 @@ from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QApplication
 
+from sys_stat_widgets.config import USUAL_GADGETS, Design, Edge, GadgetId, StripConfig
+from sys_stat_widgets.events import CalendarEvent, Column, Events, Kind, State, coming
+from sys_stat_widgets.model import Drive, Gpu, Memory, Network
+from sys_stat_widgets.month import Month
+from sys_stat_widgets.processes import KEPT, Program, Programs
+from sys_stat_widgets.ui import theme as themes
+from sys_stat_widgets.ui.designs import get_design, process_list
+from sys_stat_widgets.ui.designs.base import Box, Browsing, Circle, Drawing, OpenIn, Pin, Text
+from sys_stat_widgets.ui.program_lists import add_programs
+from sys_stat_widgets.view import UNKNOWN
 from tests import fake_pcs
 from tests.fake_pcs import GB
 from tests.test_months import QUICK
 from tests.test_sliver import NOW, make_view, uniform
 from tests.test_ui import desk, hover, picture  # noqa: F401
-from winfo.config import USUAL_GADGETS, Design, Edge, GadgetId, StripConfig
-from winfo.events import CalendarEvent, Column, Events, Kind, State, coming
-from winfo.model import Drive, Gpu, Memory, Network
-from winfo.month import Month
-from winfo.processes import KEPT, Program, Programs
-from winfo.ui import theme as themes
-from winfo.ui.designs import get_design, process_list
-from winfo.ui.designs.base import Box, Browsing, Circle, Drawing, OpenIn, Pin, Text
-from winfo.ui.program_lists import add_programs
-from winfo.view import UNKNOWN
 
 pytestmark = pytest.mark.usefixtures("qapp")  # fonts need it
 

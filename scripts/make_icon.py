@@ -1,4 +1,7 @@
-"""Write winfo/winfo.ico, for shortcuts, from the drawing used in the tray. Run again when that drawing changes."""
+"""Write sys_stat_widgets/sys-stat-widgets.ico, for shortcuts, from the drawing used in the tray.
+
+Run again when that drawing changes.
+"""
 
 import os
 import struct
@@ -7,7 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import QBuffer, QIODevice, QSize
 from PySide6.QtGui import QGuiApplication
 
-from winfo.autostart import ICON
+from sys_stat_widgets.autostart import ICON
 
 SIZES = (16, 24, 32, 48, 64, 128, 256)
 
@@ -26,7 +29,7 @@ def pack(images: list[tuple[int, bytes]]) -> bytes:
 def main() -> None:
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     app = QGuiApplication([])
-    from winfo.ui.tray import make_icon
+    from sys_stat_widgets.ui.tray import make_icon
 
     icon = make_icon(SIZES)
     images = []

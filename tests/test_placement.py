@@ -2,9 +2,9 @@ import random
 
 import pytest
 
-from winfo import placement
-from winfo.config import Align, Edge
-from winfo.placement import Display, Group, Placed, Rect, Target
+from sys_stat_widgets import placement
+from sys_stat_widgets.config import Align, Edge
+from sys_stat_widgets.placement import Display, Group, Placed, Rect, Target
 
 # A main display with a taskbar at the bottom, one at 150% to its left and higher up, and one above it.
 MAIN = Display("main", Rect(0, 0, 1920, 1080), Rect(0, 0, 1920, 1032), primary=True)

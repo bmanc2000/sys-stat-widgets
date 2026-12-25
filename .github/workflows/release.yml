@@ -73,7 +73,7 @@ jobs:
           # The installer installs its own release: stamp the version into it and attach it.
           sed "s/__VERSION__/$VERSION/" scripts/install.ps1 > "$RUNNER_TEMP/install.ps1"
           grep -q "'$VERSION'" "$RUNNER_TEMP/install.ps1"
-          wheel="dist/winfo-$VERSION-py3-none-any.whl" # the name the installer asks for
+          wheel="dist/sys_stat_widgets-$VERSION-py3-none-any.whl" # the name the installer asks for
           test -f "$wheel"
           gh release create "v$VERSION" "$wheel" "$RUNNER_TEMP/install.ps1" --title "v$VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md" --target "$GITHUB_SHA"
@@ -88,7 +88,7 @@ jobs:
           next=$(task get-version | tr -d '\r')
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .bumpversion.toml winfo/version.py hatch_dynamic_version.py RELEASE_NOTES.md
+          git add .bumpversion.toml sys_stat_widgets/version.py manage_versions.py RELEASE_NOTES.md
           git commit -m "Bump version to $next after release"
 
       - name: Push it to main

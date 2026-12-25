@@ -1,5 +1,12 @@
 # 1.0.1-dev0
 
+## Changed
+- winfo is now called sys-stat-widgets. The install line replaces an installed winfo and takes over its settings, sign-ins,
+  history, start at login and Claude Code status line. The commands are now `sys-stat-widgets`, `sys-stat-widgets-statusline`
+  and `sys-stat-widgets-claude-setup`, and settings are in `%LOCALAPPDATA%\sys-stat-widgets`
+- The README names the license of Qt (LGPL v3), which the app uses through PySide6
+- `hatch_dynamic_version.py` is now `manage_versions.py`, as in claude-usage
+
 # 1.0.0
 
 ## Added

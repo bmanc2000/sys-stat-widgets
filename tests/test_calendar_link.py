@@ -12,12 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from winfo import calendar_link, paths, vault
-from winfo.calendar_link import GoneError, KeptLink, LinkError, LinkEvents, fetch, ics_address
-from winfo.calendars import LinkState, MailApp, Opens, Outlooks
-from winfo.config import CalendarApp, Config
-from winfo.events import Kind, State
-from winfo.service import CalendarLink, CalendarService
+from sys_stat_widgets import calendar_link, paths, vault
+from sys_stat_widgets.calendar_link import GoneError, KeptLink, LinkError, LinkEvents, fetch, ics_address
+from sys_stat_widgets.calendars import LinkState, MailApp, Opens, Outlooks
+from sys_stat_widgets.config import CalendarApp, Config
+from sys_stat_widgets.events import Kind, State
+from sys_stat_widgets.service import CalendarLink, CalendarService
 
 SECRET = "0123456789abcdef"
 LINK = f"https://outlook.office365.com/owa/calendar/{SECRET}@example.com/{SECRET}9/calendar.html"
@@ -168,7 +168,7 @@ def test_what_is_sent(outlook):
     fetch(FILE)
     ((path, headers),) = outlook.asked
     assert path == FILE.removeprefix("https://outlook.office365.com")
-    assert headers["User-Agent"] == "winfo"
+    assert headers["User-Agent"] == "sys-stat-widgets"
     assert not {"Cookie", "Referer", "Authorization", "If-None-Match", "If-Modified-Since"} & set(headers)
 
 
@@ -407,7 +407,7 @@ def test_what_is_wrong_is_said(outlook, calendars, qtbot, monkeypatch):
     def fail(*_, **__):
         raise PermissionError(FILE)
 
-    monkeypatch.setattr("winfo.config._RETRY_S", 0)
+    monkeypatch.setattr("sys_stat_widgets.config._RETRY_S", 0)
     with monkeypatch.context() as m:
         m.setattr(vault, "save", fail)
         status = add(qtbot, link)

@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from winfo.claude.models import FAMILIES, MessageUsage, Split, Usage, model_family
+from sys_stat_widgets.claude.models import FAMILIES, MessageUsage, Split, Usage, model_family
 
 
 @pytest.mark.parametrize(

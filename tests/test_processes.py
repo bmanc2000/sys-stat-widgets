@@ -8,10 +8,10 @@ import struct
 
 import pytest
 
-from winfo.config import MAX_PINNED, Config
-from winfo.processes import KEPT, ProcessWatch, steady, toggle_pin
-from winfo.sensors import processes as sensor
-from winfo.sensors.processes import Process, ProcessReader, parse_processes, plain_name
+from sys_stat_widgets.config import MAX_PINNED, Config
+from sys_stat_widgets.processes import KEPT, ProcessWatch, steady, toggle_pin
+from sys_stat_widgets.sensors import processes as sensor
+from sys_stat_widgets.sensors.processes import Process, ProcessReader, parse_processes, plain_name
 
 SECOND = 10_000_000  # of processor time
 MB = 1024**2

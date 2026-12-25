@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>winfo calendar event mockups</title>
+<title>sys-stat-widgets calendar event mockups</title>
 <meta name="claude:search" content="Interactive mockup comparing three layouts for calendar events in a desktop gadget's three-month pop-up. Google Calendar and Outlook events are told apart by name, badge, colour and marker shape. Viewers point at days, switch which calendars are connected and change dark or light glass. Also shows the screens for connecting a Google account.">
 <style>
 :root{color-scheme:dark;--tint:#0c1c26;--ink:#fff;--dim:#ffffffb8;--trk:#ffffff2b;--edge:#ffffff2e;--mark:#ffd27a;--onmark:#1c1503;--g:#74d69a;--o:#5db2ff;--ong:#06200f;--ono:#04182b;--warn:#ffb36b}
@@ -42,12 +42,12 @@ h2{font:600 16px/1.3 "Segoe UI Variable Display","Segoe UI",sans-serif;margin:0 
 .note{margin:28px 0 0;color:#fff;text-shadow:0 1px 3px #041018cc}
 </style></head><body>
 <svg id="wall" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#174a63"/><stop offset=".45" stop-color="#6ba2a8"/><stop offset=".72" stop-color="#f3cd93"/></linearGradient><linearGradient id="lake" x2="0" y2="1"><stop stop-color="#e2b47c"/><stop offset="1" stop-color="#1d5265"/></linearGradient></defs><path fill="url(#sky)" d="M0 0h1600v700H0z"/><circle cx="1290" cy="330" r="92" fill="#fff0c9"/><path fill="#86adb0" d="M0 500 140 410l120 60 190-170 130 110 90-50 200 150 170-110 150 90 130-160 170 140 110-60v390H0z"/><path fill="#4f8391" d="M0 560 170 470l150 80 160-120 210 140 180-60 190 80 210-190 150 130 180-90v350H0z"/><path fill="#28586a" d="M0 610c200-70 330-10 520 0s300-60 520-20 360 20 560-50v220H0z"/><path fill="url(#lake)" d="M0 680h1600v220H0z"/><path fill="#0a222d" d="M0 900V840c300-30 500 10 800 0s500-20 800 6v54z"/></svg>
-<main><div id="ctl" class="glass"><h1>Google Calendar events in winfo</h1><div class="seg" id="who" aria-label="Connected calendars"></div><div class="seg" id="tone" aria-label="Glass"></div></div>
+<main><div id="ctl" class="glass"><h1>Google Calendar events in sys-stat-widgets</h1><div class="seg" id="who" aria-label="Connected calendars"></div><div class="seg" id="tone" aria-label="Glass"></div></div>
 <div class="opts">
 <section><h2>A. A column for each calendar</h2><p class="why">Google and Outlook each get a named list. With only one connected, its list uses the full width.</p><div class="scroll"><div class="glass fly" data-o="a"></div></div></section>
 <section><h2>B. One list in time order</h2><p class="why">The day reads from morning to evening. Every event is marked and named after its calendar.</p><div class="scroll"><div class="glass fly" data-o="b"></div></div></section>
 <section class="wide"><h2>C. The day beside the months</h2><p class="why">Room for a long day, stacked by calendar. It is shorter but 200 px wider.</p><div class="scroll"><div class="glass fly side" data-o="c"></div></div></section>
-<section class="wide"><h2>Connecting Google in settings</h2><p class="why">Sign-in happens on Google's own page in your browser. winfo asks only to read.</p><div class="set" id="set"></div></section>
+<section class="wide"><h2>Connecting Google in settings</h2><p class="why">Sign-in happens on Google's own page in your browser. sys-stat-widgets asks only to read.</p><div class="set" id="set"></div></section>
 </div><p class="note">All events, names and times here are samples. Point at a day to see its events; click one to open Google Calendar or Outlook.</p></main>
 <script>{
 const $=i=>document.getElementById(i),st={who:'both',tone:'dark',m:0,day:new Date()};
@@ -74,7 +74,7 @@ function draw(){document.body.className=st.tone=='light'?'light':'';document.que
  for(const k of['who','tone'])$(k).querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',st[k]==b.dataset.v))}
 const seg=(k,o)=>{$(k).innerHTML=Object.entries(o).map(([v,l])=>'<button data-v="'+v+'">'+l+'</button>').join('');$(k).onclick=e=>{const b=e.target.closest('button');if(b){st[k]=b.dataset.v;draw()}}};
 const card=(cap,body)=>'<div><p class="cap">'+cap+'</p><div class="glass card"><div class="src">'+badge('g')+NAME.g+'</div>'+body+'</div></div>';
-$('set').innerHTML=[card('Before connecting','<p>Show your Google events in the calendar pop-up. winfo can read them but never change them.</p><button class="btn go">Connect Google Calendar</button>'),
+$('set').innerHTML=[card('Before connecting','<p>Show your Google events in the calendar pop-up. sys-stat-widgets can read them but never change them.</p><button class="btn go">Connect Google Calendar</button>'),
 card('While signing in','<p>Finish signing in on the Google page that opened in your browser.</p><button class="btn">Cancel</button>'),
 card('Connected','<p>you@example.com</p>'+['Personal','Family','Birthdays'].map((n,i)=>'<label><input type="checkbox" id="c'+i+'"'+(i<2?' checked':'')+'>'+n+'</label>').join('')+'<div class="foot"><small>Updated 3 minutes ago</small><button class="btn">Disconnect</button></div>'),
 card('When sign-in runs out','<p>Google needs you to sign in again. Events were last updated yesterday at 6:12 PM.</p><button class="btn go">Sign in again</button>')].join('');

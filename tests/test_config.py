@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from winfo import config as config_module
-from winfo import paths
-from winfo.config import (
+from sys_stat_widgets import config as config_module
+from sys_stat_widgets import paths
+from sys_stat_widgets.config import (
     CLAUDE_GADGETS,
     MAX_STRIPS,
     USUAL_GADGETS,
@@ -296,7 +296,7 @@ def test_failed_save_leaves_the_old_settings(monkeypatch):
         raise OSError("disk full")
 
     save_config(Config(gpu="old"))
-    monkeypatch.setattr("winfo.config.os.fsync", fail)
+    monkeypatch.setattr("sys_stat_widgets.config.os.fsync", fail)
     with pytest.raises(OSError, match="disk full"):
         save_config(Config(gpu="new"))
     assert load_config().gpu == "old"

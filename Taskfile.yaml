@@ -20,7 +20,7 @@ tasks:
       - sh: |
           version=$({{.UV}} --version) && version=${version#uv } && rest=${version#*.} &&
           { [ "${version%%.*}" -gt 0 ] || [ "${rest%%.*}" -ge 9 ]; }
-        msg: "winfo needs uv 0.9 or newer. Run: uv self update"
+        msg: "sys-stat-widgets needs uv 0.9 or newer. Run: uv self update"
 
   dependencies:
     desc: "Create the venv and install dependencies"
@@ -62,10 +62,10 @@ tasks:
       - "{{.UV}} run pytest"
 
   run:
-    desc: "Start winfo from this folder"
+    desc: "Start sys-stat-widgets from this folder"
     deps: [dependencies]
     cmds:
-      - "{{.UV}} run python -m winfo.cli_tools.launcher"
+      - "{{.UV}} run python -m sys_stat_widgets.cli_tools.launcher"
 
   perf:
     desc: "Measure processor time and memory for a minute. Options: task perf -- --help"
@@ -83,7 +83,7 @@ tasks:
       - powershell -NoProfile -Command "Copy-Item scripts/install.ps1 dist/"
 
   install:
-    desc: "Build, then install or update winfo for this user. Options: task install -- -StartAtLogin"
+    desc: "Build, then install or update sys-stat-widgets for this user. Options: task install -- -StartAtLogin"
     deps: [build]
     cmds:
       - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.ps1 {{.CLI_ARGS}}
@@ -144,7 +144,10 @@ tasks:
   get-version:
     desc: "Print the version of the project"
     cmds:
-      - powershell -NoProfile -Command "(Get-Content .bumpversion.toml | Select-String 'current_version\s*=\s*\"([^\"]+)\"').Matches[0].Groups[1].Value"
+      - cmd: powershell -NoProfile -Command "(Get-Content .bumpversion.toml | Select-String 'current_version\s*=\s*\"([^\"]+)\"').Matches[0].Groups[1].Value"
+        platforms: [windows]
+      - cmd: grep '^current_version' .bumpversion.toml | cut -d'"' -f2
+        platforms: [linux, darwin]
     silent: true
 
   gh:release:
@@ -165,7 +168,7 @@ tasks:
       - "{{.UV}} run python scripts/render.py {{.CLI_ARGS}}"
 
   icon:
-    desc: "Draw winfo.ico again, after a change to the tray icon"
+    desc: "Draw sys-stat-widgets.ico again, after a change to the tray icon"
     deps: [dependencies]
     cmds:
       - "{{.UV}} run python scripts/make_icon.py"

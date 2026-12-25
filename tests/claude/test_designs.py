@@ -7,14 +7,14 @@ from itertools import pairwise
 
 import pytest
 
+from sys_stat_widgets.claude.models import Split, Usage
+from sys_stat_widgets.claude.view import empty_view
+from sys_stat_widgets.config import CLAUDE_DAYS, CLAUDE_GADGETS, ClaudeMeasure, Design
+from sys_stat_widgets.ui.designs import claude, get_design
+from sys_stat_widgets.ui.designs.base import Arc, Box, Circle, Text
+from sys_stat_widgets.view import UNKNOWN
 from tests.claude.sample import NOW, TODAY, empty_limit, limit, usage, view
 from tests.test_sliver import make_view
-from winfo.claude.models import Split, Usage
-from winfo.claude.view import empty_view
-from winfo.config import CLAUDE_DAYS, CLAUDE_GADGETS, ClaudeMeasure, Design
-from winfo.ui.designs import claude, get_design
-from winfo.ui.designs.base import Arc, Box, Circle, Text
-from winfo.view import UNKNOWN
 
 pytestmark = pytest.mark.usefixtures("qapp")  # measuring text needs it
 

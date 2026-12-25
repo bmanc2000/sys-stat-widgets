@@ -1,0 +1,482 @@
+"""Wide: 300 px, every gadget on a pane of its own with more figures. Laid out as mockups/groups.html.
+
+The mockup shows Wide upright. Lying flat all gadgets are as high as the calendar, and what does not fit below goes
+beside: the next events, the list of processes, and more than four drives.
+"""
+
+import calendar
+import math
+from datetime import date, timedelta
+from typing import TYPE_CHECKING
+
+from sys_stat_widgets import history
+from sys_stat_widgets.config import CLAUDE_GADGETS, Design, GadgetId
+from sys_stat_widgets.events import State, clock, coming
+from sys_stat_widgets.history import Trace, highest
+from sys_stat_widgets.month import Month
+from sys_stat_widgets.ui import theme as themes
+from sys_stat_widgets.ui.designs import claude, process_list
+from sys_stat_widgets.ui.designs.base import (
+    Box,
+    Browsing,
+    Circle,
+    Drawing,
+    Layout,
+    OpenIn,
+    Shape,
+    Spot,
+    Text,
+    area,
+    bar,
+    baseline,
+    clock_face,
+    load_color,
+    runs,
+    separate_panes,
+    shortened,
+)
+from sys_stat_widgets.view import (
+    UNKNOWN,
+    View,
+    adapter_name,
+    bit_rate,
+    core_summary,
+    download,
+    duration,
+    gigabytes,
+    gpu_load,
+    gpu_memory_load,
+    memory_load,
+    number,
+    percent,
+    short_gpu_name,
+    size,
+    upload,
+    whole,
+)
+
+if TYPE_CHECKING:
+    from array import array
+    from collections.abc import Sequence
+
+    from sys_stat_widgets.events import Column
+
+_WIDTH = 284
+_PADDING, _RADIUS = 8, 8
+_ACROSS = 2 * _PADDING  # between two parts beside each other
+_FLAT = 136  # height of every gadget when the strip lies flat
+_GB = 1024**3
+
+# Lines of text: the usual size, the small one, and the heading with its larger number.
+_LINE, _SMALL, _HEAD = 14.85, 13.5, 17.84
+_BAR = 5
+
+
+class Wide:
+    thickness = _WIDTH + 2 * _PADDING
+
+    def draw(self, gadget: GadgetId, vertical: bool, view: View, browsing: Browsing = Browsing()) -> Drawing | None:
+        if gadget in CLAUDE_GADGETS:
+            return claude.draw(Design.WIDE, gadget, vertical, view)
+        return _GADGETS[gadget](view, vertical, browsing)
+
+    def arrange(self, drawings: Sequence[tuple[GadgetId, Drawing]], vertical: bool) -> Layout:
+        return separate_panes(drawings, vertical, _PADDING, lambda _gadget: _RADIUS)
+
+
+# --- parts ------------------------------------------------------------------------------------
+
+
+def _head(label: str, value: str, detail: str = "") -> list[Shape]:
+    base = baseline(0, 17.55, 13)
+    shapes: list[Shape] = [Text(0, base, label, "dim"), Text(_WIDTH, base, value, size=13, weight=700, align="right")]
+    if detail:
+        right = _WIDTH - themes.text_width(value, 13, 700) - 6
+        room = right - themes.text_width(label, 11) - 12
+        shapes.append(Text(right, base, shortened(detail, room, 11), "dim", align="right"))
+    return shapes
+
+
+def _small(y: float, left: str, *right: str) -> list[Shape]:
+    """A line of small text: one part on the left, the others from the right edge, 6 px apart."""
+    base = baseline(y, _SMALL, 10)
+    shapes: list[Shape] = [Text(0, base, left, "dim", 10)]
+    x = _WIDTH
+    for text in reversed(right):
+        shapes.append(Text(x, base, text, "dim", 10, align="right"))
+        x -= themes.text_width(text, 10) + 6
+    return shapes
+
+
+def _graph(values: array[float], y: float, tall: float, top: float, color: str) -> list[Shape]:
+    """With 2 px to spare above and none below, as in the mockup."""
+    return runs(values, 0, y + tall, _WIDTH / (len(values) - 1), 2 - tall, top, color)
+
+
+def _seconds(view: View) -> tuple[Trace, int]:
+    return view.trace or Trace(), view.minutes * 60
+
+
+# --- gadgets ----------------------------------------------------------------------------------
+
+
+def _clock(view: View, vertical: bool, _browsing: Browsing) -> Drawing:
+    now, tall = view.now, 84 if vertical else _FLAT
+    top = (tall - 56.95) / 2
+    day = f"{calendar.day_name[now.weekday()]}, {calendar.month_name[now.month]} {now.day}"
+    week = f"Week {now.isocalendar().week}"
+    if view.reading.up_time is not None:
+        week += f", PC on for {duration(view.reading.up_time)}"
+    return Drawing(
+        _WIDTH,
+        tall,
+        (
+            *clock_face(now, 42, tall / 2, 40.5, view.second_hand),
+            Text(98, baseline(top, 28.6, 26), clock(now), size=26, weight=600),
+            Text(98, baseline(top + 28.6, _LINE, 11), day),
+            Text(98, baseline(top + 28.6 + _LINE, _SMALL, 10), week, "dim", 10),
+        ),
+    )
+
+
+_COLUMN, _ROW, _WEEKS = _WIDTH / 7, 20, 100  # the days always take the room of five weeks
+_ARROW = 24
+_EVENTS, _EVENTS_FLAT = 3, 6
+_EVENT = _LINE + 3
+_TIME_LEFT, _TITLE_LEFT = 15, 75
+
+
+def _calendar(view: View, vertical: bool, browsing: Browsing) -> Drawing:
+    today = view.now.date()
+    month = browsing.month or Month.of(today)
+    shapes: list[Shape] = []
+    spots: list[Spot] = []
+
+    def spot(x: float, y: float, width: float, height: float, action: int | date | OpenIn, marked: bool = True) -> None:
+        spots.append(Spot(x, y, width, height, action))
+        if marked and spots[-1] == browsing.under_pointer:
+            shapes.append(Box(x, y, width, height, "track", 1, 4))
+
+    base = baseline(0, _LINE, 11)
+    title_width = themes.text_width(month.title, 11, 700) + 12
+    spot(-4, -2, _ARROW, 18, -1)
+    spot((_WIDTH - title_width) / 2, -2, title_width, 18, 0)
+    spot(_WIDTH + 4 - _ARROW, -2, _ARROW, 18, 1)
+    shapes += [
+        Text(0, base, "\N{SINGLE LEFT-POINTING ANGLE QUOTATION MARK}"),
+        Text(_WIDTH / 2, base, month.title, weight=700, align="center"),
+        Text(_WIDTH, base, "\N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK}", align="right"),
+    ]
+    letters = baseline(_LINE, _ROW, 11)
+    shapes += [Text((i + 0.5) * _COLUMN, letters, letter, "dim", align="center") for i, letter in enumerate("SMTWTFS")]
+    top = _LINE + _ROW
+    weeks = math.ceil((month.first_column + month.days) / 7)
+    pitch = min(_ROW, _WEEKS / weeks)  # a month with six weeks is a little closer, so that nothing below it moves
+    for number_ in range(1, month.days + 1):
+        row, column = divmod(number_ + month.first_column - 1, 7)
+        day = date(month.year, month.month, number_)
+        x, y = column * _COLUMN, top + row * pitch
+        spot(x, y, _COLUMN, pitch, day, marked=day != today)
+        if day == today:
+            shapes.append(Box(x, y, _COLUMN, pitch, "mark", 1, 4))
+        color, weight = ("on_mark", 700) if day == today else ("ink", 400)
+        shapes.append(Text(x + _COLUMN / 2, baseline(y, pitch, 11), str(number_), color, 11, weight, "center"))
+    height = top + _WEEKS
+    if not view.calendars:
+        return Drawing(_WIDTH, round(height) if vertical else _FLAT, tuple(shapes), tuple(spots))
+
+    if vertical:
+        shapes.append(process_list.rule(0, height + 6, _WIDTH))
+        left, y, limit = 0, height + 11, _EVENTS
+    else:
+        left, y, limit = _WIDTH + _ACROSS, 0, _EVENTS_FLAT
+    shapes.append(Text(left, baseline(y, _LINE, 11), "Next", "dim"))
+    if problem := _problem(view.calendars):
+        text = shortened(problem, _WIDTH - 40, 10)
+        shapes.append(Text(left + _WIDTH, baseline(y, _LINE, 10), text, "late", 10, align="right"))
+    y += _LINE
+    events = coming(view.calendars, view.now, limit)
+    for at in events:
+        y += 3
+        spot(left - 4, y - 1.5, _WIDTH + 8, _EVENT, OpenIn(at.kind, at.day))
+        middle, base = y + 3.92 + 3.5, baseline(y, _LINE, 11)
+        if at.kind == "google":
+            shapes.append(Circle(left + 3.5, middle, 3.5, at.kind))
+        else:
+            shapes.append(Box(left, middle - 3.5, 7, 7, at.kind, 1, 1))
+        room = _WIDTH - _TITLE_LEFT
+        if at.day != today:
+            when = _day_name(at.day, today)
+            shapes.append(Text(left + _WIDTH, base, when, "dim", align="right"))
+            room -= themes.text_width(when, 11) + 8
+        shapes += [
+            Text(left + _TIME_LEFT, base, at.event.label(at.day), "dim"),
+            Text(left + _TITLE_LEFT, base, shortened(at.event.title, room, 11)),
+        ]
+        y += _LINE
+    if not events:
+        y += 3
+        reading = any(c.events is None and c.state is State.READING for c in view.calendars)
+        known = any(c.events is not None for c in view.calendars)
+        note = "Reading events\N{HORIZONTAL ELLIPSIS}" if reading else "No events soon" if known else UNKNOWN
+        shapes.append(Text(left, baseline(y, _LINE, 11), note, "dim"))
+        y += _LINE
+    size_ = (_WIDTH, round(y)) if vertical else (left + _WIDTH, _FLAT)
+    return Drawing(*size_, tuple(shapes), tuple(spots))
+
+
+def _problem(columns: tuple[Column, ...]) -> str:
+    """Of the first calendar whose events are old or can't be read."""
+    from sys_stat_widgets.ui.months import NOTES  # not above, as that module needs this package
+
+    for column in columns:
+        if column.late:
+            return column.late
+        if column.state not in (State.READY, State.READING):
+            return NOTES[column.state]
+    return ""
+
+
+def _day_name(day: date, today: date) -> str:
+    if day == today + timedelta(days=1):
+        return "Tomorrow"
+    if day < today + timedelta(days=7):
+        return calendar.day_name[day.weekday()]
+    return f"{calendar.month_abbr[day.month]} {day.day}"
+
+
+_CORES = 30
+_FLAT_ROWS = 7
+
+
+def _cpu(view: View, vertical: bool, browsing: Browsing) -> Drawing:
+    reading, (trace, seconds) = view.reading, _seconds(view)
+    speed = f"{reading.clock / 1e9:.1f} GHz" if reading.clock else ""
+    tall = 40 if vertical else 56
+    y = _HEAD + 5
+    shapes = [
+        *_head("CPU", percent(reading.cpu), speed),
+        *_graph(trace.last(history.CPU, seconds), y, tall, 1, "load"),
+    ]
+    y += tall + 6
+    if view.topology.cores:
+        shapes += _cores(view, y)
+        y += _CORES + 6
+    count = f"{reading.processes} processes" if reading.processes is not None else ""
+    shapes += _small(y, core_summary(view.topology), *([count] if count else []))
+    y += _SMALL
+    programs = view.programs
+    if programs is None:
+        return Drawing(_WIDTH, round(y) if vertical else _FLAT, tuple(shapes))
+
+    spots: list[Spot] = []
+    look = process_list.STRIP
+
+    def add(rows: list, x: float, y: float) -> None:
+        drawn, more = process_list.rows(
+            rows, programs.can_pin, view.minutes, (x, y), _WIDTH, look, browsing.under_pointer
+        )
+        shapes.extend(drawn)
+        spots.extend(more)
+
+    top = process_list.padded(programs.top, programs.count)
+    title = "Top processes" if top else "Pinned processes"
+    if vertical:
+        y += 4
+        shapes += process_list.headings(title, 0, y, _WIDTH, look)
+        y += look.pitch
+        shapes += process_list.reading_note(programs, (0, y), look)
+        add(top, 0, y)
+        y += len(top) * look.pitch
+        if top and programs.pinned:
+            shapes.append(process_list.rule(0, y + 3, _WIDTH))
+            y += 9
+        add(list(programs.pinned), 0, y)
+        y += len(programs.pinned) * look.pitch + 1
+        shapes += _small(y, process_list.hint(programs))
+        return Drawing(_WIDTH, round(y + _SMALL), tuple(shapes), tuple(spots))
+
+    x = 0.0
+    everything = [*top, *programs.pinned]
+    for first in range(0, len(everything), _FLAT_ROWS):
+        x += _WIDTH + _ACROSS
+        shapes += process_list.headings(title if first == 0 else "", x, 0, _WIDTH, look)
+        if first == 0:
+            shapes += process_list.reading_note(programs, (x, look.pitch), look)
+        add(everything[first : first + _FLAT_ROWS], x, look.pitch)
+    return Drawing(x + _WIDTH, _FLAT, tuple(shapes), tuple(spots))
+
+
+def _cores(view: View, y: float) -> list[Shape]:
+    """A bar for each core, with a little more room between the two kinds."""
+    cores = view.topology.cores
+    count = len(cores)
+    split = 3 if len({core.kind for core in cores}) > 1 else 0
+    gap = 2 if count <= 48 else 1 if count <= 96 else 0.5
+    width = (_WIDTH - split - gap * (count - 1)) / count
+    shapes: list[Shape] = []
+    x = 0.0
+    for i, (core, load) in enumerate(zip(cores, view.reading.core_loads(view.topology), strict=True)):
+        if i and core.kind is not cores[i - 1].kind:
+            x += split
+        shapes.append(Box(round(x, 2), y, round(width, 2), _CORES, "track", 1, 1))
+        if load is not None:
+            tall = round(_CORES * load, 1)
+            shapes.append(Box(round(x, 2), y + _CORES - tall, round(width, 2), tall, load_color(load), 1, 1))
+        x += width + gap
+    return shapes
+
+
+def _memory(view: View, vertical: bool, _browsing: Browsing) -> Drawing:
+    m, load = view.reading.memory, memory_load(view.reading)
+    # Windows counts slightly less than what is installed, so the total is rounded up.
+    amount = f"{gigabytes(m.used)} of {math.ceil(m.total / _GB)} GB" if m else UNKNOWN
+    committed = f"{size(m.committed)} committed" if m and m.committed is not None else ""
+    shapes = _head("Memory", amount, committed)
+    y = _HEAD + 6
+    if not vertical:
+        tall = _FLAT - y - _BAR - 4 - _SMALL - 6
+        shapes += area(view.series(memory_load), 0, y + tall, _WIDTH, tall, 1, "load")
+        y += tall + 6
+    if m is None or load is None:
+        shapes += [*bar(0, y, _WIDTH, _BAR, None), *_small(y + _BAR + 4, f"In use {UNKNOWN}")]
+    elif m.free is None:
+        shapes += [*bar(0, y, _WIDTH, _BAR, load), *_small(y + _BAR + 4, f"In use {percent(load)}")]
+    else:
+        free = m.free / m.total
+        cached = max(1 - load - free, 0)
+        used = round(_WIDTH * load, 1)
+        shapes += [
+            *bar(0, y, _WIDTH, _BAR, None),
+            Box(0, y, used, _BAR, load_color(load), 1, _BAR / 2),
+            Box(used + 1, y, max(round(_WIDTH * cached, 1) - 1, 0), _BAR, "in"),
+            *_small(y + _BAR + 4, f"In use {percent(load)}", f"Cached {percent(cached)}", f"Free {percent(free)}"),
+        ]
+    return Drawing(_WIDTH, 46 if vertical else _FLAT, tuple(shapes))
+
+
+def _gpu(view: View, vertical: bool, _browsing: Browsing) -> Drawing | None:
+    if not view.topology.gpus:
+        return None
+    gpu, (trace, seconds) = view.reading.gpu, _seconds(view)
+    tall = 30 if vertical else _FLAT - 49.34 - 0.66
+    y = _HEAD + 5
+    memory = UNKNOWN
+    if gpu is not None and gpu.memory_used is not None:
+        memory = f"{gigabytes(gpu.memory_used)} GB"
+        if gpu.adapter.memory_total:
+            total = gigabytes(gpu.adapter.memory_total).removesuffix(".0")
+            memory = f"{gigabytes(gpu.memory_used)} of {total} GB"
+    shares = gpu is not None and gpu.adapter.shares_memory
+    engines = dict(gpu.engines) if gpu is not None and gpu.usage is not None else None
+    shapes = [
+        *_head("GPU", percent(gpu_load(view.reading)), short_gpu_name(gpu.adapter.name) if gpu else ""),
+        *_graph(trace.last(history.gpu(gpu.adapter.luid if gpu else -1), seconds), y, tall, 1, "load"),
+        *bar(0, y + tall + 5, _WIDTH, _BAR, gpu_memory_load(view.reading)),
+        *_small(y + tall + 13, f"{'Memory' if shares else 'Video memory'} {memory}", *_engines(engines)),
+    ]
+    return Drawing(_WIDTH, 79 if vertical else _FLAT, tuple(shapes))
+
+
+def _engines(loads: dict[str, float] | None) -> list[str]:
+    """3D always, and those for video while they work."""
+    if loads is None:
+        return []
+    video = [(name, loads[name]) for name in ("Decode", "Encode", "Video") if loads.get(name, 0) >= 0.005]
+    return [f"{name} {percent(load)}" for name, load in (("3D", loads.get("3D", 0.0)), *video)]
+
+
+_DRIVE = _LINE + _BAR + 5
+_FLAT_DRIVES = 4
+
+
+def _drives(view: View, vertical: bool, _browsing: Browsing) -> Drawing | None:
+    drives = view.drives
+    if not drives:
+        return None
+    columns = 1 if vertical or len(drives) <= _FLAT_DRIVES else 2
+    count = math.ceil(len(drives) / columns)
+    shapes: list[Shape] = [Text(0, baseline(0, _LINE, 11), "Drives", "dim")]
+    for i, d in enumerate(drives):
+        column, row = divmod(i, count)
+        x, y = column * (_WIDTH + _ACROSS), _LINE + 5 + row * _DRIVE
+        base = baseline(y, _LINE, 11)
+        letter = f"{d.letter} "
+        free = whole(d.free / _GB)
+        room = f"{number(d.free / 1024**4)} TB" if free > 999 else f"{free} GB"
+        busy = f", {percent(d.busy)} busy" if d.busy is not None else ""
+        shapes += [
+            Text(x, base, letter, weight=700),
+            Text(x + themes.text_width(letter, 11, 700), base, f"{room} free{busy}", "dim"),
+            *bar(x, y + _LINE, _WIDTH, _BAR, 1 - d.free / d.total),
+        ]
+        right = x + _WIDTH
+        for text, color in (
+            ("MB/s", "dim"),
+            (_megabytes(d.write), "ink"),
+            ("W", "out"),
+            (_megabytes(d.read), "ink"),
+            ("R", "in"),
+        ):
+            shapes.append(Text(right, base, text, color, align="right"))
+            right -= themes.text_width(text, 11) + 6
+    height = round(_LINE + count * _DRIVE) if vertical else _FLAT
+    return Drawing((columns - 1) * (_WIDTH + _ACROSS) + _WIDTH, height, tuple(shapes))
+
+
+def _megabytes(speed: float | None) -> str:
+    return number(None if speed is None else speed / 1024**2)
+
+
+_NOW, _PEAK = 148, 206  # right edges of the columns
+
+
+def _network(view: View, vertical: bool, _browsing: Browsing) -> Drawing:
+    """Both directions on one scale, so that they can be compared."""
+    reading, (trace, seconds) = view.reading, _seconds(view)
+    network = reading.network
+    link = bit_rate(network.link) if network and network.link else ""
+    down, up = trace.last(history.DOWNLOAD, seconds), trace.last(history.UPLOAD, seconds)
+    more = 0 if vertical else _FLAT - 120
+    tall, below = 28 + more * 2 / 3, 16 + more / 3
+    unit = max((highest(down) or 0) / (tall - 2), (highest(up) or 0) / (below - 2), 10 / (tall - 2))
+    y = _HEAD + 5
+    shapes = [
+        *_head("Network", adapter_name(reading), link),
+        *_graph(down, y, tall, unit * (tall - 2), "in"),
+        *_graph(up, y + tall, below, unit * (below - 2), "out"),
+    ]
+    y += tall + below + 5
+    peak = network.peak if network and network.peak else (None, None)
+    total = network.total if network and network.total else (None, None)
+    base = baseline(y, _LINE, 11)
+    shapes += [
+        Text(0, base, "Mbps", "dim"),
+        Text(_NOW, base, "Now", "dim", align="right"),
+        Text(_PEAK, base, "Peak", "dim", align="right"),
+        Text(_WIDTH, base, "Since start", "dim", align="right"),
+    ]
+    for name, now, most, amount in (
+        ("↓ Download", download(reading), peak[0], total[0]),
+        ("↑ Upload", upload(reading), peak[1], total[1]),
+    ):
+        y += _LINE + 2
+        base = baseline(y, _LINE, 11)
+        shapes += [
+            Text(0, base, name),
+            Text(_NOW, base, number(now), weight=700, align="right"),
+            Text(_PEAK, base, number(None if most is None else most * 8 / 1e6), align="right"),
+            Text(_WIDTH, base, size(amount), align="right"),
+        ]
+    return Drawing(_WIDTH, 120 if vertical else _FLAT, tuple(shapes))
+
+
+_GADGETS = {
+    GadgetId.CLOCK: _clock,
+    GadgetId.CALENDAR: _calendar,
+    GadgetId.CPU: _cpu,
+    GadgetId.MEMORY: _memory,
+    GadgetId.GPU: _gpu,
+    GadgetId.DRIVES: _drives,
+    GadgetId.NETWORK: _network,
+}

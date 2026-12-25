@@ -5,11 +5,11 @@ from dataclasses import replace
 import pytest
 from PySide6.QtWidgets import QApplication, QVBoxLayout
 
-from winfo.claude.setup import ClaudeStatus, Line
-from winfo.config import CLAUDE_GADGETS, ClaudeMeasure, Config, Design, GadgetId, StripConfig
-from winfo.ui.claude_page import ClaudePage
-from winfo.ui.frosted import FrostedWindow
-from winfo.ui.settings import Facts, SettingsWindow, Tab
+from sys_stat_widgets.claude.setup import ClaudeStatus, Line
+from sys_stat_widgets.config import CLAUDE_GADGETS, ClaudeMeasure, Config, Design, GadgetId, StripConfig
+from sys_stat_widgets.ui.claude_page import ClaudePage
+from sys_stat_widgets.ui.frosted import FrostedWindow
+from sys_stat_widgets.ui.settings import Facts, SettingsWindow, Tab
 
 
 @pytest.fixture
@@ -86,7 +86,7 @@ def test_history(page):
     assert text(shared=True) == "Uses the history of claude-usage on this PC."
     assert "only read" in text(shared=True, newer=True)
     assert "is damaged" in text(shared=True, damaged=True)
-    assert "damaged" not in text(damaged=True)  # winfo's own is made again
+    assert "damaged" not in text(damaged=True)  # sys-stat-widgets' own is made again
 
 
 @pytest.mark.parametrize(("width", "beside"), [(390, False), (560, True)])
