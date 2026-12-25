@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from datetime import date, datetime
     from pathlib import Path
 
+    from winfo.claude.view import ClaudeView
     from winfo.config import StripConfig
     from winfo.events import EventSource
     from winfo.google import Account, GoogleEvents, Servers, SignIn
@@ -52,9 +53,18 @@ class SamplerService(QObject):
         self._history = History()
         self._trace = Trace()
         self._failed = False
+        self._view: View | None = None  # the last that was sent
+        self._claude: ClaudeView | None = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._tick)
+
+    def set_claude(self, claude: ClaudeView | None) -> None:
+        """Part of every view from now on; at once if there is one, as it may follow a click."""
+        self._claude = claude
+        if self.running and self._view is not None:
+            self._view = replace(self._view, claude=claude)
+            self.updated.emit(self._view)
 
     def set_config(self, config: Config) -> None:
         self._config = config
@@ -86,16 +96,16 @@ class SamplerService(QObject):
         reading = self._sample()
         self._history = self._history.add(reading)
         self._trace.add(reading, self._sampler.topology)
-        self.updated.emit(
-            View(
-                now=self._now(),
-                topology=self._sampler.topology,
-                history=self._history,
-                drive_letters=self._config.drives,
-                second_hand=self._config.strips[0].second_hand,
-                trace=self._trace,
-            )
+        self._view = View(
+            now=self._now(),
+            topology=self._sampler.topology,
+            history=self._history,
+            drive_letters=self._config.drives,
+            second_hand=self._config.strips[0].second_hand,
+            trace=self._trace,
+            claude=self._claude,
         )
+        self.updated.emit(self._view)
 
     def _sample(self) -> Reading:
         try:

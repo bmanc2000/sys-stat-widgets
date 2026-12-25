@@ -7,7 +7,7 @@ import pytest
 
 from tests import fake_pcs
 from tests.fake_pcs import GB
-from winfo.config import GadgetId
+from winfo.config import CLAUDE_GADGETS, Design, GadgetId
 from winfo.model import Core, CoreKind, Drive, Gpu, History, Memory, Network, Reading, Topology
 from winfo.ui.designs.base import Box, Circle, Line, Path, Text
 from winfo.ui.designs.sliver import Sliver
@@ -16,6 +16,8 @@ from winfo.view import UNKNOWN, View
 NOW = datetime(2026, 12, 24, 15, 7, 36)  # noqa: DTZ001
 SLIVER = Sliver()
 MB = 1024**2
+GADGETS = tuple(g for g in GadgetId if g not in CLAUDE_GADGETS)
+DESIGNS = tuple(d for d in Design if d is not Design.WIDE)  # which has only the gadgets of Claude so far
 
 
 def make_view(pc=None, now=NOW, drives=4, loads=None, second_hand=False, known=True):
@@ -52,7 +54,7 @@ def texts(drawing):
     ],
 )
 def test_sizes_are_those_of_the_mockup(vertical, sizes, total):
-    drawings = [(g, draw(g, vertical)) for g in GadgetId]
+    drawings = [(g, draw(g, vertical)) for g in GADGETS]
     assert [(d.width, d.height) for _, d in drawings] == sizes
     layout = SLIVER.arrange(drawings, vertical)
     assert (layout.width, layout.height) == total

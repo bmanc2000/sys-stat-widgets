@@ -8,10 +8,10 @@ import pytest
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtWidgets import QApplication
 
-from tests.test_sliver import NOW
+from tests.test_sliver import DESIGNS, NOW
 from tests.test_ui import CLASSIC, Desk, click, desk, hover  # noqa: F401
 from winfo.calendars import MailApp, Outlooks
-from winfo.config import Align, CalendarApp, Config, Design, Edge, GadgetId
+from winfo.config import Align, CalendarApp, Config, Edge, GadgetId
 from winfo.events import CalendarEvent, Column, Events, Kind, State, ago
 from winfo.month import Month
 from winfo.placement import Display, Rect
@@ -167,7 +167,7 @@ def test_age_in_words():
 
 @pytest.mark.parametrize("size", [(2560, 1440), (1366, 728), (800, 560), (640, 480)])
 @pytest.mark.parametrize("edge", Edge)
-@pytest.mark.parametrize("design", Design)
+@pytest.mark.parametrize("design", DESIGNS)
 def test_pop_up_fits_beside_the_strip(desk, design, edge, size):  # noqa: F811
     area = Rect(0, 0, *size)
     desk.displays = [Display("one", area, area, True)]

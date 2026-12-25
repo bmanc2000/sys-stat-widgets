@@ -9,7 +9,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScrollArea
 
 from winfo.calendars import GoogleStatus, Link, MailApp, Outlooks
-from winfo.config import Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
+from winfo.config import CLAUDE_GADGETS, Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.google import Calendar
 from winfo.placement import Display, Rect
 from winfo.ui.settings import Facts, SettingsWindow
@@ -63,7 +63,7 @@ def test_showing_settings_changes_nothing(window):
                 blur=False,
                 second_hand=True,
                 order=tuple(reversed(GadgetId)),
-                hidden=(GadgetId.CPU,),
+                hidden=(GadgetId.CPU, *CLAUDE_GADGETS),
             ),
             StripConfig(edge=Edge.LEFT),
         ),
@@ -78,8 +78,8 @@ def test_showing_settings_changes_nothing(window):
     assert window.transparency.value() == 75
     assert not window.blur.isChecked()
     assert window.second_hand.isChecked()
-    assert window.gadgets.item(0).text() == "Network"
-    assert window.gadgets.item(4).checkState() == Qt.CheckState.Unchecked
+    assert window.gadgets.item(3).text() == "Network"
+    assert window.gadgets.item(7).checkState() == Qt.CheckState.Unchecked
     assert window.gpu.currentText() == "Dedicated"
     assert window.network.currentText() == "Wi-Fi"
     assert [d for d, box in window._drive_boxes.items() if box.isChecked()] == ["D"]
@@ -89,7 +89,7 @@ def test_showing_settings_changes_nothing(window):
 
 
 def test_designs_show_their_widths(window):
-    assert list(window.designs) == [Design.SLIVER, Design.DIALS, Design.PANELS]
+    assert list(window.designs) == [Design.SLIVER, Design.DIALS, Design.PANELS, Design.WIDE]
     window.designs[Design.PANELS].click()
     assert strip(window).design is Design.PANELS
 
@@ -165,7 +165,7 @@ def test_glass(window):
 
 def test_gadgets_are_turned_off_and_moved(window):
     window.gadgets.item(2).setCheckState(Qt.CheckState.Unchecked)
-    assert strip(window).hidden == (GadgetId.CPU,)
+    assert strip(window).hidden == (GadgetId.CPU, *CLAUDE_GADGETS)
     assert not window.up.isEnabled()
     window.gadgets.setCurrentRow(0)
     assert not window.up.isEnabled()
@@ -174,9 +174,9 @@ def test_gadgets_are_turned_off_and_moved(window):
     assert window.gadgets.currentRow() == 1
     window.up.click()
     assert strip(window).order == tuple(GadgetId)
-    window.gadgets.model().moveRow(QModelIndex(), 0, QModelIndex(), 7)  # what dragging does
+    window.gadgets.model().moveRow(QModelIndex(), 0, QModelIndex(), window.gadgets.count())  # what dragging does
     assert strip(window).order[-1] is GadgetId.CLOCK
-    assert strip(window).hidden == (GadgetId.CPU,)
+    assert strip(window).hidden == (GadgetId.CPU, *CLAUDE_GADGETS)
 
 
 def test_missing_gadgets_are_explained(window):

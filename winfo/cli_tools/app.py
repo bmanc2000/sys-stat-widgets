@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 import zlib
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
@@ -177,6 +178,7 @@ class App(QObject):
     ) -> None:
         super().__init__(parent)
         # Imported after the single-instance check, so a launch that only asks the first to show skips them.
+        from winfo.claude_service import ClaudeService
         from winfo.sensors.sampler import Sampler
         from winfo.sensors.source import WindowsSource
         from winfo.service import CalendarService, GoogleAccount, SamplerService, Settings
@@ -200,6 +202,7 @@ class App(QObject):
         self.service = SamplerService(Sampler(WindowsSource()), parent=self)
         self.calendar = CalendarService(open_url, parent=self)
         self.google = GoogleAccount(self.calendar, open_url, parent=self)
+        self.claude = ClaudeService(parent=self)
         self.appbar = AppBar(paths.reserved_space_path())
         self.appbar.recover()
         atexit.register(self.appbar.release)  # in case the app ends without closing its windows
@@ -214,7 +217,11 @@ class App(QObject):
         self.service.updated.connect(lambda _view: self._look_for_full_screen())
         self.calendar.changed.connect(self.controller.events_changed)
         self.google.changed.connect(self._inform_settings_window)
+        self.claude.updated.connect(self.service.set_claude)
+        self.claude.status_changed.connect(self._inform_settings_window)
         self.controller.config_changed.connect(self.settings.change_strip)
+        self.controller.switched.connect(lambda values: self.settings.change(replace(self.settings.config, **values)))
+        self.controller.refresh_requested.connect(self.claude.refresh)
         self.controller.settings_requested.connect(self.open_settings)
         self.controller.strip.desktop_event.connect(self._desktop_event)
         self.controller.strip.pointed_at.connect(self._user_seen)
@@ -240,7 +247,9 @@ class App(QObject):
     def _apply(self, config) -> None:
         self.service.set_config(config)
         self.calendar.set_config(config)
+        self.claude.set_config(config)
         self.controller.set_config(config.strips[0])
+        self._follow_claude()
         if self.settings_window is not None:
             self.settings_window.set_config(config)
             self._inform_settings_window()
@@ -263,6 +272,7 @@ class App(QObject):
             visible = self.shown and not self.covered
         else:
             self.service.stop()
+        self._follow_claude()
         if self.shown and self.covered and not away:
             self._covered_timer.start()
         else:
@@ -272,6 +282,13 @@ class App(QObject):
             self.controller.set_visible(visible)
         elif not self.shown:
             self.controller.strip.refit()  # gives back the space it kept during full screen
+
+    def _follow_claude(self) -> None:
+        """Its logs and limits are read only while one of its gadgets can be seen."""
+        if self.service.running and self.controller.shows_claude:
+            self.claude.start()
+        else:
+            self.claude.stop()
 
     def _look_for_full_screen(self) -> None:
         strip = self.controller.strip
@@ -298,6 +315,7 @@ class App(QObject):
         if self.presence.away != before:
             if not before:
                 self.service.stop()
+                self.claude.stop()
                 self.controller.hide_extras()
             # Not at once: Windows waits for an answer to its message.
             QTimer.singleShot(0, self, self._update)
@@ -324,6 +342,8 @@ class App(QObject):
             card.canceled.connect(self.google.cancel)
             card.disconnected.connect(self.google.sign_out)
             card.calendar_toggled.connect(self.google.choose_calendar)
+            window.claude.line_wanted.connect(self.claude.connect_line)
+            window.claude.line_unwanted.connect(self.claude.disconnect_line)
             window.set_config(self.settings.config)
         window = self.settings_window
         window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
@@ -358,6 +378,7 @@ class App(QObject):
                 outlooks=self.calendar.outlooks,
                 events_refused=self.calendar.refused,
                 google=self.google.status(),
+                claude=self.claude.status(),
             )
         )
 
@@ -378,6 +399,7 @@ class App(QObject):
             self.settings_window.close()
         self._covered_timer.stop()
         self.service.close()
+        self.claude.close()
         self.controller.close()
         self.google.close()
         self.calendar.close()

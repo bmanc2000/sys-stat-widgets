@@ -3,8 +3,9 @@
 import pytest
 from PySide6.QtCore import QPoint, QPointF
 
+from tests.test_sliver import DESIGNS
 from tests.test_ui import MAIN, Desk, picture
-from winfo.config import Align, Design, Edge, Layer
+from winfo.config import Align, Edge, Layer
 from winfo.placement import Display, Rect
 from winfo.ui import toolbar
 from winfo.ui.glass import Backing
@@ -266,7 +267,7 @@ def test_strip_lies_in_the_space_it_reserves(desk, windows, edge, place):
 
 
 @pytest.mark.parametrize("layer", Layer)
-@pytest.mark.parametrize("design", Design)
+@pytest.mark.parametrize("design", DESIGNS)
 @pytest.mark.parametrize(
     ("way", "edge", "align"),
     [

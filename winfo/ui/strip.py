@@ -5,14 +5,14 @@ from dataclasses import dataclass, replace
 from datetime import date
 from typing import TYPE_CHECKING, override
 
-from PySide6.QtCore import QEvent, QPointF, QRect, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer, Signal
 
 from winfo import placement
 from winfo.config import Edge, GadgetId, Layer, StripConfig
 from winfo.month import Month
 from winfo.placement import Rect
 from winfo.ui.designs import get_design
-from winfo.ui.designs.base import Browsing, Drawing, Layout, paint
+from winfo.ui.designs.base import Box, Browsing, Drawing, Layout, Place, Zone, paint
 from winfo.ui.displays import current_displays
 from winfo.ui.flyout import wheel_steps
 from winfo.ui.glass import GlassWindow
@@ -51,6 +51,7 @@ class Strip(GlassWindow):
     pointed_at = Signal(object)  # a GadgetId, or None between gadgets
     left = Signal()
     clicked = Signal(object)  # a GadgetId
+    switch_clicked = Signal(str)  # the key of a zone that is a switch
     day_clicked = Signal(object)  # a date, in a calendar that is used in the strip itself
     wheel_turned = Signal(object, int)  # a GadgetId and the steps towards the user
     month_turned = Signal(object)  # the Month now shown in the strip's own calendar, by the user
@@ -89,6 +90,8 @@ class Strip(GlassWindow):
         self._turned = 0
         self._second_click = False
         self.browsing = Browsing()
+        self.zone: Zone | None = None  # under the pointer
+        self._zone_gadget: GadgetId | None = None  # the one it is in
         self._browsed_timer = QTimer(self)
         self._browsed_timer.setSingleShot(True)
         self._browsed_timer.setInterval(_BROWSED_MS)
@@ -167,21 +170,33 @@ class Strip(GlassWindow):
 
     def _point_at(self, position: QPointF | None) -> None:
         """Show the arrows, and mark what a click would do."""
-        gadget = None if position is None else self.gadget_at(position)
-        hovered = gadget is not None and self.answers_clicks(gadget)
-        spot = None
-        if hovered:
-            place = next(p for p in self.layout_.places if p.gadget is gadget)
+        place = None if position is None else self._place_at(position)
+        hovered = place is not None and self.answers_clicks(place.gadget)
+        spot = zone = None
+        if place is not None:
+            drawing = self._drawings[place.gadget]
             x = position.x() / self.scale - place.x - place.inset
             y = position.y() / self.scale - place.y - place.inset
-            spot = next((s for s in self._drawings[gadget].spots if s.contains(x, y)), None)
-        if spot != self.browsing.under_pointer:
-            self.setCursor(Qt.CursorShape.PointingHandCursor if spot else Qt.CursorShape.ArrowCursor)
+            spot = next((s for s in drawing.spots if s.contains(x, y)), None)
+            zone = next((z for z in drawing.zones if z.contains(x, y)), None)
+        if spot != self.browsing.under_pointer or zone != self.zone:
+            click = spot is not None or (zone is not None and zone.switch)
+            self.setCursor(Qt.CursorShape.PointingHandCursor if click else Qt.CursorShape.ArrowCursor)
+        self._mark(zone, None if place is None else place.gadget)
         if hovered:
             self._browsed_timer.stop()
         elif self.browsing.month is not None and not self._browsed_timer.isActive():
             self._browsed_timer.start()
         self._browse(replace(self.browsing, hovered=hovered, under_pointer=spot))
+
+    def _mark(self, zone: Zone | None, gadget: GadgetId | None) -> None:
+        """Show which part of a gadget the pop-up is about, or a click would change."""
+        if zone == self.zone and (zone is None or gadget is self._zone_gadget):
+            return
+        for each in {self._zone_gadget, gadget}:
+            if each is not None and (rect := self.gadget_rect(each)) is not None:
+                self.update(rect)
+        self.zone, self._zone_gadget = zone, gadget if zone else None
 
     # --- place --------------------------------------------------------------------------------
 
@@ -289,13 +304,25 @@ class Strip(GlassWindow):
         bottom = math.ceil((place.y + place.height) * self.scale)
         return QRect(left, top, right - left, bottom - top)
 
+    def part_rect(self, gadget: GadgetId, key: str) -> QRect | None:
+        """The same for a zone that is like a gadget of its own; otherwise the whole gadget's."""
+        rect, drawing = self.gadget_rect(gadget), self._drawings.get(gadget)
+        zone = next((z for z in drawing.zones if z.key == key and z.apart), None) if drawing else None
+        if rect is None or zone is None:
+            return rect
+        place = next(p for p in self.layout_.places if p.gadget is gadget)
+        left, top = (place.x + place.inset + zone.x) * self.scale, (place.y + place.inset + zone.y) * self.scale
+        part = QRectF(left, top, zone.width * self.scale, zone.height * self.scale)
+        return part.toAlignedRect().intersected(rect)
+
     def gadget_at(self, position: QPointF) -> GadgetId | None:
+        place = self._place_at(position)
+        return None if place is None else place.gadget
+
+    def _place_at(self, position: QPointF) -> Place | None:
         x, y = position.x() / self.scale, position.y() / self.scale
         places = self.layout_.places
-        return next(
-            (p.gadget for p in places if p.x <= x < p.x + p.width and p.y <= y < p.y + p.height),
-            None,
-        )
+        return next((p for p in places if p.x <= x < p.x + p.width and p.y <= y < p.y + p.height), None)
 
     # --- dragging -----------------------------------------------------------------------------
     # Also called by the toolbar's grip, which has the mouse while it is dragged.
@@ -441,7 +468,10 @@ class Strip(GlassWindow):
                 if e.region().intersects(rect):
                     p.save()
                     p.translate(place.x + place.inset, place.y + place.inset)
-                    paint(p, self._drawings[place.gadget].shapes, self.theme)
+                    drawing, z = self._drawings[place.gadget], self.zone
+                    if z is not None and not z.apart and place.gadget is self._zone_gadget and z in drawing.zones:
+                        paint(p, (Box(z.x, z.y, z.width, z.height, "track"),), self.theme)
+                    paint(p, drawing.shapes, self.theme)
                     p.restore()
 
     @override
@@ -490,6 +520,9 @@ class Strip(GlassWindow):
             else:
                 self._turn_by_hand(spot.action)
                 self._point_at(e.position())  # there may be something else now
+        elif self.zone is not None and self.zone.switch:
+            self.switch_clicked.emit(self.zone.key)
+            self._point_at(e.position())
         elif not self._second_click:
             gadget = self.gadget_at(e.position())
             if gadget is not None and not self.answers_clicks(gadget):

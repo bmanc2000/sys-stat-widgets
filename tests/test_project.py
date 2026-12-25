@@ -5,7 +5,7 @@ from pathlib import Path
 import winfo
 
 PACKAGE = Path(winfo.__file__).parent
-QT_ALLOWED = ("ui", "service.py", "cli_tools")
+QT_ALLOWED = ("ui", "service.py", "claude_service.py", "cli_tools")
 
 
 def test_version_is_set():

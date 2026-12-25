@@ -18,7 +18,21 @@ from PySide6.QtWidgets import (
 
 from winfo import calendars, placement
 from winfo.calendars import GoogleStatus, Outlooks
-from winfo.config import OPACITY_RANGE, Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
+from winfo.claude.setup import ClaudeStatus, Line
+from winfo.config import (
+    CLAUDE_GADGETS,
+    OPACITY_RANGE,
+    Align,
+    CalendarApp,
+    Config,
+    Design,
+    Edge,
+    GadgetId,
+    Layer,
+    StripConfig,
+    Theme,
+)
+from winfo.ui.claude_page import ClaudePage
 from winfo.ui.designs import get_design
 from winfo.ui.frosted import (
     FONT_SIZE,
@@ -52,8 +66,11 @@ GADGET_NAMES = {
     GadgetId.GPU: "GPU",
     GadgetId.DRIVES: "Drives",
     GadgetId.NETWORK: "Network",
+    GadgetId.CLAUDE_LIMITS: "Claude limits",
+    GadgetId.CLAUDE_USAGE: "Claude usage today",
+    GadgetId.CLAUDE_DAYS: "Claude daily chart",
 }
-_DESIGN_NAMES = {Design.SLIVER: "Sliver", Design.DIALS: "Dials", Design.PANELS: "Panels"}
+_DESIGN_NAMES = {Design.SLIVER: "Sliver", Design.DIALS: "Dials", Design.PANELS: "Panels", Design.WIDE: "Wide"}
 _EDGE_NAMES = {
     Edge.LEFT: "Left",
     Edge.RIGHT: "Right",
@@ -95,6 +112,7 @@ class Facts:
     outlooks: Outlooks = field(default_factory=Outlooks)
     events_refused: bool = False
     google: GoogleStatus = field(default_factory=GoogleStatus)
+    claude: ClaudeStatus = field(default_factory=ClaudeStatus)
 
 
 class SettingsWindow(FrostedWindow):
@@ -121,6 +139,7 @@ class SettingsWindow(FrostedWindow):
             ("Gadgets", self._gadget_section()),
             ("Calendar", self._calendar_section()),
             ("Readings", self._reading_section()),
+            ("Claude", self._claude_section()),
         ):
             column.addWidget(heading(title))
             column.addWidget(section)
@@ -154,6 +173,7 @@ class SettingsWindow(FrostedWindow):
         with QSignalBlocker(self.start_at_login):  # even if nothing changed: turning it on may have failed
             self.start_at_login.setChecked(facts.starts_at_login)
         self.google.set_status(facts.google)
+        self.claude.set_status(facts.claude)
 
     # --- sections -----------------------------------------------------------------------------
 
@@ -225,8 +245,6 @@ class SettingsWindow(FrostedWindow):
             )
             item.setCheckState(Qt.CheckState.Checked)
             self.gadgets.addItem(item)
-        height = self.gadgets.sizeHintForRow(0) * self.gadgets.count() + 2 * self.gadgets.frameWidth()
-        self.gadgets.setFixedHeight(height + 4)
         self.gadgets.itemChanged.connect(self._gadgets_changed)
         self.gadgets.model().rowsMoved.connect(self._gadgets_changed)
         self.gadgets.currentRowChanged.connect(self._sync_move_buttons)
@@ -258,6 +276,11 @@ class SettingsWindow(FrostedWindow):
         self.calendar_note = note("")
         self.google = GoogleCard()
         return _stacked(_row("Open dates in", self.calendar), self.events, self.calendar_note, self.google)
+
+    def _claude_section(self) -> QWidget:
+        self.claude = ClaudePage()
+        self.claude.changed.connect(lambda values: self._change_config(**values))
+        return self.claude
 
     def _reading_section(self) -> QWidget:
         self.gpu, self.network = ComboBox(), ComboBox()
@@ -394,6 +417,7 @@ class SettingsWindow(FrostedWindow):
         _fill_names(self.network, "All connected", facts.adapters, self._config.network)
         self._fill_drives()
         self._fill_calendar()
+        self.claude.set_config(self._config)
         del blockers
 
     def _fill_displays(self) -> None:
@@ -417,6 +441,7 @@ class SettingsWindow(FrostedWindow):
                 item.setCheckState(Qt.CheckState.Checked if shown else Qt.CheckState.Unchecked)
                 self.gadgets.addItem(item)
             self.gadgets.setCurrentItem(current)
+        self._offer_claude(facts.claude.line is not Line.NO_CLAUDE)
         notes = [_NOTHING_TO_SHOW[g] for g in facts.empty if g in strip.shown and g in _NOTHING_TO_SHOW]
         if facts.left_out:
             names = ", ".join(GADGET_NAMES[g] for g in facts.left_out)
@@ -425,6 +450,15 @@ class SettingsWindow(FrostedWindow):
         self.gadget_note.setText("\n".join(notes))
         self.gadget_note.setVisible(bool(notes))
         self._sync_move_buttons()
+
+    def _offer_claude(self, offered: bool) -> None:
+        """Its gadgets, where Claude Code is on this PC."""
+        rows = [(self.gadgets.item(n), g) for n, (g, _) in enumerate(self._listed_gadgets())]
+        for item, gadget in rows:
+            item.setHidden(gadget in CLAUDE_GADGETS and not offered)
+        shown = sum(not item.isHidden() for item, _ in rows)
+        height = self.gadgets.sizeHintForRow(0) * shown + 2 * self.gadgets.frameWidth()
+        self.gadgets.setFixedHeight(height + 4)
 
     def _fill_calendar(self) -> None:
         app, outlooks = self._config.calendar, self._facts.outlooks

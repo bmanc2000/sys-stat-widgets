@@ -7,6 +7,7 @@ from winfo.config import Design as DesignId
 from winfo.ui.designs import claude_dials, claude_panels, claude_sliver, claude_wide
 
 if TYPE_CHECKING:
+    from winfo.claude.view import ClaudeView
     from winfo.ui.designs.base import Drawing
     from winfo.view import View
 
@@ -17,16 +18,25 @@ _DESIGNS = {
     DesignId.WIDE: claude_wide,
 }
 _SLIVER_DAYS = 14  # it has no room for more
+# The last drawings, as a view stays for half a minute and the strip asks every second.
+_drawn: dict[tuple[DesignId, GadgetId, bool], tuple[ClaudeView, Drawing | None]] = {}
 
 
 def draw(design: DesignId, gadget: GadgetId, vertical: bool, view: View) -> Drawing | None:
     """``None`` until something has been read."""
     if view.claude is None:
         return None
-    look = _DESIGNS[design]
-    if gadget is GadgetId.CLAUDE_LIMITS:
-        return look.limits(view.claude, vertical)
-    return (look.usage if gadget is GadgetId.CLAUDE_USAGE else look.days)(view.claude, vertical)
+    key = design, gadget, vertical
+    before = _drawn.get(key)
+    if before is None or before[0] is not view.claude:
+        look = _DESIGNS[design]
+        draws = {
+            GadgetId.CLAUDE_LIMITS: look.limits,
+            GadgetId.CLAUDE_USAGE: look.usage,
+            GadgetId.CLAUDE_DAYS: look.days,
+        }
+        before = _drawn[key] = view.claude, draws[gadget](view.claude, vertical)
+    return before[1]
 
 
 def chart_days(design: DesignId, chosen: int) -> int:

@@ -23,7 +23,7 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
 from winfo.calendars import Outlooks
-from winfo.config import Design, Edge, GadgetId, StripConfig, Theme
+from winfo.config import CLAUDE_GADGETS, Design, Edge, GadgetId, StripConfig, Theme
 from winfo.events import CalendarEvent, Column, Events, Kind, State
 from winfo.history import SECONDS as LONG
 from winfo.history import Trace
@@ -401,7 +401,7 @@ def main() -> int:
     OUT.mkdir(parents=True, exist_ok=True)
     folder = Path(tempfile.mkdtemp(dir=OUT))
     plain = [(side, theme, None, 1) for side in (Edge.RIGHT, Edge.BOTTOM) for theme in Theme]
-    flyouts = [(Edge.RIGHT, Theme.DARK, gadget, 1) for gadget in GadgetId]
+    flyouts = [(Edge.RIGHT, Theme.DARK, gadget, 1) for gadget in GadgetId if gadget not in CLAUDE_GADGETS]
     flyouts += [(Edge.RIGHT, Theme.LIGHT, gadget, 5) for gadget in (*GRAPHS, GadgetId.CALENDAR)]
     flyouts += [(Edge.BOTTOM, Theme.DARK, GadgetId.CALENDAR, 1)]
     if options.popups:

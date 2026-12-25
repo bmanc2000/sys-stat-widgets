@@ -1,0 +1,85 @@
+"""Claude in the whole app: what runs when, and that a click reaches the settings, the strip and the page."""
+
+import json
+from datetime import UTC, datetime
+
+import pytest
+
+from tests import fake_pcs
+from winfo.claude import paths
+from winfo.cli_tools import app as app_module
+from winfo.config import CLAUDE_GADGETS, Config, Design, GadgetId, StripConfig
+from winfo.service import Settings
+
+ONLY_CLAUDE = tuple(g for g in GadgetId if g not in CLAUDE_GADGETS)
+
+
+@pytest.fixture
+def app(qtbot, monkeypatch, claude_dir):
+    monkeypatch.setattr("winfo.sensors.source.WindowsSource", fake_pcs.hybrid_32_threads)
+    project = claude_dir / "projects" / "example"
+    project.mkdir()
+    message = {
+        "type": "assistant",
+        "timestamp": datetime.now(UTC).isoformat(),
+        "requestId": "r1",
+        "message": {"id": "m1", "model": "claude-opus-5-6", "usage": {"input_tokens": 1000, "output_tokens": 2000}},
+    }
+    (project / "s.jsonl").write_text(json.dumps(message) + "\n", encoding="utf-8")
+    a = app_module.App(opener=lambda _path: None)
+    a.settings.change(Config(claude_backup_source=False))
+    yield a
+    a.close()
+
+
+def show_claude(app, **strip):
+    app.settings.change(Config(claude_backup_source=False, strips=(StripConfig(hidden=ONLY_CLAUDE, **strip),)))
+
+
+def test_claude_is_read_only_while_its_gadgets_are_seen(app):
+    app.set_shown(True)
+    assert app.service.running
+    assert not app.claude.running
+    show_claude(app)
+    assert app.claude.running
+    app.set_shown(False)
+    assert not app.claude.running
+    app.set_shown(True)
+    assert app.claude.running
+    app.settings.change(Config())
+    assert not app.claude.running
+
+
+def test_numbers_from_the_logs_reach_the_strip(app, qtbot):
+    show_claude(app)
+    app.set_shown(True)
+    qtbot.waitUntil(lambda: app.claude.view is not None and app.claude.view.today.total_tokens == 3000, timeout=5000)
+    assert app.controller.view.claude is app.claude.view
+    assert {p.gadget for p in app.controller.strip.layout_.places} == set(CLAUDE_GADGETS)
+    assert paths.db_path().is_file()
+
+
+def test_a_switch_in_the_strip_changes_settings_strip_and_page(app, qtbot):
+    show_claude(app, design=Design.WIDE)
+    app.set_shown(True)
+    app.open_settings()
+    qtbot.waitUntil(lambda: app.controller.view.claude is not None, timeout=5000)
+    app.controller.strip.switch_clicked.emit("days:7")
+    assert app.settings.config.claude_days == 7
+    assert app.controller.view.claude.chart_days == 7
+    assert app.settings_window.claude.days.buttons[7].isChecked()
+    app.settings.flush()
+    assert Settings().config.claude_days == 7
+
+
+def test_status_line_is_connected_from_the_page(app, monkeypatch):
+    monkeypatch.setattr("winfo.claude.setup.shutil.which", lambda name: name)
+    app.open_settings()
+    page = app.settings_window.claude
+    assert not page.connect_button.isHidden()
+    assert not paths.settings_path().exists()  # nothing changes it by itself
+    page.connect_button.click()
+    assert paths.settings_path().exists()
+    assert not page.disconnect_button.isHidden()
+    page.disconnect_button.click()
+    assert not page.connect_button.isHidden()
