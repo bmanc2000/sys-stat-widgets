@@ -1,0 +1,266 @@
+"""Draw the app and the approved mockup side by side, from the same readings, over the same picture.
+
+    uv run python scripts/compare_mockup.py [design ...] [--scale 1]
+
+Writes PNG files to build/compare: the mockup on the left, the app in the middle, their difference on the right. Shows
+no window. Chrome draws a copy of mockups/index.html in which only the simulated readings, the time and the settings
+panel are changed. Blur is off in both, because Windows adds it on screen and it can't be drawn here.
+"""
+
+import argparse
+import json
+import math
+import shutil
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtWidgets import QApplication
+
+from winfo.config import Design, Edge, GadgetId, StripConfig, Theme
+from winfo.model import Core, CoreKind, Drive, Gpu, GpuAdapter, History, Memory, Network, Reading, Topology
+from winfo.placement import Display, Rect
+from winfo.ui.controller import StripController
+from winfo.view import View
+
+CHROME = Path("C:/Program Files/Google/Chrome/Application/chrome.exe")
+ROOT = Path(__file__).parent.parent
+OUT = ROOT / "build" / "compare"
+WIDTH, HEIGHT = 900, 640
+NOW = datetime(2026, 12, 24, 15, 7, 36)  # noqa: DTZ001 - local time, as on the clock
+GB, MB = 1024**3, 1024**2
+FLYOUT_NAMES = {GadgetId.CALENDAR: "cal", GadgetId.MEMORY: "mem", GadgetId.DRIVES: "disk", GadgetId.NETWORK: "net"}
+
+
+def fixed_readings() -> dict:
+    """In the mockup's own units: fractions, MB/s and Mbps."""
+
+    def wave(low: float, high: float, step: float, start: float) -> list[float]:
+        values = [math.sin(start + i * step) * math.sin(start * 2 + i * step * 0.37) for i in range(60)]
+        return [round(low + (high - low) * (v + 1) / 2, 4) for v in values]
+
+    core = [round(0.35 + 0.3 * math.sin(i * 1.7), 3) for i in range(16)]
+    core += [round(0.12 + 0.1 * math.sin(i * 2.3), 3) for i in range(16)]
+    core[3], core[19] = 0.95, 0.02
+    used = [(999, 661), (2000, 1757), (500, 466), (1000, 61)]
+    speeds = [(3.4, 12.0), (0, 0.4), (0, 0), (41.0, 0)]
+    return {
+        "core": core,
+        "mem": 0.41,
+        "gpu": 0.27,
+        "vram": 0.31,
+        "drives": [{"n": n, "size": s, "free": f, "used": 1 - f / s, "r": r, "w": w}
+                   for n, (s, f), (r, w) in zip("CDEF", used, speeds, strict=True)],
+        "his": {
+            "cpu": [*wave(0.1, 0.5, 0.35, 1)[:-1], sum(core) / 32],
+            "mem": [*wave(0.35, 0.45, 0.1, 2)[:-1], 0.41],
+            "gpu": [*wave(0.05, 0.6, 0.3, 3)[:-1], 0.27],
+            "rd": [*wave(0, 90, 0.9, 4)[:-1], 44.4],
+            "wr": [*wave(0, 40, 0.7, 5)[:-1], 12.4],
+            "dn": [*wave(0, 210, 0.5, 6)[:-1], 87.3],
+            "up": [*wave(0, 60, 0.6, 7)[:-1], 4.26],
+        },
+    }  # fmt: skip
+
+
+def view_of(raw: dict) -> View:
+    """The same readings as the app would get them."""
+    cores = [Core(CoreKind.PERFORMANCE, ((0, i), (0, i + 1))) for i in range(0, 16, 2)]
+    cores += [Core(CoreKind.EFFICIENCY, ((0, i),)) for i in range(16, 32)]
+    adapter = GpuAdapter(1, "GPU", 12 * GB)
+    his = raw["his"]
+    readings = []
+    for i in range(60):
+        last = i == 59
+        # Speeds of earlier samples count only as their sum, so they are all put on the first drive.
+        drives = tuple(
+            Drive(
+                d["n"],
+                d["size"] * GB,
+                d["free"] * GB,
+                (d["r"] if last else his["rd"][i] * (n == 0)) * MB,
+                (d["w"] if last else his["wr"][i] * (n == 0)) * MB,
+            )
+            for n, d in enumerate(raw["drives"])
+        )
+        readings.append(
+            Reading(
+                time=float(i),
+                cpu=his["cpu"][i],
+                threads=tuple(raw["core"]),
+                memory=Memory(round(his["mem"][i] * 64 * GB), 64 * GB),
+                gpu=Gpu(adapter, his["gpu"][i], round(raw["vram"] * 12 * GB)),
+                drives=drives,
+                network=Network(his["dn"][i] * 1e6 / 8, his["up"][i] * 1e6 / 8),
+            )
+        )
+    return View(NOW, Topology(tuple(cores), (adapter,)), History(tuple(readings)))
+
+
+# --- the mockup -------------------------------------------------------------------------------
+
+
+def mockup_page(raw: dict, design: Design, side: Edge, theme: Theme, flyout: GadgetId | None, hidden: bool) -> str:
+    page = (ROOT / "mockups" / "index.html").read_text(encoding="utf-8")
+
+    def swap(old: str, new: str) -> None:
+        nonlocal page
+        if page.count(old) != 1:
+            raise SystemExit(f"The mockup has changed: {page.count(old)} times {old!r}")
+        page = page.replace(old, new)
+
+    parts = "NOW.getFullYear(),NOW.getMonth(),NOW.getDate(),NOW.getHours(),NOW.getMinutes(),NOW.getSeconds()"
+    now = f"{NOW.year},{NOW.month - 1},{NOW.day},{NOW.hour},{NOW.minute},{NOW.second}"
+    clock = f"const Real=Date,NOW=new Real({now});window.setInterval=()=>0;"
+    clock += f"window.Date=class extends Real{{constructor(...a){{if(a.length)super(...a);else super({parts})}}}};"
+    style = f"#desk{{width:{WIDTH}px;height:{HEIGHT}px}}#win{{display:none!important}}"
+    style += "*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}#fly,#bar{filter:none!important}"
+    if hidden:
+        style += ".strip,#bar,#fly{visibility:hidden!important}"
+    swap("</style></head>", f"{style}</style></head>")
+    swap("<script>{", f"<script>{clock}</script><script>{{")
+    swap(
+        "for(let i=0;i<N;i++)step();",
+        f"{{const F={json.dumps(raw)};F.core.forEach((v,i)=>core[i]=v);Object.assign(his,F.his);"
+        "mem=F.mem;gpu=F.gpu;vram=F.vram;F.drives.forEach((d,i)=>Object.assign(drv[i],d))}",
+    )
+    swap("design:'all',last:'sliver'", f"design:'{design}',last:'{design}'")
+    swap("side:'right'", f"side:'{side}'")
+    swap("tone:'dark'", f"tone:'{theme}'")
+    if flyout:
+        name = FLYOUT_NAMES.get(flyout, str(flyout))
+        swap(
+            "skin();build();\n}",
+            f"skin();build();showBar(strips[0]);showFly(strips[0],strips[0].querySelector('[data-g={name}]'))\n}}",
+        )
+    return page
+
+
+def photograph(page: str, folder: Path, scale: int) -> QImage:
+    source, target = folder / "page.html", folder / "page.png"
+    source.write_text(page, encoding="utf-8")
+    target.unlink(missing_ok=True)
+    subprocess.run(
+        [
+            str(CHROME),
+            "--headless=new",
+            f"--user-data-dir={folder / 'profile'}",
+            "--no-first-run",
+            "--disable-gpu",
+            "--disable-lcd-text",  # on blurred glass Chrome smooths text in grey too
+            "--hide-scrollbars",
+            f"--force-device-scale-factor={scale}",
+            f"--window-size={WIDTH},{HEIGHT + 200}",  # the browser's own bars take part of the height
+            f"--screenshot={target}",
+            source.as_uri(),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    image = QImage(str(target))
+    if image.isNull():
+        raise SystemExit("Chrome made no picture")
+    return image.copy(0, 0, WIDTH * scale, HEIGHT * scale).convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+
+
+# --- the app ----------------------------------------------------------------------------------
+
+
+def app_picture(
+    background: QImage, view: View, design: Design, side: Edge, theme: Theme, flyout: GadgetId | None, scale: int
+) -> tuple[QImage, QRect]:
+    """The app's windows drawn over the background, and the part of the picture they are in."""
+    whole = Rect(0, 0, WIDTH, HEIGHT)
+    displays = (Display("mockup", whole, whole, True),)
+    controller = StripController(lambda: displays)
+    controller.set_config(StripConfig(design=design, edge=side, theme=theme, blur=False))
+    controller.show_view(view)
+    windows = [controller.strip]
+    if flyout:
+        # Placed as on hover, but never shown.
+        for window in (controller.toolbar, controller.flyout):
+            window.show = lambda: None
+        controller.show_toolbar()
+        controller.show_flyout(flyout)
+        windows += [controller.toolbar, controller.flyout]
+    picture = background.copy()
+    used = QRect()
+    p = QPainter(picture)
+    for window in windows:
+        layer = QImage(window.size() * scale, QImage.Format.Format_ARGB32_Premultiplied)
+        layer.setDevicePixelRatio(scale)
+        layer.fill(Qt.GlobalColor.transparent)
+        window.render(layer, QPoint(), window.rect(), window.RenderFlag(0))
+        p.drawImage(window.pos() * scale, _plain(layer))
+        used |= QRect(window.pos() * scale, window.size() * scale)
+    p.end()
+    controller.close()
+    return picture, used
+
+
+def _plain(image: QImage) -> QImage:
+    image.setDevicePixelRatio(1)
+    return image
+
+
+def difference(a: QImage, b: QImage) -> tuple[QImage, float]:
+    """Where the two differ, brighter for more, and the average difference per colour in percent."""
+    result = a.convertToFormat(QImage.Format.Format_RGB32)
+    p = QPainter(result)
+    p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Difference)
+    p.drawImage(0, 0, b.convertToFormat(QImage.Format.Format_RGB32))
+    p.end()
+    data = bytes(result.constBits())
+    return result, 100 * (sum(data[0::4]) + sum(data[1::4]) + sum(data[2::4])) / (255 * 3 * len(data) / 4)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("designs", nargs="*", type=Design, default=[Design.SLIVER])
+    parser.add_argument("--scale", type=int, default=2, help="1 for a display at 100%%")
+    options = parser.parse_args()
+    scale = options.scale
+    app = QApplication([])
+    raw = fixed_readings()
+    view = view_of(raw)
+    OUT.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(dir=OUT))
+    cases = [(side, theme, None) for side in (Edge.RIGHT, Edge.BOTTOM) for theme in Theme]
+    cases += [(Edge.RIGHT, Theme.DARK, gadget) for gadget in GadgetId]
+    cases += [(Edge.RIGHT, Theme.LIGHT, GadgetId.CALENDAR), (Edge.BOTTOM, Theme.DARK, GadgetId.CALENDAR)]
+    try:
+        for design in options.designs:
+            background = photograph(mockup_page(raw, design, Edge.RIGHT, Theme.DARK, None, hidden=True), folder, scale)
+            for side, theme, flyout in cases:
+                theirs = photograph(mockup_page(raw, design, side, theme, flyout, hidden=False), folder, scale)
+                ours, used = app_picture(background, view, design, side, theme, flyout, scale)
+                part = used.adjusted(-40, -40, 40, 40) & ours.rect()
+                theirs, ours = theirs.copy(part), ours.copy(part)
+                diff, percent = difference(theirs, ours)
+                upright = part.height() > part.width()
+                step = QPoint(part.width() + 20, 0) if upright else QPoint(0, part.height() + 20)
+                size = part.size() + QSize(step.x() * 2, step.y() * 2)
+                sheet = QImage(size, QImage.Format.Format_RGB32)
+                sheet.fill(Qt.GlobalColor.white)
+                p = QPainter(sheet)
+                for i, image in enumerate((theirs, ours, diff)):
+                    p.drawImage(step * i, image)
+                p.end()
+                name = "-".join(str(x) for x in (design, side, theme, flyout) if x) + (
+                    "" if scale == 2 else f"-{scale}x"
+                )
+                sheet.save(str(OUT / f"{name}.png"))
+                print(f"{name}: average difference {percent:.2f}%")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    app.quit()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

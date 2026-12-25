@@ -1,0 +1,404 @@
+"""The strip, its toolbar and flyout, on Qt's offscreen platform."""
+
+import dataclasses
+from datetime import date, datetime
+
+import pytest
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QImage, QMouseEvent, QWheelEvent
+from PySide6.QtWidgets import QApplication
+
+from tests import fake_pcs
+from tests.test_sliver import NOW, make_view
+from winfo.config import Edge, GadgetId, Layer, StripConfig, Theme
+from winfo.month import Month
+from winfo.placement import Display, Rect
+from winfo.ui import toolbar
+from winfo.ui.controller import StripController
+from winfo.ui.displays import current_displays
+
+MAIN = Display("main", Rect(0, 0, 1600, 900), Rect(0, 0, 1600, 860), primary=True)
+SECOND = Display("second", Rect(1600, 0, 1200, 800), Rect(1600, 0, 1200, 800))
+
+
+def hover(widget, position, held=Qt.MouseButton.NoButton):
+    """Moves the pointer. qtbot.mouseMove moves the PC's own, which only works on Qt's 800 x 800 offscreen display."""
+    at, none = QPointF(position), Qt.MouseButton.NoButton
+    event = QMouseEvent(QEvent.Type.MouseMove, at, widget.mapToGlobal(at), none, held, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(widget, event)
+
+
+class Desk:
+    """A controller with displays and a browser of its own."""
+
+    def __init__(self):
+        self.displays = [MAIN, SECOND]
+        self.opened = []
+        self.saved = []
+        self.controller = StripController(lambda: tuple(self.displays), self.opened.append)
+        self.controller.config_changed.connect(self.saved.append)
+        self.strip = self.controller.strip
+
+    def start(self, view=None, **config):
+        self.controller.set_config(StripConfig(**config))
+        self.controller.show_view(view or make_view())
+        self.controller.set_visible(True)
+
+    def middle(self, gadget):
+        return self.strip.gadget_rect(gadget).center()
+
+    def drag(self, start, end):
+        """From a point in the strip to a point on the desktop, as the mouse would."""
+        self.strip.press(QPointF(self.strip.pos() + start))
+        self.strip.drag(QPointF(end))
+
+
+@pytest.fixture
+def desk(qtbot):
+    d = Desk()
+    yield d
+    d.controller.close()
+
+
+# --- strip ------------------------------------------------------------------------------------
+
+
+def test_strip_is_docked_with_the_mockups_size(desk):
+    desk.start()
+    g = desk.strip.geometry()
+    assert (g.width(), g.height()) == (64, 542)
+    assert (g.x(), g.y()) == (1600 - 64, (860 - 542) // 2)
+    assert desk.strip.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
+    assert (desk.strip.windowFlags() & Qt.WindowType.WindowType_Mask) == Qt.WindowType.Tool
+
+
+@pytest.mark.parametrize(("edge", "size"), [(Edge.TOP, (730, 64)), (Edge.LEFT, (64, 542)), (Edge.FLOAT, (64, 542))])
+def test_direction_follows_the_edge(desk, edge, size):
+    desk.start(edge=edge)
+    assert desk.strip.size().toTuple() == size
+
+
+def test_strip_is_empty_and_hidden_until_there_are_readings(desk):
+    desk.controller.set_config(StripConfig())
+    assert not desk.strip.isVisible()
+
+
+def test_only_changed_gadgets_are_repainted(desk, monkeypatch):
+    desk.start()
+    updated = []
+    monkeypatch.setattr(desk.strip, "update", lambda *a: updated.append(a))
+    desk.controller.show_view(make_view(now=NOW.replace(second=50)))
+    assert updated == []
+    desk.controller.show_view(make_view(now=NOW.replace(minute=30)))
+    assert updated == [(desk.strip.gadget_rect(GadgetId.CLOCK).adjusted(-2, -2, 2, 2),)]
+
+
+def test_gadget_that_disappears_makes_the_strip_shorter(desk):
+    desk.start()
+    desk.controller.show_view(make_view(drives=0))
+    assert desk.strip.height() == 542 - 86 - 13
+    assert desk.strip.y() == (860 - desk.strip.height()) // 2
+
+
+def test_short_display_scales_the_strip_and_then_leaves_gadgets_out(desk):
+    desk.displays = [Display("small", Rect(0, 0, 800, 480), Rect(0, 0, 800, 480), True)]
+    desk.start()
+    assert desk.strip.scale == pytest.approx(464 / 542)
+    assert desk.strip.height() == 464
+    assert desk.strip.left_out == ()
+    desk.displays = [Display("tiny", Rect(0, 0, 800, 400), Rect(0, 0, 800, 400), True)]
+    desk.strip.refit()
+    assert desk.strip.left_out == (GadgetId.NETWORK,)
+    assert desk.strip.height() <= 384
+
+
+def test_strip_goes_to_the_main_display_while_its_own_is_gone(desk):
+    desk.start(display="second", edge=Edge.LEFT)
+    assert desk.strip.x() == 1600
+    desk.displays = [MAIN]
+    desk.strip.refit()
+    assert desk.strip.x() == 0
+    desk.displays = [MAIN, SECOND]
+    desk.strip.refit()
+    assert desk.strip.x() == 1600
+    assert desk.saved == []
+    desk.displays = []  # for a moment while displays change
+    desk.strip.refit()
+    assert desk.strip.x() == 1600
+
+
+def test_floating_strip_whose_display_is_gone_stays_reachable(desk):
+    desk.start(display="second", edge=Edge.FLOAT, x=1180, y=700)
+    assert desk.strip.geometry().bottomRight().toTuple() == (2799, 799)
+    desk.displays = [MAIN]
+    desk.strip.refit()
+    assert 0 <= desk.strip.x() <= 1600 - 64
+
+
+def test_everything_paints_in_both_directions_and_themes(desk):
+    for pc in (fake_pcs.hybrid_32_threads(), fake_pcs.four_threads_no_gpu(), fake_pcs.workstation_128_threads()):
+        for theme in Theme:
+            for edge in (Edge.RIGHT, Edge.TOP):
+                desk.start(make_view(pc, second_hand=True), theme=theme, edge=edge)
+                image = QImage(desk.strip.size(), QImage.Format.Format_ARGB32)
+                image.fill(0)
+                desk.strip.render(image, QPoint(), desk.strip.rect(), desk.strip.RenderFlag(0))
+                assert len({image.pixel(x, y) for x in range(image.width()) for y in range(image.height())}) > 50
+                assert image.pixelColor(0, 0).alpha() < 60  # rounded corner
+
+
+# --- dragging ---------------------------------------------------------------------------------
+
+
+def test_small_movement_is_a_click_not_a_drag(desk):
+    desk.start()
+    before = desk.strip.pos()
+    desk.drag(QPoint(30, 30), before + QPoint(33, 33))
+    assert not desk.strip.dragging
+    assert desk.strip.pos() == before
+    desk.strip.release(QPointF(before + QPoint(33, 33)))
+    assert desk.saved == []
+
+
+def test_edge_lights_up_and_dropping_docks_there(desk):
+    desk.start()
+    desk.drag(QPoint(30, 30), QPoint(2000, 20))
+    assert desk.strip.dragging
+    assert desk.strip.pos() == QPoint(1970, -10)
+    assert desk.strip.guide.isVisible()
+    assert desk.strip.guide.geometry().getRect() == (1600, 0, 1200, 5)
+    desk.strip.release(QPointF(2000, 20))
+    assert not desk.strip.guide.isVisible()
+    assert desk.saved == [StripConfig(display="second", edge=Edge.TOP)]
+    assert desk.strip.size().toTuple() == (730, 64)
+    assert desk.strip.pos() == QPoint(1600 + (1200 - 730) // 2, 0)
+
+
+def test_dropping_away_from_edges_floats_and_remembers_the_place(desk):
+    desk.start()
+    desk.drag(QPoint(30, 30), QPoint(2000, 200))
+    assert not desk.strip.guide.isVisible()
+    desk.strip.release(QPointF(2000, 200))
+    (saved,) = desk.saved
+    assert (saved.display, saved.edge, saved.x, saved.y) == ("second", Edge.FLOAT, 370, 170)
+    assert desk.strip.pos() == QPoint(1970, 170)
+
+
+def test_floating_strip_is_moved_onto_the_display(desk):
+    desk.start()
+    desk.drag(QPoint(30, 30), QPoint(2000, 700))
+    desk.strip.release(QPointF(2000, 700))
+    assert desk.strip.y() == 800 - 542
+    assert desk.saved[0].y == 800 - 542
+
+
+def test_lost_mouse_button_puts_the_strip_back(desk):
+    desk.start()
+    before = desk.strip.pos()
+    desk.drag(QPoint(30, 30), QPoint(5, 200))
+    desk.strip.cancel_drag()
+    assert desk.strip.pos() == before
+    assert not desk.strip.guide.isVisible()
+    assert desk.saved == []
+
+
+def test_readings_during_a_drag_do_not_move_the_strip(desk):
+    desk.start()
+    desk.drag(QPoint(30, 30), QPoint(700, 300))
+    at = desk.strip.pos()
+    desk.controller.show_view(make_view(drives=0))
+    assert desk.strip.pos() == at
+    desk.strip.release(QPointF(700, 300))
+    assert desk.strip.height() == 542 - 86 - 13
+
+
+def test_dragging_with_the_mouse_and_with_the_grip(desk, qtbot):
+    desk.start()
+    qtbot.mousePress(desk.strip, Qt.MouseButton.LeftButton, pos=QPoint(30, 30))
+    hover(desk.strip, QPoint(-600, 200), Qt.MouseButton.LeftButton)
+    assert desk.strip.dragging
+    qtbot.mouseRelease(desk.strip, Qt.MouseButton.LeftButton, pos=QPoint(30, 30))
+    assert not desk.strip.dragging
+    assert desk.saved[-1].edge is Edge.FLOAT
+
+    desk.start()
+    desk.controller.show_toolbar()
+    bar = desk.controller.toolbar
+    grip = bar.button_rect(toolbar.GRIP).center()
+    bar.grip_pressed.emit(QPointF(bar.pos()) + grip)
+    bar.grip_moved.emit(QPointF(20, 400))
+    assert desk.strip.dragging
+    assert bar.isVisible()  # it has the mouse
+    assert bar.windowOpacity() == 0
+    bar.grip_released.emit(QPointF(20, 400))
+    assert not bar.isVisible()
+    assert desk.saved[-1].edge is Edge.LEFT
+
+
+# --- toolbar and flyout -----------------------------------------------------------------------
+
+
+def test_toolbar_and_flyout_appear_on_hover_without_moving_the_strip(desk, qtbot):
+    desk.start()
+    before = desk.strip.geometry()
+    hover(desk.strip, desk.middle(GadgetId.CPU))
+    bar, fly = desk.controller.toolbar, desk.controller.flyout
+    assert bar.isVisible()
+    assert fly.isVisible()
+    assert desk.strip.geometry() == before
+    assert not bar.geometry().intersects(fly.geometry())
+    assert not fly.geometry().intersects(before)
+    assert not bar.isActiveWindow()
+    desk.strip.left.emit()
+    qtbot.waitUntil(lambda: not fly.isVisible(), timeout=2000)
+    assert bar.isVisible()  # it stays a little longer
+    qtbot.waitUntil(lambda: not bar.isVisible(), timeout=2000)
+
+
+def test_flyout_stays_while_the_pointer_is_on_it(desk, qtbot):
+    desk.start()
+    desk.strip.pointed_at.emit(GadgetId.CALENDAR)
+    desk.strip.left.emit()
+    desk.controller.flyout.entered.emit()
+    qtbot.wait(600)
+    assert desk.controller.flyout.isVisible()
+    assert not desk.controller.toolbar.isVisible()
+
+
+def test_flyout_follows_the_readings_and_does_not_get_narrower(desk):
+    desk.start()
+    desk.strip.pointed_at.emit(GadgetId.MEMORY)
+    fly = desk.controller.flyout
+    width, drawing = fly.width(), fly.drawing
+    desk.controller.show_view(make_view(known=False))
+    assert fly.drawing != drawing
+    assert fly.width() == width
+
+
+def test_layer_button_switches_between_on_top_and_behind(desk):
+    desk.start()
+    desk.controller.show_toolbar()
+    bar = desk.controller.toolbar
+    bar.clicked.emit(toolbar.LAYER)
+    assert desk.saved[-1].layer is Layer.BEHIND
+    assert not desk.strip.backing.on_top
+    assert "Behind windows" in bar._tips[toolbar.LAYER]
+    assert bar.isVisible()
+    bar.clicked.emit(toolbar.LAYER)
+    assert desk.saved[-1].layer is Layer.TOP
+
+
+def test_toolbar_buttons(desk, qtbot):
+    desk.start()
+    desk.controller.show_toolbar()
+    bar = desk.controller.toolbar
+    at = bar.button_rect(toolbar.SETTINGS).center().toPoint()
+    with qtbot.waitSignal(desk.controller.settings_requested):
+        qtbot.mouseClick(bar, Qt.MouseButton.LeftButton, pos=at)
+    hover(bar, at)
+    assert bar.toolTip() == "Settings"
+
+
+# --- calendar ---------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def month(desk):
+    desk.start()
+    desk.strip.pointed_at.emit(GadgetId.CALENDAR)
+    return desk.controller.flyout
+
+
+def click(qtbot, flyout, action):
+    spot = next(s for s in flyout.spots if s.action == action and isinstance(s.action, type(action)))
+    at = QPoint(round(spot.x + spot.width / 2), round(spot.y + spot.height / 2))
+    qtbot.mouseClick(flyout, Qt.MouseButton.LeftButton, pos=at)
+
+
+def test_browsing_months(desk, qtbot, month):
+    assert (month.width(), month.height()) == (238, 230)
+    for action, expected in ((1, (2027, 1)), (12, (2028, 1)), (-1, (2027, 12)), (-12, (2026, 12)), (-12, (2025, 12))):
+        click(qtbot, month, action)
+        assert month.month == Month(*expected)
+    click(qtbot, month, 0)
+    assert month.month == Month(2026, 12)
+    assert desk.opened == []
+
+
+def wheel(widget, position, delta):
+    at = QPointF(position)
+    event = QWheelEvent(
+        at,
+        widget.mapToGlobal(at),
+        QPoint(),
+        QPoint(0, delta),
+        Qt.MouseButton.NoButton,
+        Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+    QApplication.sendEvent(widget, event)
+
+
+def test_scroll_wheel_turns_the_month(desk, month):
+    wheel(desk.strip, desk.middle(GadgetId.CALENDAR), -120)
+    assert month.month == Month(2027, 1)
+    wheel(month, QPoint(50, 50), 240)
+    assert month.month == Month(2026, 11)
+    for _ in range(4):  # a touchpad
+        wheel(month, QPoint(50, 50), -30)
+    assert month.month == Month(2026, 12)
+    wheel(desk.strip, desk.middle(GadgetId.CPU), -120)
+    assert month.month == Month(2026, 12)
+
+
+def test_clicking_a_day_opens_it(desk, qtbot, month):
+    click(qtbot, month, 1)
+    click(qtbot, month, date(2027, 1, 9))
+    assert desk.opened == ["https://calendar.google.com/calendar/r/day/2027/1/9"]
+
+
+def test_clicking_the_compact_month_opens_the_month(desk, qtbot):
+    desk.start()
+    qtbot.mouseClick(desk.strip, Qt.MouseButton.LeftButton, pos=desk.middle(GadgetId.CALENDAR))
+    qtbot.mouseClick(desk.strip, Qt.MouseButton.LeftButton, pos=desk.middle(GadgetId.CPU))
+    assert desk.opened == ["https://calendar.google.com/calendar/r/month/2026/12/24"]
+
+
+def marked(flyout):
+    return [s for s in flyout.drawing.shapes if getattr(s, "color", "") == "mark"]
+
+
+def test_open_month_marks_the_new_day_after_midnight(desk, month):
+    before = marked(month)
+    desk.controller.show_view(make_view(now=datetime(2026, 12, 25, 0, 0, 0)))  # noqa: DTZ001
+    after = marked(month)
+    assert len(before) == len(after) == 1
+    assert before != after
+
+
+def test_month_starts_again_at_today_next_time(desk, month):
+    month.turn(5)
+    desk.controller.hide_flyout()
+    desk.strip.pointed_at.emit(GadgetId.CALENDAR)
+    assert month.month == Month(2026, 12)
+
+
+def test_hiding_hides_everything(desk, month):
+    desk.controller.set_visible(False)
+    assert not any(w.isVisible() for w in (desk.strip, desk.controller.toolbar, month))
+
+
+def test_displays_as_qt_sees_them(qapp):
+    displays = current_displays()
+    assert displays
+    assert sum(d.primary for d in displays) == 1
+
+
+def test_settings_change_applies_at_once(desk):
+    desk.start()
+    config = StripConfig(edge=Edge.BOTTOM, theme=Theme.LIGHT, hidden=(GadgetId.CLOCK,))
+    desk.controller.set_config(dataclasses.replace(config, opacity=0.3))
+    assert desk.strip.size().toTuple() == (730 - 52 - 18, 64)
+    assert desk.strip.theme is Theme.LIGHT
+    assert desk.strip.opacity == 0.3

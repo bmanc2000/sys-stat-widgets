@@ -1,0 +1,239 @@
+"""Ties the strip to its toolbar and flyout: what appears when, and what the user's actions change."""
+
+from dataclasses import replace
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import QObject, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QGuiApplication
+
+from winfo import month, placement
+from winfo.config import GadgetId, Layer, StripConfig
+from winfo.month import Month
+from winfo.placement import Rect
+from winfo.ui import theme, toolbar
+from winfo.ui.displays import current_displays
+from winfo.ui.flyout import Flyout
+from winfo.ui.strip import Strip
+from winfo.ui.toolbar import Toolbar
+from winfo.view import details
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from datetime import date
+
+    from PySide6.QtWidgets import QWidget
+
+    from winfo.placement import Display
+    from winfo.view import View
+
+# How long they stay after the pointer has left, so that it can be moved onto them.
+FLYOUT_LINGER_MS = 260
+TOOLBAR_LINGER_MS = 420
+
+
+def open_url(url: str) -> None:
+    QDesktopServices.openUrl(QUrl(url))
+
+
+class StripController(QObject):
+    config_changed = Signal(object)  # a StripConfig the user made with the mouse
+    settings_requested = Signal()
+
+    def __init__(
+        self,
+        displays: Callable[[], tuple[Display, ...]] = current_displays,
+        open_url: Callable[[str], object] = open_url,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._displays = displays
+        self._open_url = open_url
+        self._config = StripConfig()
+        self._view: View | None = None
+        self._gadget: GadgetId | None = None  # the one the flyout is about
+        self.strip = Strip(displays)
+        self.toolbar = Toolbar()
+        self.flyout = Flyout()
+        self._flyout_timer = self._timer(FLYOUT_LINGER_MS, self.hide_flyout)
+        self._toolbar_timer = self._timer(TOOLBAR_LINGER_MS, self.toolbar.hide)
+
+        self.strip.pointed_at.connect(self._pointed_at)
+        self.strip.left.connect(self._left)
+        self.strip.clicked.connect(self._gadget_clicked)
+        self.strip.wheel_turned.connect(self._wheel_turned)
+        self.strip.drag_started.connect(self._drag_started)
+        self.strip.dropped.connect(self._change)
+        self.toolbar.entered.connect(self._toolbar_timer.stop)
+        self.toolbar.left.connect(self._left)
+        self.toolbar.clicked.connect(self._button_clicked)
+        self.toolbar.grip_pressed.connect(self.strip.press)
+        self.toolbar.grip_moved.connect(self.strip.drag)
+        self.toolbar.grip_released.connect(self._grip_released)
+        self.flyout.entered.connect(self._flyout_timer.stop)
+        self.flyout.left.connect(self._left)
+        self.flyout.day_clicked.connect(lambda day: self._open_url(month.day_url(day)))
+
+    def _timer(self, delay: int, action: Callable[[], None]) -> QTimer:
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.setInterval(delay)
+        timer.timeout.connect(action)
+        return timer
+
+    # --- from the app -------------------------------------------------------------------------
+
+    def watch_displays(self) -> None:
+        """Place the strip again whenever displays come, go or change."""
+        app = QGuiApplication.instance()
+        app.screenAdded.connect(self._watch_screen)
+        app.screenRemoved.connect(self._displays_changed)
+        app.primaryScreenChanged.connect(self._displays_changed)
+        for screen in app.screens():
+            self._watch_screen(screen)
+
+    def _watch_screen(self, screen) -> None:
+        screen.geometryChanged.connect(self._displays_changed)
+        screen.availableGeometryChanged.connect(self._displays_changed)
+        screen.logicalDotsPerInchChanged.connect(self._displays_changed)
+        self._displays_changed()
+
+    def _displays_changed(self, *_) -> None:
+        # Not at once: Windows reports one change in several steps, and Qt's list of displays is updated in between.
+        QTimer.singleShot(0, self, self.strip.refit)
+
+    def set_config(self, config: StripConfig) -> None:
+        self._config = config
+        self.strip.set_config(config)
+        self.toolbar.set_appearance(config.theme, theme.TOOLBAR_OPACITY, config.blur)
+        self.toolbar.set_vertical(self.strip.vertical)
+        self.toolbar.set_layer(config.effective_layer)
+        self.flyout.set_appearance(config.theme, theme.FLYOUT_OPACITY, config.blur)
+
+    def show_view(self, view: View) -> None:
+        self._view = view
+        self.strip.show_view(view)
+        if self.flyout.isVisible() and self._gadget is not None:
+            self._fill_flyout()
+
+    def set_visible(self, visible: bool) -> None:
+        if visible:
+            self.strip.refit()
+            self.strip.show()
+        else:
+            self.hide_extras()
+            self.strip.hide()
+
+    def close(self) -> None:
+        self.hide_extras()
+        for window in (self.strip.guide, self.toolbar, self.flyout, self.strip):
+            window.close()
+
+    # --- toolbar and flyout -------------------------------------------------------------------
+
+    def _pointed_at(self, gadget: GadgetId | None) -> None:
+        self._toolbar_timer.stop()
+        if not self.toolbar.isVisible():
+            self.show_toolbar()
+        if gadget is None:  # between two gadgets: leave the flyout as it is
+            return
+        self._flyout_timer.stop()
+        if gadget is not self._gadget:
+            self.show_flyout(gadget)
+
+    def show_toolbar(self) -> None:
+        if display := self.strip.display():
+            _move(self.toolbar, self._toolbar_rect(display))
+            self.toolbar.conceal(False)
+            self.toolbar.show()
+
+    def _toolbar_rect(self, display: Display) -> Rect:
+        size = self.toolbar.size()
+        strip = _rect(self.strip)
+        return placement.place_toolbar(strip, size.width(), size.height(), display.work, self.strip.vertical)
+
+    def show_flyout(self, gadget: GadgetId) -> None:
+        display = self.strip.display()
+        place = self.strip.gadget_rect(gadget)
+        if self._view is None or display is None or place is None:
+            return
+        self.hide_flyout()
+        self._gadget = gadget
+        self._fill_flyout()
+        place.translate(self.strip.pos())
+        anchor = Rect(place.x(), place.y(), place.width(), place.height())
+        size = self.flyout.size()
+        toolbar_rect = self._toolbar_rect(display)
+        _move(
+            self.flyout,
+            placement.place_flyout(
+                anchor, size.width(), size.height(), toolbar_rect, display.work, self.strip.vertical
+            ),
+        )
+        self.flyout.show()
+
+    def _fill_flyout(self) -> None:
+        if self._gadget is GadgetId.CALENDAR:
+            today = self._view.now.date()
+            self.flyout.show_month(self.flyout.month or Month.of(today), today)
+        else:
+            self.flyout.show_details(details(self._gadget, self._view))
+
+    def hide_flyout(self) -> None:
+        self._flyout_timer.stop()
+        self._gadget = None
+        self.flyout.hide()
+        self.flyout.month = None
+
+    def hide_extras(self) -> None:
+        self._toolbar_timer.stop()
+        self.toolbar.hide()
+        self.hide_flyout()
+
+    def _left(self) -> None:
+        self._flyout_timer.start()
+        self._toolbar_timer.start()
+
+    # --- actions ------------------------------------------------------------------------------
+
+    def _drag_started(self) -> None:
+        self.hide_flyout()
+        self._toolbar_timer.stop()
+        # When the grip is dragged the toolbar has the mouse, and would lose it if it were hidden.
+        self.toolbar.conceal(True)
+
+    def _grip_released(self, pointer) -> None:
+        self.strip.release(pointer)
+        self.toolbar.hide()
+
+    def _change(self, config: StripConfig) -> None:
+        self.toolbar.hide()
+        self.set_config(config)
+        self.config_changed.emit(config)
+
+    def set_on_top(self, on_top: bool) -> None:
+        self._change(replace(self._config, layer=Layer.TOP if on_top else Layer.BEHIND))
+
+    def _button_clicked(self, button: str) -> None:
+        if button == toolbar.LAYER:
+            self.set_on_top(self._config.effective_layer is Layer.BEHIND)
+            self.show_toolbar()
+        elif button == toolbar.SETTINGS:
+            self.settings_requested.emit()
+
+    def _gadget_clicked(self, gadget: GadgetId) -> None:
+        if gadget is GadgetId.CALENDAR and self._view is not None:
+            today: date = self._view.now.date()
+            self._open_url(month.month_url(today))
+
+    def _wheel_turned(self, gadget: GadgetId, steps: int) -> None:
+        if gadget is GadgetId.CALENDAR and self.flyout.isVisible():
+            self.flyout.turn(steps)
+
+
+def _rect(window: QWidget) -> Rect:
+    g = window.geometry()
+    return Rect(g.x(), g.y(), g.width(), g.height())
+
+
+def _move(window: QWidget, rect: Rect) -> None:
+    window.move(rect.x, rect.y)

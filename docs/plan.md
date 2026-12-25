@@ -24,10 +24,10 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 ## Milestone 2: a usable strip
 
 - [x] 6. Placement geometry for all edges and displays
-- [ ] 7. Strip window with Sliver and all seven gadgets
-- [ ] 8. Drag, edge highlight, docking and floating
-- [ ] 9. Hover toolbar and flyouts
-- [ ] 10. Calendar navigation and Google Calendar links
+- [x] 7. Strip window with Sliver and all seven gadgets
+- [x] 8. Drag, edge highlight, docking and floating
+- [x] 9. Hover toolbar and flyouts
+- [x] 10. Calendar navigation and Google Calendar links
 - [ ] 11. Tray icon, single instance and quit
 - [ ] Review 2
 
