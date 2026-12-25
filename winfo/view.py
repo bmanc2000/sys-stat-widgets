@@ -5,6 +5,7 @@ Speeds are in MB/s (1024 x 1024 bytes, as Windows counts them) for drives and in
 
 import calendar
 import math
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -15,7 +16,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import datetime
 
+    from winfo.events import Column
     from winfo.history import Trace
+    from winfo.processes import Programs
 
 SECONDS = 60
 MAX_DRIVES = 6
@@ -35,6 +38,9 @@ class View:
     drive_letters: tuple[str, ...] = ()  # empty: the first six
     second_hand: bool = False
     trace: Trace | None = None  # goes on growing, so it is only right for the newest view
+    programs: Programs | None = None  # None: the user wants no list of them
+    minutes: int = 1  # how far back the graphs go, where a design can show more than one
+    calendars: tuple[Column, ...] = ()  # for a design that lists the next events; empty if none is connected
 
     @property
     def reading(self) -> Reading:
@@ -138,6 +144,55 @@ def gigabytes(value: float) -> str:
     return f"{value / _GB:.1f}"
 
 
+def size(value: float | None) -> str:
+    """Of a file, a program or a transfer."""
+    if value is None:
+        return UNKNOWN
+    for unit, name in ((1024**4, "TB"), (_GB, "GB")):
+        if value >= 999.5 * unit / 1024:
+            amount = value / unit
+            return f"{amount:.1f} {name}" if amount < 99.95 else f"{whole(amount)} {name}"
+    return f"{whole(value / _MB)} MB"
+
+
+def bit_rate(value: float) -> str:
+    """The speed of a connection, as it is written on the box."""
+    amount, unit = (value / 1e9, "Gbps") if value >= 999.5e6 else (value / 1e6, "Mbps")
+    return f"{number(amount).removesuffix('.0')} {unit}"
+
+
+def duration(seconds: float) -> str:
+    minutes = int(seconds // 60)
+    days, hours = minutes // 1440, minutes // 60 % 24
+    if days:
+        return f"{days} d {hours} h"
+    return f"{hours} h {minutes % 60} min" if hours else f"{minutes} min"
+
+
+def short_gpu_name(name: str) -> str:
+    """``RTX 4070 Ti`` for ``NVIDIA GeForce RTX 4070 Ti``."""
+    name = " ".join(re.sub(r"\((R|TM|C)\)", "", name, flags=re.IGNORECASE).split())
+    return re.sub(r"^(NVIDIA GeForce|NVIDIA|AMD|Intel) (?=\S)", "", name)
+
+
+def adapter_name(reading: Reading) -> str:
+    """What the PC is connected with. Never the name of a network."""
+    adapters = reading.network.adapters if reading.network else None
+    if adapters is None:
+        return ""
+    if len(adapters) == 1:
+        return adapters[0] if adapters[0] != "Other" else "1 adapter"
+    return f"{len(adapters)} adapters" if adapters else "Not connected"
+
+
+def core_summary(topology: Topology) -> str:
+    counts = [(len(group), group[0][1][0]) for group in core_groups(topology)]
+    if len(counts) == 1:
+        return f"{counts[0][0]} core{'s' if counts[0][0] > 1 else ''}"
+    words = {"P": "performance", "E": "efficiency"}
+    return f"{', '.join(f'{n} {words[kind]}' for n, kind in counts)} cores" if counts else ""
+
+
 @dataclass(frozen=True, slots=True)
 class Details:
     """What the flyout says about a gadget that has no graphs."""
@@ -159,8 +214,14 @@ def details(gadget: GadgetId, view: View) -> Details:
         case GadgetId.MEMORY:
             m = reading.memory
             text = f"{gigabytes(m.used)} GB used, {gigabytes(m.total - m.used)} GB free" if m else UNKNOWN
-            return Details(f"Memory {percent(memory_load(reading))}", text)
+            rows = ()
+            if m and m.free is not None:
+                rows += (("Free, used as a cache", size(m.total - m.used - m.free)), ("Free and empty", size(m.free)))
+            if m and m.committed is not None and m.commit_limit is not None:
+                rows += (("Committed", f"{size(m.committed)} of {size(m.commit_limit)}"),)
+            return Details(f"Memory {percent(memory_load(reading))}", text, (("", "Size"), *rows) if rows else ())
         case GadgetId.DRIVES:
+            busy = any(d.busy is not None for d in view.drives)
             rows = tuple(
                 (
                     d.letter,
@@ -168,10 +229,12 @@ def details(gadget: GadgetId, view: View) -> Details:
                     percent(1 - d.free / d.total),
                     number(None if d.read is None else d.read / _MB),
                     number(None if d.write is None else d.write / _MB),
+                    *((percent(d.busy),) if busy else ()),
                 )
                 for d in view.drives
             )
-            return Details("Drives", table=(("", "Free", "Used", "Read MB/s", "Write MB/s"), *rows))
+            headings = ("", "Free", "Used", "Read MB/s", "Write MB/s", *(("Busy",) if busy else ()))
+            return Details("Drives", table=(headings, *rows))
     raise ValueError(gadget)
 
 

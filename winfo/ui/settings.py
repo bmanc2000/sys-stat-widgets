@@ -53,7 +53,7 @@ GADGET_NAMES = {
     GadgetId.DRIVES: "Drives",
     GadgetId.NETWORK: "Network",
 }
-_DESIGN_NAMES = {Design.SLIVER: "Sliver", Design.DIALS: "Dials", Design.PANELS: "Panels"}
+_DESIGN_NAMES = {Design.SLIVER: "Sliver", Design.DIALS: "Dials", Design.PANELS: "Panels", Design.WIDE: "Wide"}
 _EDGE_NAMES = {
     Edge.LEFT: "Left",
     Edge.RIGHT: "Right",

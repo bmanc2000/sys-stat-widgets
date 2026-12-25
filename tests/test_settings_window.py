@@ -89,7 +89,7 @@ def test_showing_settings_changes_nothing(window):
 
 
 def test_designs_show_their_widths(window):
-    assert list(window.designs) == [Design.SLIVER, Design.DIALS, Design.PANELS]
+    assert list(window.designs) == [Design.SLIVER, Design.DIALS, Design.PANELS, Design.WIDE]
     window.designs[Design.PANELS].click()
     assert strip(window).design is Design.PANELS
 

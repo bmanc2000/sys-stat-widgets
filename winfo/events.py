@@ -140,6 +140,33 @@ class Column:
         return self.events.most if self.events else 0
 
 
+@dataclass(frozen=True, slots=True)
+class Coming:
+    """An event that is going on or still to come, and the first day from today on that it is on."""
+
+    kind: Kind
+    day: date
+    event: CalendarEvent
+
+
+def coming(columns: tuple[Column, ...], now: datetime, count: int) -> tuple[Coming, ...]:
+    """The next events of all calendars together, by day. An event over several days is there once."""
+    found: list[Coming] = []
+    seen: set[int] = set()
+    day, after = now.date(), max((c.events.after for c in columns if c.events), default=date.min)
+    while day < after and len(found) < count:
+        today = [
+            Coming(c.kind, day, e)
+            for c in columns
+            for e in c.on(day)
+            if id(e) not in seen and (e.end > now or e.start >= now)
+        ]
+        seen.update(id(c.event) for c in today)
+        found += sorted(today, key=lambda c: (c.event.label(day) != "All day", c.event.start))
+        day += timedelta(days=1)
+    return tuple(found[:count])
+
+
 class EventSource(Protocol):
     """Where events come from: classic Outlook, or Google Calendar. Microsoft Graph could be another."""
 

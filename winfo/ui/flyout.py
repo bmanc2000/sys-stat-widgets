@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, override
 from PySide6.QtCore import QPointF, Qt, Signal
 
 from winfo.month import Month
-from winfo.ui.designs.base import Drawing, OpenIn, Span, Spot, paint
+from winfo.ui.designs.base import Drawing, OpenIn, Pin, Span, Spot, paint
 from winfo.ui.glass import GlassWindow
 from winfo.ui.months import draw_months
 from winfo.ui.painting import painting
@@ -33,6 +33,7 @@ class Flyout(GlassWindow):
     day_clicked = Signal(object)  # a date
     event_clicked = Signal(object)  # an OpenIn
     minutes_chosen = Signal(int)  # for the graphs
+    pin_toggled = Signal(str)  # the name of a program
     month_turned = Signal(object)  # the Month now in the middle, by the user
 
     def __init__(self) -> None:
@@ -150,6 +151,9 @@ class Flyout(GlassWindow):
         action = self._under_pointer.action
         if isinstance(action, Span):
             self.minutes_chosen.emit(action.minutes)
+        elif isinstance(action, Pin):
+            if not self._second_click:  # after the first click there may be another program
+                self.pin_toggled.emit(action.name)
         elif isinstance(action, date | OpenIn):
             if not self._second_click:  # a double-click opens one page; on an arrow it turns two months
                 (self.event_clicked if isinstance(action, OpenIn) else self.day_clicked).emit(action)
