@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 # How long they stay after the pointer has left, so that it can be moved onto them.
 FLYOUT_LINGER_MS = 260
 TOOLBAR_LINGER_MS = 420
+_UNDOCK_GAP = 24
 
 
 def open_url(url: str) -> None:
@@ -103,6 +104,18 @@ class StripController(QObject):
     def _displays_changed(self, *_) -> None:
         # Not at once: Windows reports one change in several steps, and Qt's list of displays is updated in between.
         QTimer.singleShot(0, self, self.strip.refit)
+
+    @property
+    def view(self) -> View | None:
+        return self._view
+
+    def float_place(self) -> tuple[str, int, int]:
+        """Where a docked strip goes when it is undocked in the settings: a little away from its edge."""
+        display = self.strip.display()
+        if display is None:
+            return "", 0, 0
+        place = placement.keep_inside(_rect(self.strip), display.work, _UNDOCK_GAP)
+        return display.identity, place.x - display.area.x, place.y - display.area.y
 
     def set_config(self, config: StripConfig) -> None:
         self._config = config

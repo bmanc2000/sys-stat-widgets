@@ -1,6 +1,6 @@
 """Reserving screen space, so that maximized windows stop beside the strip. No Qt here.
 
-Windows calls a window that does this an app bar. The taskbar is one too, and Windows itself keeps them beside each other.
+Windows calls a window that does this an app bar. The taskbar is one too, and Windows keeps them beside each other.
 Space stays reserved until it is given back. Windows 11 did so by itself after a crash in a test, but that is not
 documented. So the window is noted in a file while it holds space, and ``recover`` gives it back at the next start.
 

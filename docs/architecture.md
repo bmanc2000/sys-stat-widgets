@@ -137,7 +137,7 @@ Needs Windows 11 (build 22000).
 |---|---|---|
 | Does blur stop at the panes, leaving gaps clear? | Yes, with smooth edges, circles too | [glass-100.png](images/glass-100.png): blur on the left, none on the right |
 | Do clicks in the gaps reach what is behind? | Yes | `WindowFromPoint` in gaps and on panes, at 100% and 150% |
-| Does it look right behind the strip, toolbar and flyout? | Yes | [strip-dark.png](images/strip-dark.png), [strip-light.png](images/strip-light.png) |
+| Does it look right behind the strip, toolbar and flyout? | Yes | [Sliver](images/strip-sliver.png), [Dials](images/strip-dials.png), [Panels](images/strip-panels.png), [light](images/strip-light.png) |
 | Does the glass stay directly beneath after a drag and a layer change? | Yes | `GetWindow`, asked after each |
 
 Accent blur (`ACCENT_ENABLE_BLURBEHIND`), which `claude-usage` uses, was tried first and dropped: it ignores the window's
@@ -177,7 +177,10 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py docs
 
 `%LOCALAPPDATA%\winfo\config.toml`, separate on each PC. Tests redirect it with `WINFO_HOME`. Invalid values fall back
 to defaults and are logged. Writes go to a temporary file first, then replace the original. A locked file is retried for
-half a second. The file is watched, so edits by hand apply at once. Until the settings window exists, the settings button opens it.
+half a second. The file is watched, so edits by hand apply at once.
+
+`ui/settings.py` is an ordinary window with a `Config` of its own that it shows and sends on after every change. The app
+applies it at once and saves it 0.4 s after the last one, because the transparency slider changes many times a second.
 
 Nothing the user wrote is lost on a save. The file is read again first: settings edited by hand since then are kept,
 unless the app changes the same one. If anything in the file was not used (locked at startup, a typo, an unknown or rejected

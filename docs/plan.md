@@ -37,7 +37,7 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 - [x] 13. Dials
 - [x] 14. Top and bottom layouts for all three designs
 - [x] 15. On top, behind windows and reserve space
-- [ ] 16. Settings window
+- [x] 16. Settings window
 - [ ] Review 3
 
 ## Milestone 4: every PC

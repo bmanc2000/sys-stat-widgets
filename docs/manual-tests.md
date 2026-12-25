@@ -26,10 +26,18 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 - [ ] Typing in another app goes on without interruption while hovering and clicking.
 - [ ] In a full-screen app nothing takes the focus. (Hiding the strip there comes in milestone 4.)
 
+## Settings
+
+- [ ] Every setting applies at once, and is still there after a restart. Dragging the transparency slider is smooth.
+- [ ] Dragging a gadget in the list changes the order in the strip.
+- [ ] An edit in `config.toml` shows in the open window on saving.
+- [ ] The window looks right with Windows in dark mode, and at 150% scaling.
+
 ## Calendar
 
 - [ ] Arrows, wheel and touchpad change the month; clicking its name returns to today.
-- [ ] Clicking a day opens it in Google Calendar; clicking the compact month opens the month view.
+- [ ] Clicking a day opens it in Google Calendar; in Sliver, clicking the compact month opens the month view.
+- [ ] In Dials and Panels all of that works in the strip; the arrows show only while the pointer is on the calendar.
 - [ ] Left on overnight, and after sleep, today is marked correctly.
 
 ## Layer and tray
@@ -38,7 +46,7 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 - [ ] *Reserve space*: a maximized window stops beside the strip, on every edge and display and at 150% scaling. The space is
       free again after a layer change, hiding, undocking and Quit.
 - [ ] With space reserved, moving the taskbar or making it hide itself keeps the strip beside it.
-- [ ] A tray click hides and shows the strip; Settings opens `config.toml`; an edit there applies on saving; Quit ends winfo.
+- [ ] A tray click hides and shows the strip; Settings opens the settings window; Quit ends winfo.
 - [ ] The strip is not in the taskbar or in Alt+Tab.
 - [ ] Starting winfo a second time shows a hidden strip and starts no second one.
 

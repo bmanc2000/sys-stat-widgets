@@ -106,6 +106,29 @@ def test_changes_in_the_app_are_saved_and_keep_edits_by_hand(qtbot):
     assert Settings().config == settings.config
 
 
+def test_quick_changes_apply_at_once_and_are_saved_once(qtbot):
+    settings = Settings(delay_ms=20)
+    settings.save()
+    path = paths.config_path()
+    before = path.read_bytes()
+    for opacity in (0.5, 0.4, 0.3):
+        settings.change(Config(strips=(StripConfig(opacity=opacity),)))
+        assert settings.config.strips[0].opacity == opacity
+    assert path.read_bytes() == before
+    qtbot.waitUntil(lambda: b"opacity = 0.3" in path.read_bytes(), timeout=2000)
+
+
+def test_edit_by_hand_and_a_change_waiting_to_be_saved_both_count(qtbot):
+    settings = Settings(delay_ms=20)
+    settings.save()
+    path = paths.config_path()
+    path.write_text(path.read_text(encoding="utf-8").replace("blur = true", "blur = false"), encoding="utf-8")
+    settings.change(Config(strips=(StripConfig(opacity=0.3),)))
+    settings._reload()
+    assert settings.config.strips[0] == StripConfig(opacity=0.3, blur=False)
+    assert Settings().config == settings.config
+
+
 def test_failed_save_keeps_the_change_until_the_end(qtbot, monkeypatch, caplog):
     settings = Settings()
 

@@ -9,7 +9,8 @@ from tests import fake_pcs
 from winfo import startup_error
 from winfo.cli_tools import app as app_module
 from winfo.cli_tools import launcher
-from winfo.config import Layer
+from winfo.config import Design, Edge, Layer
+from winfo.service import Settings
 from winfo.ui.tray import Tray, make_icon
 
 
@@ -38,8 +39,47 @@ def test_showing_and_hiding_starts_and_stops_sampling(app):
 
 def test_settings_file_is_made_before_it_is_opened(app):
     app.tray.settings_action.trigger()
+    app.settings_window.file_button.click()
     assert app.opened == [app.settings.path]
     assert "[[strips]]" in open(app.settings.path, encoding="utf-8").read()  # noqa: PTH123, SIM115
+
+
+def test_settings_window_and_strip_follow_each_other(app):
+    app.set_shown(True)
+    app.controller.settings_requested.emit()
+    window = app.settings_window
+    assert window.isVisible()
+    assert window.gpu.count() > 1
+    assert window.network.count() > 1
+    window.designs[Design.PANELS].click()
+    assert app.controller.strip.width() == 136
+    window.transparency.setValue(70)
+    assert app.controller.strip.opacity == 0.3
+    assert app.settings._save_timer.isActive()  # not for every step of the slider
+    app.tray.on_top_action.trigger()
+    assert window.layer.buttons[Layer.BEHIND].isChecked()
+    saved = Settings().config.strips[0]
+    assert (saved.design, saved.opacity, saved.layer) == (Design.PANELS, 0.3, Layer.BEHIND)
+    window.edge.buttons[Edge.FLOAT].click()
+    strip = app.controller.strip
+    assert strip.x() + strip.width() == strip.screen().availableGeometry().right() + 1 - 24
+
+
+def test_closing_the_app_saves_and_closes_the_settings_window(app):
+    app.open_settings()
+    app.open_settings()  # brings the same one forward
+    app.settings_window.second_hand.click()
+    app.close()
+    assert Settings().config.strips[0].second_hand
+    assert not app.settings_window.isVisible()
+
+
+def test_settings_say_what_is_missing(app, monkeypatch):
+    app.open_settings()
+    app.service._sampler._source.gpu_list = []
+    app.service._sampler._list_gpus()
+    app.set_shown(True)
+    assert "no graphics card" in app.settings_window.gadget_note.text()
 
 
 def test_layer_from_the_tray_is_saved(app):

@@ -18,11 +18,13 @@ if TYPE_CHECKING:
 
     from winfo.config import StripConfig
     from winfo.sensors.sampler import Sampler
+    from winfo.sensors.topology import NetworkAdapter
 
 log = logging.getLogger(__name__)
 
 _AFTER_THE_SECOND_MS = 60  # Qt's timers may be up to 5% early; this keeps every tick within its own second
 _RETRY_READING_MS = 5000
+_SAVE_AFTER_MS = 400
 
 
 class SamplerService(QObject):
@@ -47,6 +49,10 @@ class SamplerService(QObject):
         self._config = config
         self._sampler.pinned_gpu = config.gpu
         self._sampler.pinned_network = config.network
+
+    @property
+    def network_adapters(self) -> tuple[NetworkAdapter, ...]:
+        return self._sampler.network_adapters
 
     @property
     def running(self) -> bool:
@@ -107,6 +113,10 @@ class Settings(QObject):
         self._timer.setSingleShot(True)
         self._timer.setInterval(delay_ms)
         self._timer.timeout.connect(self._reload)
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(_SAVE_AFTER_MS)
+        self._save_timer.timeout.connect(self.save)
         self._watcher = QFileSystemWatcher(self)
         self._watcher.fileChanged.connect(self._timer.start)
         self._watcher.directoryChanged.connect(self._timer.start)
@@ -128,6 +138,9 @@ class Settings(QObject):
 
     def _reload(self) -> None:
         self._watch()
+        if self._save_timer.isActive():
+            self.save()  # which also takes over what was edited in the file
+            return
         config = self._file.reload()
         if self._file.unread:
             QTimer.singleShot(_RETRY_READING_MS, self, self._reload)
@@ -141,8 +154,19 @@ class Settings(QObject):
     def change_strip(self, strip: StripConfig) -> None:
         self.save(replace(self.config, strips=(strip, *self.config.strips[1:])))
 
+    def change(self, config: Config) -> None:
+        """Apply at once and save a moment later, as a slider changes many times a second."""
+        self._apply(config)
+        self._save_timer.start()
+
+    def flush(self) -> None:
+        """Save now what still waits for it."""
+        if self._save_timer.isActive():
+            self.save()
+
     def save(self, config: Config | None = None) -> None:
         """Save, or if that fails go on with the new settings until the app ends."""
+        self._save_timer.stop()
         wanted = config or self.config
         try:
             wanted = self._file.save(wanted)

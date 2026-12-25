@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
-from PySide6.QtCore import QCoreApplication, QLockFile, QObject, Signal
+from PySide6.QtCore import QCoreApplication, QLockFile, QObject, Qt, Signal
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -22,6 +22,8 @@ from winfo.startup_error import TITLE, startup_message, win32_message_box
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from winfo.ui.settings import SettingsWindow
 
 _SHOW = b"show"
 _CONNECT_MS = 500
@@ -150,10 +152,12 @@ class App(QObject):
         atexit.register(self.appbar.release)  # in case the app ends without closing its windows
         self.controller = StripController(appbar=self.appbar, parent=self)
         self.shown = False
+        self.settings_window: SettingsWindow | None = None  # made when it is first opened
         self.tray = Tray(lambda: self.shown, self._on_top)
 
         self.settings.changed.connect(self._apply)
         self.service.updated.connect(self.controller.show_view)
+        self.service.updated.connect(lambda _view: self._inform_settings_window())
         self.controller.config_changed.connect(self.settings.change_strip)
         self.controller.settings_requested.connect(self.open_settings)
         self.controller.watch_displays()
@@ -168,6 +172,9 @@ class App(QObject):
     def _apply(self, config) -> None:
         self.service.set_config(config)
         self.controller.set_config(config.strips[0])
+        if self.settings_window is not None:
+            self.settings_window.set_config(config)
+            self._inform_settings_window()
 
     def set_shown(self, shown: bool) -> None:
         """Nothing is sampled while the strip is hidden."""
@@ -180,11 +187,57 @@ class App(QObject):
         self.tray.sync()
 
     def open_settings(self) -> None:
+        if self.settings_window is None:
+            from winfo.ui.settings import SettingsWindow
+            from winfo.ui.tray import make_icon
+
+            window = self.settings_window = SettingsWindow(self.controller.float_place)
+            window.setWindowIcon(make_icon())
+            window.changed.connect(self.settings.change)
+            window.file_requested.connect(self.open_settings_file)
+            window.set_config(self.settings.config)
+        window = self.settings_window
+        window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+        window.show()
+        self._inform_settings_window()
+        window.raise_()
+        window.activateWindow()
+
+    def _inform_settings_window(self) -> None:
+        """Tell it what there is to choose from now."""
+        window = self.settings_window
+        if window is None or not window.isVisible():
+            return
+        from winfo.config import GadgetId
+        from winfo.ui.displays import current_displays
+        from winfo.ui.settings import Facts
+
+        view, strip = self.controller.view, self.controller.strip
+        gpus = view.topology.gpus if view else ()
+        drives = view.reading.drives if view else ()
+        empty = {GadgetId.GPU: not gpus, GadgetId.DRIVES: not view.drives} if view else {}
+        window.set_facts(
+            Facts(
+                displays=current_displays(),
+                gpus=tuple(g.name for g in gpus),
+                adapters=tuple(a.name for a in self.service.network_adapters),
+                drives=tuple(d.letter for d in drives),
+                left_out=strip.left_out,
+                empty=tuple(g for g, nothing in empty.items() if nothing),
+                blur_missing=strip.backing.missing,
+            )
+        )
+
+    def open_settings_file(self) -> None:
+        self.settings.flush()
         if not Path(self.settings.path).exists():
             self.settings.save()
         self._opener(self.settings.path)
 
     def close(self) -> None:
+        self.settings.flush()
+        if self.settings_window is not None:
+            self.settings_window.close()
         self.service.close()
         self.controller.close()
         self.tray.hide()

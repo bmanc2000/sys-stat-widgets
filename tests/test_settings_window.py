@@ -1,0 +1,183 @@
+"""The settings window by itself: what it shows, and what it asks for."""
+
+from dataclasses import replace
+
+import pytest
+from PySide6.QtCore import QModelIndex, Qt
+
+from winfo.config import Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
+from winfo.placement import Display, Rect
+from winfo.ui.settings import Facts, SettingsWindow
+
+SCREEN = Rect(0, 0, 2560, 1440)
+FACTS = Facts(
+    displays=(Display("DELL/1", SCREEN, SCREEN, True, 1.5, "DELL U3818DW"), Display("LG/2", SCREEN, SCREEN)),
+    gpus=("Integrated", "Dedicated"),
+    adapters=("Ethernet", "Wi-Fi"),
+    drives=("C", "D", "E"),
+)
+
+
+@pytest.fixture
+def window(qtbot):
+    w = SettingsWindow(lambda: ("DELL/1", 300, 200))
+    qtbot.addWidget(w)
+    w.saved = []
+    w.changed.connect(w.saved.append)
+    w.set_facts(FACTS)
+    return w
+
+
+def strip(window) -> StripConfig:
+    """What the window asked for last."""
+    return window.saved[-1].strips[0]
+
+
+def choose(box, value):
+    box.setCurrentIndex(box.findData(value))
+    box.activated.emit(box.currentIndex())
+
+
+def entries(box):
+    return [box.itemText(i) for i in range(box.count())]
+
+
+def test_showing_settings_changes_nothing(window):
+    everything = Config(
+        gpu="Dedicated",
+        network="Wi-Fi",
+        drives=("D",),
+        strips=(
+            StripConfig(
+                design=Design.DIALS,
+                display="LG/2",
+                edge=Edge.TOP,
+                layer=Layer.RESERVE,
+                theme=Theme.LIGHT,
+                opacity=0.25,
+                blur=False,
+                second_hand=True,
+                order=tuple(reversed(GadgetId)),
+                hidden=(GadgetId.CPU,),
+            ),
+            StripConfig(edge=Edge.LEFT),
+        ),
+    )
+    window.set_config(everything)
+    assert window.saved == []
+    assert window.designs[Design.DIALS].isChecked()
+    assert window.display.currentData() == "LG/2"
+    assert window.edge.buttons[Edge.TOP].isChecked()
+    assert window.layer.buttons[Layer.RESERVE].isChecked()
+    assert window.theme.buttons[Theme.LIGHT].isChecked()
+    assert window.transparency.value() == 75
+    assert not window.blur.isChecked()
+    assert window.second_hand.isChecked()
+    assert window.gadgets.item(0).text() == "Network"
+    assert window.gadgets.item(4).checkState() == Qt.CheckState.Unchecked
+    assert window.gpu.currentText() == "Dedicated"
+    assert window.network.currentText() == "Wi-Fi"
+    assert [d for d, box in window._drive_boxes.items() if box.isChecked()] == ["D"]
+    window.blur.click()  # everything else stays, the second strip too
+    changed = replace(everything.strips[0], blur=True)
+    assert window.saved == [replace(everything, strips=(changed, everything.strips[1]))]
+
+
+def test_designs_show_their_widths(window):
+    assert list(window.designs) == [Design.SLIVER, Design.DIALS, Design.PANELS]
+    window.designs[Design.PANELS].click()
+    assert strip(window).design is Design.PANELS
+
+
+def test_place(window):
+    assert entries(window.display) == ["Main display", "1: DELL U3818DW, 3840 x 2160", "2: LG/2, 2560 x 1440"]
+    choose(window.display, "LG/2")
+    assert strip(window).display == "LG/2"
+    window.edge.buttons[Edge.TOP].click()
+    assert strip(window).edge is Edge.TOP
+    window.edge.buttons[Edge.FLOAT].click()
+    assert strip(window) == StripConfig(edge=Edge.FLOAT, display="DELL/1", x=300, y=200)
+
+
+def test_display_that_is_not_connected_stays_chosen(window):
+    window.set_config(Config(strips=(StripConfig(display="gone"),)))
+    assert window.display.currentText() == "Another display, not connected now"
+    assert window.saved == []
+
+
+def test_floating_strip_cannot_reserve_space(window):
+    window.layer.buttons[Layer.RESERVE].click()
+    assert strip(window).layer is Layer.RESERVE
+    window.edge.buttons[Edge.FLOAT].click()
+    assert not window.layer.buttons[Layer.RESERVE].isEnabled()
+    assert window.layer.buttons[Layer.TOP].isChecked()
+    assert "docked" in window.layer_note.text()
+
+
+def test_glass(window):
+    window.theme.buttons[Theme.LIGHT].click()
+    window.transparency.setValue(95)
+    window.blur.click()
+    assert (strip(window).theme, strip(window).opacity, strip(window).blur) == (Theme.LIGHT, 0.05, False)
+    window.transparency.setValue(0)
+    assert strip(window).opacity == 0.9
+    assert window.blur_note.isHidden()
+    window.set_facts(replace(FACTS, blur_missing=True))
+    assert not window.blur_note.isHidden()
+
+
+def test_gadgets_are_turned_off_and_moved(window):
+    window.gadgets.item(2).setCheckState(Qt.CheckState.Unchecked)
+    assert strip(window).hidden == (GadgetId.CPU,)
+    assert not window.up.isEnabled()
+    window.gadgets.setCurrentRow(0)
+    assert not window.up.isEnabled()
+    window.down.click()
+    assert strip(window).order[:3] == (GadgetId.CALENDAR, GadgetId.CLOCK, GadgetId.CPU)
+    assert window.gadgets.currentRow() == 1
+    window.up.click()
+    assert strip(window).order == tuple(GadgetId)
+    window.gadgets.model().moveRow(QModelIndex(), 0, QModelIndex(), 7)  # what dragging does
+    assert strip(window).order[-1] is GadgetId.CLOCK
+    assert strip(window).hidden == (GadgetId.CPU,)
+
+
+def test_missing_gadgets_are_explained(window):
+    assert window.gadget_note.isHidden()
+    window.set_facts(replace(FACTS, left_out=(GadgetId.DRIVES, GadgetId.NETWORK), empty=(GadgetId.GPU,)))
+    text = window.gadget_note.text()
+    assert "no room along this edge: Drives, Network." in text
+    assert "no graphics card" in text
+
+
+def test_sources(window):
+    choose(window.gpu, "Integrated")
+    choose(window.network, "Ethernet")
+    assert (window.saved[-1].gpu, window.saved[-1].network) == ("Integrated", "Ethernet")
+    window.set_facts(replace(FACTS, gpus=("Dedicated",)))
+    assert window.gpu.currentText() == "Integrated (not found)"
+    choose(window.gpu, "")
+    assert window.saved[-1].gpu == ""
+
+
+def test_drives(window):
+    boxes = window._drive_boxes
+    assert all(box.isChecked() for box in boxes.values())
+    boxes["D"].click()
+    assert window.saved[-1].drives == ("C", "E")
+    boxes["C"].click()
+    assert window.saved[-1].drives == ("E",)
+    assert not boxes["E"].isEnabled()
+    boxes["C"].click()
+    boxes["D"].click()
+    assert window.saved[-1].drives == ()  # the usual ones, so that new drives show up
+
+
+def test_no_more_than_six_drives(window):
+    window.set_facts(replace(FACTS, drives=tuple("CDEFGHI")))
+    boxes = window._drive_boxes
+    assert [d for d, box in boxes.items() if box.isChecked()] == list("CDEFGH")
+    assert not boxes["I"].isEnabled()
+    boxes["C"].click()
+    boxes["I"].click()
+    assert window.saved[-1].drives == tuple("DEFGHI")
