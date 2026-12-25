@@ -5,7 +5,7 @@
 Writes PNG files to build/compare: the mockup on the left, the app in the middle, their difference on the right. Shows
 no window. Chrome draws a copy of mockups/index.html in which only the simulated readings, the time and the settings
 panel are changed, and of layout A in mockups/google-events.html. Blur is off in both, because Windows adds it on screen
-and it can't be drawn here.
+and it can't be drawn here. Wide is compared with mockups/groups.html, with the numbers of that page.
 """
 
 import argparse
@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from array import array
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -30,6 +31,7 @@ from winfo.history import Trace
 from winfo.model import Core, CoreKind, Drive, Gpu, GpuAdapter, History, Memory, Network, Reading, Topology
 from winfo.month import Month
 from winfo.placement import Display, Rect
+from winfo.processes import KEPT, Program, Programs
 from winfo.service import CalendarService
 from winfo.ui.controller import StripController
 from winfo.ui.designs.base import Browsing
@@ -229,6 +231,136 @@ def view_of(raw: dict) -> View:
     return View(NOW, topology, History(tuple(readings[-60:])), trace=trace)
 
 
+# --- Wide, with the numbers of mockups/groups.html --------------------------------------------
+
+WIDE_LEFT = (GadgetId.CPU, GadgetId.MEMORY, GadgetId.GPU, GadgetId.DRIVES, GadgetId.NETWORK)
+WIDE_RIGHT = (GadgetId.CLOCK, GadgetId.CALENDAR)
+_CORE_LOADS = [50, 61, 54, 15, 54, 18, 96, 26, 12, 20, 2, 2, 14, 3, 21, 8, 8, 22, 4, 14, 18, 2, 19, 13]
+_PROCESSES = [("chrome", 8.2, 3174), ("python", 5.4, 412), ("Code", 3.9, 1843), ("dwm", 1.6, 220), ("Teams", 1.2, 940)]
+
+
+def mockup_wave(start: float, level: float, count: int) -> list[float]:
+    """``wave`` of that page, which has 71 points."""
+    at = (i * 70 / (count - 1) for i in range(count))
+    return [min(max(level + 0.22 * math.sin(i / 5 + start) + 0.14 * math.sin(i / 2.1 + start * 3), 0), 1) for i in at]
+
+
+def wide_view(pins: bool = True) -> View:
+    cores = tuple(Core(CoreKind.PERFORMANCE if i < 8 else CoreKind.EFFICIENCY, ((0, i),)) for i in range(24))
+    card = GpuAdapter(1, "NVIDIA GeForce RTX 4070 Ti", 12 * GB)
+    topology, trace, readings = Topology(cores, (card,)), Trace(), []
+    waves = [mockup_wave(s, a, 60) for s, a in ((1, 0.35), (4, 0.3), (2, 0.4), (5, 0.3))]
+    drives = [("C", 661, 0.64, 3.6, 178), ("D", 1843, 0.08, 0, 0), ("F", 311, 0.68, 318, 18)]
+    for t, (cpu, gpu, down, up) in enumerate(zip(*waves, strict=True)):
+        last = t == 59
+        shown = Gpu(card, 0.21 if last else gpu, round(3.7 * GB), (("3D", 0.21), ("Decode", 0.04)))
+        readings.append(
+            Reading(
+                time=float(t),
+                cpu=0.26 if last else cpu,
+                threads=tuple(load / 100 for load in _CORE_LOADS),
+                memory=Memory(round(26.7 * GB), 64 * GB, round(0.27 * 64 * GB)),
+                gpu=shown,
+                gpus=(shown,),
+                drives=tuple(
+                    Drive(n, round(f * GB / (1 - used)), f * GB, r * MB, w * MB) for n, f, used, r, w in drives
+                ),
+                network=Network(
+                    (87 if last else down * 185) * 125_000,
+                    (4.3 if last else up * 100) * 125_000,
+                    ("Ethernet",),
+                    10**9,
+                    (185 * 125_000, 59 * 125_000),
+                    (round(14.2 * GB), round(1.1 * GB)),
+                ),
+                clock=4.9e9,
+                processes=312,
+                up_time=(3 * 24 + 4) * 3600,
+            )
+        )
+        trace.add(readings[-1], topology)
+
+    def program(name: str, cpu: float, memory: int, start: int, pinned: bool = False) -> Program:
+        values = array("f", [math.nan] * (KEPT - 30) + [v * cpu / 100 for v in mockup_wave(start, 0.45, 30)])
+        return Program(name, cpu / 100, memory * MB, values, pinned)
+
+    programs = Programs(
+        5,
+        tuple(program(*p, i * 2) for i, p in enumerate(_PROCESSES)),
+        (program("blender", 0.4, 2253, 9, pinned=True),) if pins else (),
+    )
+    now = datetime(2026, 12, 24, 22, 2)  # noqa: DTZ001
+    return View(now, topology, History(tuple(readings)), trace=trace, programs=programs)
+
+
+class WideCalendar(CalendarService):
+    def follow(self, today: date) -> tuple[Column, ...]:
+        after = today + timedelta(days=30)
+        first, second = (datetime(2026, 12, 25, *at) for at in ((8, 30), (13, 0)))  # noqa: DTZ001
+        return tuple(
+            Column(
+                kind,
+                State.READY,
+                Events(State.READY, today, after, (CalendarEvent(title, start, start + timedelta(hours=1)),)),
+            )
+            for kind, title, start in (
+                (Kind.GOOGLE, "Family breakfast", first),
+                (Kind.OUTLOOK, "Project review", second),
+            )
+        )
+
+
+def groups_page(theme: Theme, hidden: bool) -> str:
+    page = (ROOT / "mockups" / "groups.html").read_text(encoding="utf-8")
+    style = "#bar,#win,#R .grp:nth-child(2){display:none!important}#desk{display:block;position:relative}"
+    style += f"#L,#R{{position:absolute;top:{MARGIN}px;width:300px}}#L{{left:{MARGIN}px}}#R{{left:{MARGIN + 360}px}}"
+    style += ".pane{visibility:hidden}" if hidden else ""
+    for old, new in (
+        ("</style></head>", f"{style}</style></head>"),
+        ('<div id="desk">', f'<div id="desk" class="{"light" if theme is Theme.LIGHT else ""}">'),
+    ):
+        if page.count(old) != 1:
+            raise SystemExit(f"The mockup has changed: {page.count(old)} times {old!r}")
+        page = page.replace(old, new)
+    return page
+
+
+def wide_picture(background: QImage, view: View, theme: Theme, edge: Edge, scale: int) -> tuple[QImage, QRect]:
+    """Two strips as on that page, or one that lies flat."""
+    whole = Rect(0, 0, background.width() // scale, background.height() // scale)
+    calendar, controllers = WideCalendar(lambda _url: None, Outlooks), []
+    groups = [(WIDE_LEFT, MARGIN), (WIDE_RIGHT, MARGIN + 360)] if edge is Edge.FLOAT else [(tuple(GadgetId), 0)]
+    for gadgets, x in groups:
+        controller = StripController(calendar, lambda: (Display("mockup", whole, whole, True),))
+        hidden = tuple(g for g in GadgetId if g not in gadgets)
+        order = (*gadgets, *hidden)
+        controller.set_config(
+            StripConfig(
+                design=Design.WIDE, edge=edge, x=x, y=MARGIN, theme=theme, blur=False, order=order, hidden=hidden
+            )
+        )
+        controller.show_view(view)
+        controllers.append(controller)
+    result = drawn(background, [c.strip for c in controllers], scale)
+    for controller in controllers:
+        controller.close()
+    calendar.close()
+    return result
+
+
+def compare_wide(folder: Path, scale: int) -> None:
+    background = photograph(groups_page(Theme.DARK, hidden=True), folder, scale)
+    for theme in Theme:
+        theirs = photograph(groups_page(theme, hidden=False), folder, scale)
+        ours, used = wide_picture(background, wide_view(), theme, Edge.FLOAT, scale)
+        part = used.adjusted(-20, -20, 20, 20) & ours.rect()
+        save_beside(theirs.copy(part), ours.copy(part), f"wide-{theme}", scale)
+    # The mockup has none that lies flat, so that is a picture by itself.
+    background = background.scaled(3000 * scale, 200 * scale)
+    flat, used = wide_picture(background, wide_view(), Theme.DARK, Edge.TOP, scale)
+    flat.copy(used).save(str(OUT / "wide-flat.png"))
+
+
 # --- the mockup -------------------------------------------------------------------------------
 
 
@@ -408,6 +540,9 @@ def main() -> int:
         plain = []
     try:
         for design in options.designs:
+            if design is Design.WIDE:
+                compare_wide(folder, scale)
+                continue
             background = photograph(mockup_page(raw, design, Edge.RIGHT, Theme.DARK, None, hidden=True), folder, scale)
             # The flyouts are the same in every design.
             hovered = [(Edge.RIGHT, Theme.DARK, GadgetId.CALENDAR, 1)]

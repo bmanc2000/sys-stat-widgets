@@ -9,8 +9,9 @@ calendar in as little screen width as possible, looks good, and costs almost not
 
 ## Goals
 
-1. **Narrow.** 64, 104 or 136 px, depending on the design. The gadgets it replaces take 173 px.
-2. **Three designs, all shipped as options:** Sliver, Dials and Panels. Switching is instant and keeps every other setting.
+1. **Narrow.** 64, 104 or 136 px, depending on the design. The gadgets it replaces take 173 px. Wide takes 300 px, for those
+   who want more figures.
+2. **Four designs, all shipped as options:** Sliver, Dials, Panels and Wide. Switching is instant and keeps every other setting.
 3. **Any edge of any display.** Any place along the left, right, top or bottom of any connected display, or floating
    anywhere.
 4. **Works on different PCs** with no per-machine setup: any core count, GPU brand, number of drives, display scaling
@@ -73,6 +74,18 @@ declined ones are left out. This is on when dates open in Outlook, and can be tu
 Time asleep, locked or hidden is a gap, never a line. With many cores the columns get longer, then the graphs smaller, and in
 the end they are left out, so that every core fits on the display.
 
+**Wide** has more figures ([mockup](../mockups/groups.html)): ISO week number and time since Windows started; clock speed, kinds of
+cores and number of processes; memory in use, cached, free and committed; video memory and how busy 3D, decoding and encoding
+are; how busy each drive is; the kind and link speed of the network adapter, peak and total since winfo started. A figure that
+Windows does not give is left out. Below its month, which works as in Panels, are the next events of the connected calendars with
+their marks; a click opens the day. Lying flat, lists are beside the rest instead of below it.
+
+**Processes:** the 5 or 10 programs that use the most CPU, or none, with their memory (private, as in Task Manager), and up to five
+pinned ones. All processes of a program count as one. A click pins or unpins. A pinned program stays in the list with a graph of
+the last one or five minutes, and shows a dash while it does not run; it is not repeated among the others. The CPU figure is a
+part of the whole PC, averaged over some seconds, and programs with nearly the same load keep their places. The list is in
+Wide, and in the CPU pop-up of the other designs. The memory pop-up lists the largest programs.
+
 **Colours:** blue is always read or download, orange is always write or upload. A load above 90% turns red.
 
 ## The strip
@@ -128,6 +141,7 @@ Measured in a release install on the current PC (32 threads), Sliver, updating o
 
 - CPU below 0.5% of the whole machine on average.
 - Memory below 150 MB.
+- Processes are read at most every 2 seconds, and only while a list of them can be seen.
 - No measurable GPU load while idle.
 - Nothing is sampled or drawn while the strip is hidden, the PC is locked or the display is off.
 
@@ -136,8 +150,11 @@ Measured in a release install on the current PC (32 threads), Sliver, updating o
 No telemetry. Clicking a day opens a link, or Outlook, with nothing but the date. winfo itself uses the network for one thing
 only: Google Calendar, if the user connects it. Without that it makes no request at all.
 
+Names of processes stay in memory only, never in the log; only pinned names are in the settings. IP addresses and names of
+networks are neither read nor shown.
+
 Events are kept in memory only, never in a file or the log. From Google, winfo asks for the list of calendars, and for the months
-that are looked at: titles, times, whether an event is private, and the user's own answer to an invitation. The permissions are
+that are looked at or, with the calendar in Wide, the current one and those beside it: titles, times, whether an event is private, and the user's own answer to an invitation. The permissions are
 read-only. The key, the sign-in and the names of the calendars are in `google.dat`, encrypted so that only this Windows user on
 this PC can read it. Disconnect takes the sign-in back at Google and deletes it here. From Outlook, winfo reads only what is listed under "Events from
 Outlook", on this PC; nothing of it goes anywhere.

@@ -34,10 +34,13 @@ winfo/
   sensors/
     pdh.py          ctypes wrapper for Windows performance counters
     topology.py     cores and their types, drives, adapters, memory
+    processes.py    all processes: number, start, processor time, memory, name
+    system.py       number of processes, committed memory, time since Windows started
     source.py       everything the sampler asks Windows for, behind one interface tests can replace
     sampler.py      one sample per tick -> Reading
   placement.py      pure geometry: edges, snapping, scaling, fallback display
   history.py        five minutes of every graph, in compact arrays
+  processes.py      processes added up by program, the top list in a steady order, pinned ones
   month.py          calendar arithmetic
   calendars.py      where a clicked day opens, and which Outlook this PC has
   events.py         events by day, and the interface of whatever they come from
@@ -62,12 +65,15 @@ winfo/
     displays.py     Qt's screens as placement displays
     guide.py        where a dragged strip will land
     graphs.py  tables.py  months.py  what the flyout shows: graphs, words, three months with events
+    program_lists.py  the list of processes at the foot of the CPU and memory pop-ups
+    performance_page.py  settings: processes, drives, graphics card, network
     toolbar.py  flyout.py  settings.py  frosted.py  google_card.py  tray.py  theme.py
     setup_steps.py  `google-calendar-setup.md`, which is in the package, as a page for the browser
     designs/
       base.py       Design interface, shapes and their painting
       compact_month.py  the calendar of Dials and Panels, used in the strip itself
-      sliver.py  dials.py  panels.py
+      sliver.py  dials.py  panels.py  wide.py
+      process_list.py  rows of programs, for Wide and the pop-ups
   service.py        timer that connects sampler to UI; events; settings that follow edits of the file
   cli_tools/        launcher, app, and the helper that talks to Outlook
 ```
@@ -113,6 +119,13 @@ any Windows language.
 | Drive space | `GetDiskFreeSpaceExW`, every 30 s; removable drives every 5 s |
 | Network | `\Network Interface(*)\Bytes Received/sec` and `Sent`, for the adapters `GetIfTable2` calls physical and connected (listed again every 5 s) |
 | Memory | `GlobalMemoryStatusEx` |
+| Clock speed | `\Processor Information(_Total)\Actual Frequency` |
+| Memory that is free and empty | `\Memory\Free & Zero Page List Bytes`; "cached" is what is neither in use nor empty |
+| Drive busy | `\LogicalDisk(*)\% Idle Time` |
+| GPU engines | the same counter as GPU usage, busiest engine of each kind |
+| Kind, link speed and totals of adapters | `GetIfTable2`. Its rows also hold the adapter's description, which is only used to match counters |
+| Number of processes, commit, time since start | `K32GetPerformanceInfo`, `GetTickCount64` |
+| Processes | `NtQuerySystemInformation`, one call for all |
 | Core types | `GetLogicalProcessorInformationEx`, efficiency class per core |
 
 Checked on the current PC without admin rights: every row above, including the core types (8 performance cores with two
@@ -181,6 +194,21 @@ answer from the browser and two addresses to read. `http`, `ssl` and the encrypt
 Outlook on the web. Days open at `https://outlook.office.com/calendar/view/day/2026/12/24`, the address the web app itself
 shows. As the app for mail links the new Outlook is an `AppX...` name; its application id tells which app that is.
 
+## Processes
+
+`ProcessWatch` reads all processes in one call, at most every 2 seconds, and only while a `StripController` says that a list can
+be seen (`processes_wanted`). A process is known by number and start time, so a number that is used again is another process.
+One that started since the last reading counts with all its time; one that ended counts no more. A gap of more than 5 seconds
+starts over. Loads are smoothed, and two programs change places only when they differ clearly (`steady`). Names come with the
+data, need no further call, and characters that can't be shown are replaced.
+
+Cost on the current PC with 412 processes: 8.7 ms each time on the UI thread, so 0.43% of one core or 0.013% of the PC. The whole
+of winfo, 45 s each: Wide 0.027% of the PC and 87 MB, Sliver 0.014% and 82 MB, Sliver with the CPU pop-up and its list 0.042% and
+90 MB.
+
+The next events in Wide come from `CalendarService.follow`. It reads the months the pop-up opens with, so both use one answer.
+While the pop-up is open it decides what is read, and Wide shows what it had.
+
 ## Designs
 
 A design turns readings into a list of shapes and knows nothing about docking or painting:
@@ -196,7 +224,7 @@ A `Drawing` is a size and boxes, lines, circles, paths and texts with colour nam
 how the strip knows what to repaint: a clock without a second hand once a minute, for example. It also lets tests check
 positions without comparing pixels.
 
-A drawing can also have spots that answer clicks: the calendars of Dials and Panels. The strip then handles the pointer
+A drawing can also have spots that answer clicks: the calendars of Dials, Panels and Wide, and its events and processes. The strip then handles the pointer
 itself. `Browsing` tells the design which month is shown and what is under the pointer.
 
 Adding a design or gadget means adding one drawing function per design, with no change to the strip.
@@ -309,7 +337,7 @@ saved is kept in memory, joined with later edits by hand, and saved with the nex
 - Drawing: each design's shapes on each PC shape, and every combination painted offscreen.
 - Look: `scripts/compare_mockup.py` draws app and mockup from the same readings and shows the
   difference (needs Chrome): [Sliver](images/sliver-mockup-app-difference.png), [Panels](images/panels-mockup-app-difference.png)
-  and [Dials](images/dials-mockup-app-difference.png), mockup left, app right of it. The pop-ups too:
+  and [Dials](images/dials-mockup-app-difference.png), mockup left, app right of it. Wide is compared with `mockups/groups.html`. The pop-ups too:
   [CPU](images/popup-cpu.png), [network](images/popup-network.png), [calendar](images/popup-calendar.png), with made-up events. The settings window was compared by eye:
   [dark](images/settings-dark.png), [light](images/settings-light.png), [connecting Google](images/settings-google.png).
 - By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. The checklist
