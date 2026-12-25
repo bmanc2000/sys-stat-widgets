@@ -124,9 +124,7 @@ class ClaudePage(QWidget):
                 "It leaves the file as it is: %LOCALAPPDATA%\\claude-usage\\usage.db"
             )
         elif status.newer:
-            history = (
-                "A newer claude-usage keeps the history on this PC. It is only read. Update sys-stat-widgets."
-            )
+            history = "A newer claude-usage keeps the history on this PC. It is only read. Update sys-stat-widgets."
         elif status.shared:
             history = "Uses the history of claude-usage on this PC."
         else:
