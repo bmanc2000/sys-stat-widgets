@@ -9,6 +9,7 @@ from winfo import config as config_module
 from winfo import paths
 from winfo.config import (
     MAX_STRIPS,
+    Align,
     Config,
     ConfigFile,
     Design,
@@ -74,6 +75,7 @@ def test_saved_settings_round_trip():
                 design=Design.DIALS,
                 display="DEL-4321-ABC",
                 edge=Edge.FLOAT,
+                align=Align.END,
                 x=-1200,
                 y=40,
                 layer=Layer.BEHIND,
@@ -108,6 +110,7 @@ def test_every_setting_is_written():
         'design = "round"',
         "design = 3",
         'edge = "middle"',
+        'align = "corner"',
         "layer = true",
         "x = 1.5",
         "x = true",

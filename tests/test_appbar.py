@@ -1,10 +1,10 @@
 """Reserved screen space, against a pretend Windows with a taskbar at the bottom."""
 
 import pytest
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, QPointF
 
-from tests.test_ui import MAIN, Desk
-from winfo.config import Edge, Layer
+from tests.test_ui import MAIN, Desk, picture
+from winfo.config import Align, Design, Edge, Layer
 from winfo.placement import Display, Rect
 from winfo.ui import toolbar
 from winfo.ui.glass import Backing
@@ -263,6 +263,31 @@ def test_strip_lies_in_the_space_it_reserves(desk, windows, edge, place):
     assert windows.sent == [appbar.QUERY_POS]
     desk.controller.show_toolbar()
     assert not desk.controller.toolbar.geometry().intersects(desk.strip.geometry())
+
+
+@pytest.mark.parametrize("layer", Layer)
+@pytest.mark.parametrize("design", Design)
+@pytest.mark.parametrize(
+    ("way", "edge", "align"),
+    [
+        ([(2790, 300), (2795, 5)], Edge.RIGHT, Align.START),
+        ([(2200, 5), (2795, 5)], Edge.TOP, Align.END),
+        ([(1610, 400), (1605, 795)], Edge.LEFT, Align.END),
+        ([(2200, 790), (1605, 795)], Edge.BOTTOM, Align.START),
+        ([(2200, 790)], Edge.BOTTOM, Align.MIDDLE),
+    ],
+)
+def test_outline_shows_exactly_where_the_strip_lands(desk, layer, design, way, edge, align):
+    desk.start(layer=layer, design=design)
+    desk.strip.press(QPointF(desk.strip.pos() + QPoint(30, 30)))
+    for point in way:
+        desk.strip.drag(QPointF(*point))
+    outline = desk.strip.guide.geometry()
+    desk.strip.release(QPointF(*way[-1]))
+    (saved,) = desk.saved
+    assert (saved.display, saved.edge, saved.align) == ("second", edge, align)
+    assert desk.strip.geometry() == outline
+    picture(desk.strip.guide)
 
 
 def test_layer_button_goes_round_and_gives_the_space_back(desk, windows):

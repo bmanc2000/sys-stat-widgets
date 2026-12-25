@@ -9,13 +9,13 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from winfo.config import Edge
+from winfo.config import Align, Edge
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
 SNAP = 44  # how near the pointer must be to an edge to dock there
-HIGHLIGHT = 5  # thickness of the bar that marks that edge
+_CORNER = 0.25  # the part of an edge at each end where the strip docks to the corner
 MARGIN = 16  # room a docked strip leaves free along its edge before it starts to shrink
 MIN_SCALE = 0.75
 _TOOLBAR_GAP = 2
@@ -111,10 +111,21 @@ def display_at(displays: Sequence[Display], x: float, y: float) -> Display:
     return min(displays, key=lambda d: d.area.distance(x, y))
 
 
-def snap(displays: Sequence[Display], x: float, y: float) -> tuple[Display, Edge | None]:
-    """The display under the pointer, and the edge the strip would dock to if dropped here.
+@dataclass(frozen=True, slots=True)
+class Target:
+    """Where the strip would go if it were dropped now."""
 
-    Edges are those of the work area. A pointer over the taskbar counts as being at that edge.
+    display: Display
+    edge: Edge | None = None  # None: it floats
+    align: Align = Align.MIDDLE
+
+
+def snap(displays: Sequence[Display], x: float, y: float, before: Target | None = None) -> Target:
+    """The display under the pointer, and where the strip would dock if dropped here.
+
+    Edges are those of the work area. A pointer over the taskbar counts as being at that edge. ``before`` is the answer
+    for the pointer's last place: its edge is kept while the pointer stays near it. So the way into a corner decides the
+    direction: along the right edge the strip stays upright, along the top edge it stays flat.
     """
     display = display_at(displays, x, y)
     work = display.work
@@ -125,20 +136,16 @@ def snap(displays: Sequence[Display], x: float, y: float) -> tuple[Display, Edge
         Edge.BOTTOM: work.bottom - y,
     }
     edge = min(near, key=near.__getitem__)
-    return display, edge if near[edge] < SNAP else None
+    if before is not None and before.edge is not None and before.display.identity == display.identity:
+        edge = before.edge if near[before.edge] < SNAP else edge
+    if near[edge] >= SNAP:
+        return Target(display)
+    along = (y - work.y) / work.height if is_vertical(edge) else (x - work.x) / work.width
+    return Target(display, edge, Align.START if along < _CORNER else Align.END if along > 1 - _CORNER else Align.MIDDLE)
 
 
 def is_vertical(edge: Edge) -> bool:
     return edge not in (Edge.TOP, Edge.BOTTOM)
-
-
-def highlight(work: Rect, edge: Edge) -> Rect:
-    """The bar that marks an edge while dragging."""
-    if is_vertical(edge):
-        x = work.right - HIGHLIGHT if edge is Edge.RIGHT else work.x
-        return Rect(x, work.y, HIGHLIGHT, work.height)
-    y = work.bottom - HIGHLIGHT if edge is Edge.BOTTOM else work.y
-    return Rect(work.x, y, work.width, HIGHLIGHT)
 
 
 def fit(length: Callable[[int], float], count: int, room: float) -> tuple[int, float]:
@@ -154,10 +161,13 @@ def fit(length: Callable[[int], float], count: int, room: float) -> tuple[int, f
     return min(count, 1), MIN_SCALE
 
 
-def dock(work: Rect, edge: Edge, width: int, height: int) -> Rect:
-    """In the middle of an edge, touching it."""
-    x = work.x + (work.width - width) // 2
-    y = work.y + (work.height - height) // 2
+def dock(work: Rect, edge: Edge, width: int, height: int, align: Align = Align.MIDDLE) -> Rect:
+    """Touching an edge, at its middle or in one of its corners."""
+
+    def along(room: int) -> int:
+        return {Align.START: 0, Align.MIDDLE: room // 2, Align.END: room}[align]
+
+    x, y = work.x + along(work.width - width), work.y + along(work.height - height)
     if edge is Edge.LEFT:
         x = work.x
     elif edge is Edge.RIGHT:

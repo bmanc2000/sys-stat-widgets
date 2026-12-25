@@ -13,7 +13,10 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 
 - [ ] A small movement while clicking does not move the strip.
 - [ ] Dragging is smooth and the blur stays with the strip.
-- [ ] Each of the four edges lights up near it, on every display. Dropping docks there, centred, beside the taskbar.
+- [ ] Near each of the four edges, on every display, an outline shows where the strip lands. Dropping puts it exactly there,
+      beside the taskbar.
+- [ ] Sliding along the right edge into a corner keeps the strip upright; along the top edge it stays flat. The same in all
+      four corners, with *Reserve space*, and at 150% scaling.
 - [ ] Dropped elsewhere it floats, and is there again after a restart.
 - [ ] Dragging with the toolbar's grip does the same.
 - [ ] Between displays with different scaling, the strip stays under the pointer and has the right size when dropped.

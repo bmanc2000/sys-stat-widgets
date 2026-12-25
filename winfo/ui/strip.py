@@ -6,19 +6,17 @@ from datetime import date
 from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import QEvent, QPointF, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QPainter
-from PySide6.QtWidgets import QWidget
 
 from winfo import placement
 from winfo.config import Edge, GadgetId, Layer, StripConfig
 from winfo.month import Month
 from winfo.placement import Rect
-from winfo.ui import theme as themes
 from winfo.ui.designs import get_design
 from winfo.ui.designs.base import Browsing, Drawing, Layout, paint
 from winfo.ui.displays import current_displays
 from winfo.ui.flyout import wheel_steps
 from winfo.ui.glass import GlassWindow
+from winfo.ui.guide import Guide
 from winfo.ui.painting import painting
 from winfo.win32.appbar import AppBar
 from winfo.win32.messages import Event
@@ -80,7 +78,9 @@ class Strip(GlassWindow):
         self._corrections = 0
         self.scale = 1.0
         self.left_out: tuple[GadgetId, ...] = ()  # gadgets there is no room for
-        self.guide = _Guide()
+        self.guide = Guide()
+        self._target: placement.Target | None = None  # while dragging: where the strip would go now
+        self._landing: dict[tuple[str, Edge], _Fit] = {}  # how it would be there, worked out once a second
         self._pressed_at: QPointF | None = None
         self._grab = QPointF()  # pointer position within the strip when the drag began
         self._dragging = False
@@ -113,6 +113,7 @@ class Strip(GlassWindow):
     def show_view(self, view: View) -> None:
         """Repaint only what looks different from before."""
         self._view = view
+        self._landing.clear()
         drawings = self._draw(view, self._config)
         if not self._dragging and _sizes(drawings) != _sizes(self._drawings):
             self.refit()
@@ -226,7 +227,7 @@ class Strip(GlassWindow):
             x, y = (self._config.x, self._config.y) if known else (work.width - fit.width - 24, 24)
             rect = placement.float_at(display, x, y, fit.width, fit.height)
         else:
-            rect = placement.dock(space or work, self._config.edge, fit.width, fit.height)
+            rect = placement.dock(space or work, self._config.edge, fit.width, fit.height, self._config.align)
         self._placed = QRect(rect.x, rect.y, rect.width, rect.height)
         self.setGeometry(self._placed)
         self.set_panes(self.layout_.panes, self.scale)
@@ -300,18 +301,29 @@ class Strip(GlassWindow):
             self.drag_started.emit()
         self.drag_to(pointer, self._grab)
         if displays := self._displays():
-            display, edge = placement.snap(displays, pointer.x(), pointer.y())
-            self.guide.mark(placement.highlight(display.work, edge) if edge else None, self)
+            self._target = placement.snap(displays, pointer.x(), pointer.y(), self._target)
+            self.guide.mark(self._landing_place(self._target), self.backing)
+
+    def _landing_place(self, target: placement.Target) -> Rect | None:
+        """Exactly where a strip dropped now would dock, at its size there."""
+        display, edge = target.display, target.edge
+        if edge is None or self._view is None:
+            return None
+        fit = self._landing.get((display.identity, edge))
+        if fit is None:
+            fit = self._landing[display.identity, edge] = self._fit(replace(self._config, edge=edge), display.work)
+        return placement.dock(display.work, edge, fit.width, fit.height, target.align)
 
     def release(self, pointer: QPointF) -> None:
         """Dock at the marked edge, or float where the strip was dropped."""
-        dragged, self._dragging, self._pressed_at = self._dragging, False, None
-        self.guide.hide()
+        dragged, before = self._dragging, self._target
+        self._end_drag()
         displays = self._displays()
         if not dragged or not displays:
             return
-        display, edge = placement.snap(displays, pointer.x(), pointer.y())
-        config = replace(self._config, display=display.identity, edge=edge or Edge.FLOAT)
+        target = placement.snap(displays, pointer.x(), pointer.y(), before)
+        display, edge = target.display, target.edge
+        config = replace(self._config, display=display.identity, edge=edge or Edge.FLOAT, align=target.align)
         if edge is None:
             fit = self._fit(config, display.work)
             x, y = self.x(), self.y()
@@ -324,10 +336,15 @@ class Strip(GlassWindow):
             self.refit()  # back to where it was
         self.dropped.emit(config)
 
+    def _end_drag(self) -> None:
+        self._dragging, self._pressed_at, self._target = False, None, None
+        self._landing.clear()
+        self.guide.hide()
+
     def cancel_drag(self) -> None:
         """The button was released where this window could not see it, such as on the lock screen: go back."""
-        dragged, self._dragging, self._pressed_at = self._dragging, False, None
-        self.guide.hide()
+        dragged = self._dragging
+        self._end_drag()
         if dragged:
             self.refit()
             self.drag_cancelled.emit()
@@ -438,8 +455,7 @@ class Strip(GlassWindow):
     def hideEvent(self, e) -> None:
         if not self.covered:
             self._give_space_back()
-        self._dragging, self._pressed_at = False, None
-        self.guide.hide()
+        self._end_drag()
         self._browsed_timer.stop()
         self.turn(0)
         super().hideEvent(e)
@@ -467,38 +483,6 @@ class Strip(GlassWindow):
         if not self._dragging:
             self._point_at(None)
         self.left.emit()
-
-
-class _Guide(QWidget):
-    """The bar that lights up along the edge the strip would dock to."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.setWindowFlags(
-            Qt.WindowType.Tool
-            | Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.NoDropShadowWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
-            | Qt.WindowType.WindowTransparentForInput
-            | Qt.WindowType.WindowDoesNotAcceptFocus
-        )
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self._theme = StripConfig().theme
-
-    def mark(self, rect: Rect | None, strip: Strip) -> None:
-        self._theme = strip.theme
-        self.setVisible(rect is not None)
-        if rect is not None:
-            self.setGeometry(rect.x, rect.y, rect.width, rect.height)
-
-    @override
-    def paintEvent(self, _event) -> None:
-        with painting(self) as p:
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(themes.color(self._theme, "mark"))
-            p.drawRoundedRect(self.rect(), 3, 3)
 
 
 _MOVED = {QEvent.Type.Move, QEvent.Type.Resize}

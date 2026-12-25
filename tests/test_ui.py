@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from tests import fake_pcs
 from tests.test_sliver import NOW, make_view
-from winfo.config import Design, Edge, GadgetId, Layer, StripConfig, Theme
+from winfo.config import Align, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.month import Month
 from winfo.placement import Display, Rect
 from winfo.ui import toolbar
@@ -169,12 +169,20 @@ def test_edge_lights_up_and_dropping_docks_there(desk):
     assert desk.strip.dragging
     assert desk.strip.pos() == QPoint(1970, -10)
     assert desk.strip.guide.isVisible()
-    assert desk.strip.guide.geometry().getRect() == (1600, 0, 1200, 5)
+    assert desk.strip.guide.geometry().getRect() == (1600 + (1200 - 730) // 2, 0, 730, 64)
     desk.strip.release(QPointF(2000, 20))
     assert not desk.strip.guide.isVisible()
     assert desk.saved == [StripConfig(display="second", edge=Edge.TOP)]
     assert desk.strip.size().toTuple() == (730, 64)
     assert desk.strip.pos() == QPoint(1600 + (1200 - 730) // 2, 0)
+
+
+def test_strip_in_a_corner_grows_and_shrinks_from_there(desk):
+    desk.start(align=Align.END)
+    assert desk.strip.geometry().bottom() == 859
+    desk.controller.show_view(make_view(drives=0))
+    assert desk.strip.height() == 542 - 86 - 13
+    assert desk.strip.geometry().bottom() == 859
 
 
 def test_dropping_away_from_edges_floats_and_remembers_the_place(desk):
@@ -306,8 +314,8 @@ def test_horizontal_strip_dropped_to_float_stays_under_the_pointer(desk, grabbed
 def test_dropping_at_the_same_edge_puts_it_back(desk):
     desk.start(display="main")
     before = desk.strip.pos()
-    desk.drag(QPoint(30, 30), QPoint(1590, 700))
-    desk.strip.release(QPointF(1590, 700))
+    desk.drag(QPoint(30, 30), QPoint(1590, 600))
+    desk.strip.release(QPointF(1590, 600))
     assert desk.strip.pos() == before
 
 

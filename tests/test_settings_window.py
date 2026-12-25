@@ -7,7 +7,7 @@ from PySide6.QtCore import QModelIndex, QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScrollArea
 
-from winfo.config import Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
+from winfo.config import Align, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.placement import Display, Rect
 from winfo.ui.settings import Facts, SettingsWindow
 
@@ -99,6 +99,20 @@ def test_place(window):
     assert strip(window).edge is Edge.TOP
     window.edge.buttons[Edge.FLOAT].click()
     assert strip(window) == StripConfig(edge=Edge.FLOAT, display="DELL/1", x=300, y=200)
+
+
+def test_place_along_the_edge(window):
+    def names():
+        return [window.align.buttons[a].text() for a in Align]
+
+    assert names() == ["Top", "Middle", "Bottom"]
+    window.align.buttons[Align.END].click()
+    assert strip(window).align is Align.END
+    window.edge.buttons[Edge.BOTTOM].click()
+    assert names() == ["Left", "Middle", "Right"]
+    assert strip(window).align is Align.END
+    window.edge.buttons[Edge.FLOAT].click()
+    assert not window.align.isEnabled()
 
 
 def test_display_that_is_not_connected_stays_chosen(window):

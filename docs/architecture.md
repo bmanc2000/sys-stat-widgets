@@ -53,6 +53,7 @@ winfo/
     strip.py        the window: layout, drag
     controller.py   strip, toolbar and flyout together: hover, layer, links
     displays.py     Qt's screens as placement displays
+    guide.py        where a dragged strip will land
     toolbar.py  flyout.py  settings.py  tray.py  theme.py
     designs/
       base.py       Design interface, shapes and their painting
@@ -181,6 +182,9 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py docs
 
 - `placement.py` takes display rectangles, scaling, edge and strip length, and returns a rectangle. No Windows calls, so
   every multi-display arrangement can be tested, including negative coordinates and mixed scaling.
+- **Corners.** `snap` is given its own last answer and keeps that edge while the pointer is within 44 units of it, so the way
+  into a corner decides the direction. The outline (`ui/guide.py`) is the rectangle that docking will use, from the same
+  functions. With *Reserve space* the band still takes the whole edge, since Windows knows no shorter one.
 - Displays are identified by manufacturer, model and serial number. Without a serial number the output is added: the
   monitor's device path from `EnumDisplayDevicesW`, because `QScreen.name()` is the same for two displays that are alike.
   The name does not depend on what else is connected. If the exact name is not there, a display of the same name at another

@@ -11,7 +11,8 @@ calendar in as little screen width as possible, looks good, and costs almost not
 
 1. **Narrow.** 64, 104 or 136 px, depending on the design. The gadgets it replaces take 173 px.
 2. **Three designs, all shipped as options:** Sliver, Dials and Panels. Switching is instant and keeps every other setting.
-3. **Any edge of any display.** Left, right, top or bottom of any connected display, or floating anywhere.
+3. **Any edge of any display.** The middle or either end of the left, right, top or bottom of any connected display, or
+   floating anywhere.
 4. **Works on different PCs** with no per-machine setup: any core count, GPU brand, number of drives, display scaling
    and Windows language.
 5. **Light.** See the limits under "Performance".
@@ -49,8 +50,11 @@ Google Calendar's month view. The highlight moves at midnight and after sleep.
 
 - **No permanent controls.** On hover, a small toolbar appears beside the strip (move, layer, settings), outside its
   footprint. Nothing in the strip shifts.
-- **Moving:** drag the strip. Near an edge of any display, that edge lights up and dropping docks it there; anywhere
-  else it floats. Settings offers the same choices by display and edge.
+- **Moving:** drag the strip. Near an edge of any display, an outline shows exactly where it will land and dropping docks it
+  there; anywhere else it floats. Settings offers the same choices by display, edge and place along the edge.
+- **Corners:** near the first or last quarter of an edge the strip docks into that corner, otherwise at the middle. The edge
+  reached first is kept as long as the pointer stays near it: sliding along the right edge into a corner keeps the strip
+  upright, along the top edge flat.
 - **Layer:** *On top*; *Behind windows*; *Reserve space*, where maximized windows stop beside the strip. Reserve space
   needs a docked strip. A floating strip uses On top instead.
 - **Full screen:** the strip hides while an app is full screen on its display. Show in the tray brings it back anyway.

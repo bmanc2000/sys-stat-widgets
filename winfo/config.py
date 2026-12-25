@@ -42,6 +42,14 @@ class Edge(StrEnum):
     FLOAT = "float"
 
 
+class Align(StrEnum):
+    """Where along its edge: from the top for an upright strip, from the left for one that lies flat."""
+
+    START = "start"
+    MIDDLE = "middle"
+    END = "end"
+
+
 class Layer(StrEnum):
     TOP = "top"
     BEHIND = "behind"
@@ -80,6 +88,7 @@ class StripConfig:
     design: Design = Design.SLIVER
     display: str = ""  # hardware identity; empty means the main display
     edge: Edge = Edge.RIGHT
+    align: Align = Align.MIDDLE  # along that edge
     x: int = 0  # floating position from the display's top left corner
     y: int = 0
     layer: Layer = Layer.TOP
@@ -115,6 +124,7 @@ _HELP = {
     "design": "sliver, dials or panels",
     "display": "Which display, by hardware identity. Empty: the main display",
     "edge": "left, right, top, bottom or float",
+    "align": "Where along the edge: start (top or left), middle or end (bottom or right)",
     "x": "Position when floating, from the display's top left corner",
     "layer": "top, behind or reserve (maximized windows stop beside the strip)",
     "theme": "dark or light",

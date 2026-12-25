@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from winfo import placement
-from winfo.config import OPACITY_RANGE, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
+from winfo.config import OPACITY_RANGE, Align, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.ui.designs import get_design
 from winfo.ui.painting import painting
 from winfo.ui.toolbar import LAYER_NAMES
@@ -55,6 +55,10 @@ _EDGE_NAMES = {
     Edge.TOP: "Top",
     Edge.BOTTOM: "Bottom",
     Edge.FLOAT: "Float free",
+}
+_ALIGN_NAMES = {
+    True: {Align.START: "Top", Align.MIDDLE: "Middle", Align.END: "Bottom"},  # upright
+    False: {Align.START: "Left", Align.MIDDLE: "Middle", Align.END: "Right"},
 }
 _THEME_NAMES = {Theme.DARK: "Dark", Theme.LIGHT: "Light"}
 _NOTHING_TO_SHOW = {
@@ -180,7 +184,10 @@ class SettingsWindow(QWidget):
         self.display.activated.connect(lambda _: self._change(display=self.display.currentData()))
         self.edge = _Choices(_EDGE_NAMES)
         self.edge.chosen.connect(self._choose_edge)
-        return _stacked(self.display, self.edge)
+        self.align = _Choices(_ALIGN_NAMES[True])
+        self.align.setAccessibleName("Where along the edge")
+        self.align.chosen.connect(lambda align: self._change(align=align))
+        return _stacked(self.display, self.edge, self.align)
 
     def _layer_section(self) -> QWidget:
         self.layer = _Choices({Layer.TOP: "On top", Layer.BEHIND: "Behind windows", Layer.RESERVE: "Reserve space"})
@@ -352,6 +359,9 @@ class SettingsWindow(QWidget):
         self.edge.set_value(strip.edge)
         self.layer.set_value(strip.effective_layer)
         docked = strip.edge is not Edge.FLOAT
+        self.align.setEnabled(docked)
+        self.align.rename(_ALIGN_NAMES[placement.is_vertical(strip.edge)])
+        self.align.set_value(strip.align)
         self.layer.buttons[Layer.RESERVE].setEnabled(docked)
         self.layer_note.setText(
             "Reserve space: maximized windows stop beside the strip."
@@ -475,6 +485,10 @@ class _Choices(QWidget):
             self._group.addButton(button)
             line.addWidget(button, 1)
             self.buttons[value] = button
+
+    def rename(self, names: dict) -> None:
+        for value, name in names.items():
+            self.buttons[value].setText(name)
 
     def set_value(self, value: object) -> None:
         self.buttons[value].setChecked(True)

@@ -62,11 +62,12 @@ Findings are fixed or declined with a reason. A step is checked off only when it
 Look: the updated mockup. Work happens in a worktree on `feature/corners-and-popups`.
 
 - [x] 27. Mockup: corner docking, three-month calendar, graphs for CPU, GPU and network
-- [ ] 28. Docking to the start, middle or end of any edge; the way into a corner decides the direction
+- [x] 28. Docking to the start, middle or end of any edge; the way into a corner decides the direction
 - [ ] 29. Five minutes of history in memory; graphs per core, GPU and network, for 1 or 5 minutes
 - [ ] 30. Three-month calendar pop-up in every design
 - [ ] 31. Open dates in Google Calendar or Outlook, chosen from the PC's mail app or in settings
 - [ ] 32. Events of the day from Outlook on this PC, read only, without sign-in
+- [ ] 34. Settings window of frosted glass, always, whatever the strip's transparency and blur are
 - [ ] Review 6
 - [ ] 33. Events from Google Calendar: waits for the user, since it needs a sign-in set up in their Google account
 

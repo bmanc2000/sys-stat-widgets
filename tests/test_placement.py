@@ -1,8 +1,8 @@
 import pytest
 
 from winfo import placement
-from winfo.config import Edge
-from winfo.placement import Display, Rect
+from winfo.config import Align, Edge
+from winfo.placement import Display, Rect, Target
 
 # A main display with a taskbar at the bottom, one at 150% to its left and higher up, and one above it.
 MAIN = Display("main", Rect(0, 0, 1920, 1080), Rect(0, 0, 1920, 1032), primary=True)
@@ -46,14 +46,45 @@ def test_docked_strip_touches_the_middle_of_its_edge(display, edge):
     ],
 )
 def test_snapping(point, expected):
-    assert placement.snap(ALL, *point) == expected
+    target = placement.snap(ALL, *point)
+    assert (target.display, target.edge) == expected
 
 
-def test_highlight_lies_along_the_edge():
-    assert placement.highlight(MAIN.work, Edge.RIGHT) == Rect(1915, 0, 5, 1032)
-    assert placement.highlight(MAIN.work, Edge.LEFT) == Rect(0, 0, 5, 1032)
-    assert placement.highlight(LEFT.work, Edge.BOTTOM) == Rect(-1707, 607, 1707, 5)
-    assert placement.highlight(LEFT.work, Edge.TOP) == Rect(-1707, -300, 1707, 5)
+def slide(*points):
+    target = None
+    for point in points:
+        target = placement.snap(ALL, *point, target)
+    return target
+
+
+def test_the_way_into_a_corner_decides_the_direction():
+    corner = (1915, 3)
+    assert slide((1900, 500), (1900, 40), corner) == Target(MAIN, Edge.RIGHT, Align.START)
+    assert slide((900, 10), (1880, 10), corner) == Target(MAIN, Edge.TOP, Align.END)
+    assert slide((1900, 500), (1000, 500), (1000, 10), corner).edge is Edge.TOP  # away from an edge, it is forgotten
+    assert slide((900, 1040), (10, 1079)) == Target(MAIN, Edge.BOTTOM, Align.START)  # over the taskbar
+    assert slide((10, 500), (10, 1079)) == Target(MAIN, Edge.LEFT, Align.END)
+    # Another display starts afresh, also where the two touch.
+    assert slide((10, 500), (-10, 500)) == Target(LEFT, Edge.RIGHT, Align.END)
+    assert slide((900, 20), (900, -20)) == Target(ABOVE, Edge.BOTTOM, Align.MIDDLE)
+
+
+@pytest.mark.parametrize(
+    ("y", "align"), [(0, Align.START), (257, Align.START), (258, Align.MIDDLE), (774, Align.MIDDLE), (775, Align.END)]
+)
+def test_the_outer_quarters_of_an_edge_are_its_corners(y, align):
+    assert placement.snap(ALL, 1900, y, Target(MAIN, Edge.RIGHT)).align is align
+
+
+@pytest.mark.parametrize("display", ALL)
+def test_docking_to_corners(display):
+    work = display.work
+    upright = [placement.dock(work, Edge.RIGHT, 64, 542, a) for a in Align]
+    assert [r.y - work.y for r in upright] == [0, (work.height - 542) // 2, work.height - 542]
+    assert {r.right for r in upright} == {work.right}
+    flat = [placement.dock(work, Edge.BOTTOM, 730, 64, a) for a in Align]
+    assert [r.x - work.x for r in flat] == [0, (work.width - 730) // 2, work.width - 730]
+    assert {r.bottom for r in flat} == {work.bottom}
 
 
 @pytest.mark.parametrize(
@@ -134,9 +165,10 @@ def test_toolbar_is_outside_the_strip_on_the_side_with_room():
 @pytest.mark.parametrize("edge", [Edge.LEFT, Edge.RIGHT, Edge.TOP, Edge.BOTTOM])
 @pytest.mark.parametrize("offset", [8, 73, 300, 460])
 @pytest.mark.parametrize("size", [(190, 60), (238, 230), (300, 400)])
-def test_flyout_covers_neither_toolbar_nor_strip(display, edge, offset, size):
+@pytest.mark.parametrize("align", Align)
+def test_flyout_covers_neither_toolbar_nor_strip(display, edge, offset, size, align):
     vertical = placement.is_vertical(edge)
-    strip = placement.dock(display.work, edge, *((64, 542) if vertical else (730, 64)))
+    strip = placement.dock(display.work, edge, *((64, 542) if vertical else (730, 64)), align)
     toolbar = placement.place_toolbar(strip, *((32, 84) if vertical else (84, 32)), display.work, vertical)
     gadget = Rect(strip.x + 6, strip.y + offset, 52, 60) if vertical else Rect(strip.x + offset, strip.y + 6, 60, 52)
     r = placement.place_flyout(gadget, *size, toolbar, display.work, vertical)
