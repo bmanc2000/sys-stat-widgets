@@ -8,8 +8,11 @@ import pytest
 from winfo import config as config_module
 from winfo import paths
 from winfo.config import (
+    CLAUDE_GADGETS,
     MAX_STRIPS,
+    USUAL_GADGETS,
     Align,
+    ClaudeMeasure,
     Config,
     ConfigFile,
     Design,
@@ -18,6 +21,7 @@ from winfo.config import (
     Layer,
     StripConfig,
     Theme,
+    parse_config,
     to_toml,
 )
 
@@ -61,7 +65,7 @@ def test_defaults_match_the_mockup():
     assert strip.opacity == 0.62  # 38% transparency
     assert strip.blur is True
     assert strip.second_hand is False
-    assert strip.shown == tuple(GadgetId)
+    assert strip.shown == USUAL_GADGETS
 
 
 def test_saved_settings_round_trip():
@@ -70,8 +74,10 @@ def test_saved_settings_round_trip():
         network="Wi-Fi",
         drives=("C", "E"),
         strips=(
-            StripConfig(),
+            StripConfig(order=(GadgetId.CLOCK,)),
             StripConfig(
+                name='Speed & "more"',
+                visible=False,
                 design=Design.DIALS,
                 display="DEL-4321-ABC",
                 edge=Edge.FLOAT,
@@ -85,7 +91,7 @@ def test_saved_settings_round_trip():
                 blur=False,
                 second_hand=True,
                 graph_minutes=5,
-                order=tuple(reversed(GadgetId)),
+                order=(GadgetId.NETWORK, GadgetId.GPU, GadgetId.CPU),
                 hidden=(GadgetId.GPU,),
             ),
         ),
@@ -159,10 +165,89 @@ def test_place_along_the_edge_is_limited(value, expected):
     assert _strip(f"along = {value}").along == expected
 
 
-def test_order_gains_missing_gadgets_and_drops_repeats():
-    strip = _strip('order = ["network", "cpu", "network"]')
-    assert strip.order[:2] == (GadgetId.NETWORK, GadgetId.CPU)
-    assert sorted(strip.order) == sorted(GadgetId)
+def test_gadgets_a_file_does_not_mention_are_off():
+    assert _strip('name = ""\norder = ["network", "cpu", "network"]').shown == (GadgetId.NETWORK, GadgetId.CPU)
+    assert _strip('name = ""\norder = []').shown == ()
+    assert _strip("blur = true").shown == USUAL_GADGETS
+
+
+def test_gadgets_a_file_of_0_1_0_does_not_mention_come_last():
+    """As they did there, so that none goes off with the update."""
+    config, problems = parse_config(b'[[strips]]\norder = ["network", "cpu"]\nhidden = ["gpu"]\n')
+    assert problems == []
+    rest = tuple(g for g in USUAL_GADGETS if g not in (GadgetId.NETWORK, GadgetId.CPU))
+    assert config.strips[0].order == (GadgetId.NETWORK, GadgetId.CPU, *rest)
+    assert GadgetId.GPU not in config.strips[0].shown
+    assert parse_config(to_toml(config).encode())[0] == config
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '[[strips]]\nvisible = true\norder = ["cpu"]',
+        'top_processes = 5\n[[strips]]\norder = ["cpu"]',
+        'claude_days = 7\n[[strips]]\norder = ["cpu"]',
+        '[[strips]]\ndesign = "wide"\norder = ["cpu"]',
+        '[[strips]]\norder = ["cpu", "claude_days"]',
+        '[[strips]]\norder = ["cpu"]\n[[strips]]\norder = ["gpu"]',
+    ],
+)
+def test_a_file_of_1_0_has_only_the_gadgets_it_names(text):
+    assert len([g for s in parse_config(text.encode())[0].strips for g in s.order]) <= 2
+
+
+FROM_0_1_0 = """
+gpu = ""
+[[strips]]
+design = "panels"
+edge = "left"
+align = "free"
+along = 0.25
+layer = "top"
+opacity = 0.4
+order = ["cpu", "clock", "calendar", "memory", "gpu", "drives", "network"]
+hidden = ["gpu"]
+"""
+
+
+def test_settings_of_0_1_0_load_unchanged_as_one_group():
+    config = _load(FROM_0_1_0)
+    (strip,) = config.strips
+    order = tuple(map(GadgetId, ("cpu", "clock", "calendar", "memory", "gpu", "drives", "network")))
+    look = {"design": Design.PANELS, "edge": Edge.LEFT, "align": Align.FREE, "along": 0.25, "opacity": 0.4}
+    assert strip == StripConfig(order=order, hidden=(GadgetId.GPU,), **look)
+    assert (strip.name, strip.visible) == ("", True)
+    save_config(config)
+    assert copies() == []
+
+
+def test_a_gadget_is_in_one_group_at_most():
+    settings = ConfigFile()
+    text = '[[strips]]\norder = ["cpu", "gpu"]\nhidden = ["gpu"]\n[[strips]]\norder = ["gpu", "cpu", "clock"]\n'
+    paths.config_path().write_text(text, encoding="utf-8", newline="")
+    config = settings.load()
+    assert [s.order for s in config.strips] == [(GadgetId.CPU,), (GadgetId.GPU, GadgetId.CLOCK)]
+    assert config.strips[0].hidden == ()
+    settings.save(config)
+    assert copies() == [text.encode()]  # it did not say what is used now
+
+
+def test_edits_by_hand_and_in_the_app_do_not_double_a_gadget():
+    settings = ConfigFile()
+    cpu, gpu, clock = GadgetId.CPU, GadgetId.GPU, GadgetId.CLOCK
+    settings.save(Config(strips=(StripConfig(order=(cpu,)), StripConfig(order=(gpu,)))))
+    edit('order = ["cpu"]', 'order = ["cpu", "clock"]')
+    saved = settings.save(Config(strips=(StripConfig(order=(cpu,)), StripConfig(order=(gpu, clock)))))
+    assert [s.order for s in saved.strips] == [(cpu, clock), (gpu,)]
+
+
+def test_a_copy_is_kept_on_request():
+    settings = ConfigFile()
+    settings.keep_copy()  # there is nothing yet
+    assert copies() == []
+    settings.save(Config(gpu="A"))
+    settings.keep_copy()
+    assert copies() == [paths.config_path().read_bytes()]
 
 
 def test_hidden_gadgets_keep_their_place_in_the_order():
@@ -456,3 +541,50 @@ def test_file_that_is_gone_or_broken_is_no_longer_unread(monkeypatch, content):
         paths.config_path().write_bytes(content)
     assert settings.reload() is None
     assert not settings.unread
+
+
+@pytest.mark.parametrize(
+    "line", ["top_processes = 7", "top_processes = true", 'pinned_processes = "chrome"', "pinned_processes = [1]"]
+)
+def test_bad_choices_of_processes_fall_back(line, caplog):
+    assert _load(line) == Config()
+    assert caplog.text
+
+
+def test_pinned_processes_are_normalized(caplog):
+    text = 'top_processes = 10\npinned_processes = ["Chrome.exe", " chrome", "", ".exe", "Code", "a", "b"]'
+    config = _load(text)
+    assert (config.top_processes, config.pinned_processes) == (10, ("Chrome", "Code", "a", "b"))
+    assert "only the first" not in caplog.text
+    odd = Config(pinned_processes=('say "hi"', "back\\slash", "名前", "Memory Compression"))
+    save_config(odd)
+    assert load_config() == odd
+
+
+def test_more_than_five_pinned_are_cut_and_the_file_is_kept(caplog):
+    names = ", ".join(f'"p{i}"' for i in range(7))
+    assert _load(f"pinned_processes = [{names}]").pinned_processes == ("p0", "p1", "p2", "p3", "p4")
+    assert "only the first 5" in caplog.text
+
+
+# --- Claude -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["", 'hidden = ["clock"]', 'order = ["cpu"]'])
+def test_claude_gadgets_a_file_does_not_mention_are_off(text):
+    assert not set(_strip(text).order) & set(CLAUDE_GADGETS)
+
+
+def test_claude_settings():
+    config = _load('claude_measure = "tokens"\nclaude_days = 90\nclaude_warn = 72.5\nclaude_critical = 200')
+    assert (config.claude_measure, config.claude_days) == (ClaudeMeasure.TOKENS, 90)
+    assert (config.claude_warn, config.claude_critical) == (72.5, 100)
+    assert _load('claude_measure = "euro"\nclaude_days = 8\nclaude_warn = true\nclaude_backup_source = 0') == Config()
+
+
+def test_limits_that_cross_get_their_usual_values(caplog):
+    config = _load("claude_warn = 90")
+    assert (config.claude_warn, config.claude_critical) == (60, 85)
+    assert "claude_warn is above" in caplog.text
+    ConfigFile().save(config)
+    assert _load("claude_warn = 90\nclaude_critical = 90").claude_warn == 90

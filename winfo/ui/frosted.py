@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
 import shiboken6
-from PySide6.QtCore import QEvent, QObject, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
     QApplication,
@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QPushButton,
     QScrollArea,
@@ -36,17 +37,23 @@ from winfo.win32 import zorder
 from winfo.win32.glass import Shape
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from PySide6.QtCore import QAbstractItemModel, QModelIndex
     from PySide6.QtGui import QMouseEvent, QWheelEvent
     from PySide6.QtWidgets import QStyleOptionViewItem
 
     from winfo.win32.messages import Event
 
-OPACITY = 0.80
+# The lowest at which every text has a contrast of 4.5 over white and over black. The mockup's 66% gives quiet text 3.8.
+OPACITY = 0.72
 UNBLURRED_OPACITY = 0.97  # where Windows does not blur, what is behind would make the text hard to read
 FONT_SIZE = 14
 _RADIUS, _TITLE_HEIGHT = 10, 40
-_LARGEST = 0.9  # of the display's height
+_LARGEST = 0.9  # of the display
+_SMALLEST = QSize(740, 320)
+_BORDER = 6  # how near an edge the pointer must be to change the size
+_LATE = {Theme.DARK: "#ffc896", Theme.LIGHT: "#6b2e00"}  # the usual ones are for stronger tints
 _LOOK_MS, _LOOKS_PER_REFRESH = 200, 5
 _BOX, _GAP, _LINE = 16, 8, 26  # a check box, the space beside it, and the height of its row
 _DISABLED = 0.45
@@ -73,7 +80,8 @@ def look_of(theme: Theme) -> Look:
     # The light edge is for glass; round a button on light glass it can't be seen.
     edge = _with_opacity(named("ink"), 0.35) if theme is Theme.LIGHT else named("edge")
     names = ("tint", "ink", "dim", "track")
-    return Look(*map(named, names), edge, named("mark"), named("on_mark"), named("ink"), named("tint"), named("late"))
+    late = QColor(_LATE[theme])
+    return Look(*map(named, names), edge, named("mark"), named("on_mark"), named("ink"), named("tint"), late)
 
 
 def high_contrast_look() -> Look:
@@ -101,11 +109,17 @@ def _style_sheet(look: Look) -> str:
         QLabel[quiet="late"] {{ color: {_css(look.late)}; }}
         #card {{ background: transparent; border: 1px solid {edge}; border-radius: 8px; }}
         QScrollArea, #page {{ background: transparent; border: 0; }}
+        #pages {{ background: transparent; border: 0; border-left: 1px solid {edge}; }}
         QPushButton {{ color: {ink}; background: transparent; border: 1px solid {edge}; border-radius: 6px;
             min-height: 30px; padding: 0 10px; }}
         QPushButton:hover {{ background: {track}; }}
         QPushButton:checked, QPushButton[main="true"] {{ color: {on_chosen}; background: {chosen}; }}
+        QPushButton[tab="true"] {{ border: 0; text-align: left; }}
         QPushButton:disabled {{ color: {faint}; background: transparent; }}
+        QLineEdit {{ color: {ink}; background: transparent; border: 1px solid {edge}; border-radius: 6px;
+            min-height: 30px; padding: 0 10px; placeholder-text-color: {dim};
+            selection-color: {on_chosen}; selection-background-color: {chosen}; }}
+        QLineEdit:disabled {{ color: {faint}; }}
         QListWidget {{ color: {ink}; background: transparent; border: 1px solid {edge}; border-radius: 6px;
             padding: 3px; outline: 0; }}
         QSlider {{ min-height: 24px; background: transparent; }}
@@ -125,32 +139,43 @@ def _style_sheet(look: Look) -> str:
     """
 
 
-class FrostedWindow(GlassWindow):
-    """Moved by its title row, closed by its button, Alt+F4 or Esc. The contents go in ``page``, which can scroll."""
+class Page(QScrollArea):
+    """A page of the window, that scrolls when the window is lower than what is in ``body``."""
 
-    def __init__(self, title: str, width: int) -> None:
+    def __init__(self) -> None:
+        super().__init__()
+        self.body = QWidget()
+        self.body.setObjectName("page")
+        self.setWidget(self.body)
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.viewport().setAutoFillBackground(False)
+        self.body.setAutoFillBackground(False)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.verticalScrollBar().valueChanged.connect(lambda _: self.window().update())
+
+
+class FrostedWindow(GlassWindow):
+    """Moved by its title row, resized at its edges, closed by its button, Alt+F4 or Esc. ``content`` holds the rest."""
+
+    def __init__(self, title: str, width: int, height: int) -> None:
         super().__init__(title, shadow=True, ordinary=True)
         self.look = look_of(self.theme)
         self.opacity = OPACITY
-        self._width = width
         self._contrast: bool | None = None
         self._placed = False
-        self.page = QWidget()
-        self.page.setObjectName("page")
-        self.area = QScrollArea()
-        self.area.setWidget(self.page)
-        self.area.setWidgetResizable(True)
-        self.area.setFrameShape(QFrame.Shape.NoFrame)
-        self.area.viewport().setAutoFillBackground(False)
-        self.page.setAutoFillBackground(False)
-        self.area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._wanted = QSize(width, height)  # what the user chose, on a display with room for it
+        self.content = QWidget()
         self.title = _TitleRow(title)
         whole = QVBoxLayout(self)
         whole.setContentsMargins(0, 0, 0, 6)
         whole.setSpacing(0)
         whole.addWidget(self.title)
-        whole.addWidget(self.area, 1)
-        self.setFixedWidth(width)
+        whole.addWidget(self.content, 1)
+        self.setMinimumSize(_SMALLEST)
+        self.resize(self._wanted)
+        self.borders = [_Border(self, edges) for edges in _BORDERS]
         self.ring = _FocusRing(self)
         self._looks = 0
         self._look_timer = QTimer(self)
@@ -173,28 +198,40 @@ class FrostedWindow(GlassWindow):
     # --- place and size -----------------------------------------------------------------------
 
     def fit(self) -> None:
-        """As high as the contents, if the display is; and on the display."""
+        """On the display, and no larger than that."""
         room = self.screen().availableGeometry()
-        layout = self.page.layout()
-        wanted = 0
-        if layout is not None:
-            wanted = layout.heightForWidth(self._width) if layout.hasHeightForWidth() else layout.sizeHint().height()
-        margins = self.layout().contentsMargins()
-        height = min(wanted + _TITLE_HEIGHT + margins.top() + margins.bottom(), round(room.height() * _LARGEST))
-        self.resize(self._width, height)
+        width = min(self._wanted.width(), round(room.width() * _LARGEST))
+        self.resize(width, min(self._wanted.height(), round(room.height() * _LARGEST)))
         at = self.pos()
         if not self._placed:
             self._placed = True
             at = room.center() - self.rect().center()
-        x = min(max(at.x(), room.left() - self._width + 120), room.right() - 120)  # some of the title row
+        x = min(max(at.x(), room.left() - self.width() + 120), room.right() - 120)  # some of the title row
         y = min(max(at.y(), room.top()), room.bottom() - _TITLE_HEIGHT)
         self.move(x, y)
+
+    def resize_by_hand(self, before: QRect, edges: Qt.Edge, by: QPoint) -> None:
+        """The user has pulled these edges of the window, which was at ``before``, this far."""
+        least = self.minimumSize()
+        left, top, right, bottom = before.left(), before.top(), before.right(), before.bottom()
+        if Qt.Edge.LeftEdge in edges:
+            left = min(left + by.x(), right + 1 - least.width())
+        if Qt.Edge.RightEdge in edges:
+            right = max(right + by.x(), left - 1 + least.width())
+        if Qt.Edge.TopEdge in edges:
+            top = min(top + by.y(), bottom + 1 - least.height())
+        if Qt.Edge.BottomEdge in edges:
+            bottom = max(bottom + by.y(), top - 1 + least.height())
+        self.setGeometry(QRect(QPoint(left, top), QPoint(right, bottom)))
+        self._wanted = self.size()
 
     @override
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
         self.set_panes((Shape(0, 0, self.width(), self.height(), _RADIUS),))
         self.ring.setGeometry(self.rect())
+        for border in self.borders:
+            border.follow()
 
     @override
     def showEvent(self, e) -> None:
@@ -280,6 +317,54 @@ class _TitleRow(QWidget):
             self.window().fit()  # perhaps on a display of another height
 
 
+_LEFT, _TOP, _RIGHT, _BOTTOM = Qt.Edge.LeftEdge, Qt.Edge.TopEdge, Qt.Edge.RightEdge, Qt.Edge.BottomEdge
+_BORDERS = (_LEFT, _TOP, _RIGHT, _BOTTOM, _LEFT | _TOP, _RIGHT | _TOP, _LEFT | _BOTTOM, _RIGHT | _BOTTOM)
+
+
+class _Border(QWidget):
+    """An edge or corner of the window that can be pulled. A window without Windows' own frame has none."""
+
+    def __init__(self, window: FrostedWindow, edges: Qt.Edge) -> None:
+        super().__init__(window)
+        self._edges = edges
+        self._pressed: tuple[QPoint, QRect] | None = None
+        across, down = bool(edges & (_LEFT | _RIGHT)), bool(edges & (_TOP | _BOTTOM))
+        if across and down:
+            falling = edges in (_LEFT | _TOP, _RIGHT | _BOTTOM)
+            self.setCursor(Qt.CursorShape.SizeFDiagCursor if falling else Qt.CursorShape.SizeBDiagCursor)
+        else:
+            self.setCursor(Qt.CursorShape.SizeHorCursor if across else Qt.CursorShape.SizeVerCursor)
+
+    def follow(self) -> None:
+        whole = self.parentWidget().rect()
+        place = QRect(whole)
+        if _LEFT in self._edges:
+            place.setWidth(_BORDER)
+        if _RIGHT in self._edges:
+            place.setLeft(whole.right() + 1 - _BORDER)
+        if _TOP in self._edges:
+            place.setHeight(_BORDER)
+        if _BOTTOM in self._edges:
+            place.setTop(whole.bottom() + 1 - _BORDER)
+        self.setGeometry(place)
+        self.raise_()
+
+    @override
+    def mousePressEvent(self, e: QMouseEvent) -> None:
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._pressed = e.globalPosition().toPoint(), self.window().geometry()
+
+    @override
+    def mouseMoveEvent(self, e: QMouseEvent) -> None:
+        if self._pressed is not None:
+            start, before = self._pressed
+            self.window().resize_by_hand(before, self._edges, e.globalPosition().toPoint() - start)
+
+    @override
+    def mouseReleaseEvent(self, _event: QMouseEvent) -> None:
+        self._pressed = None
+
+
 class _TitleButton(QPushButton):
     def __init__(self, name: str) -> None:
         super().__init__()
@@ -312,7 +397,6 @@ class _FocusRing(QWidget):
         self.on: QWidget | None = None
         self._by_keyboard = False
         QApplication.instance().focusChanged.connect(self._focus_changed)
-        window.area.verticalScrollBar().valueChanged.connect(lambda _: self.update())
         self.hide()
 
     def _focus_changed(self, before: QWidget | None, now: QWidget | None) -> None:
@@ -345,8 +429,11 @@ class _FocusRing(QWidget):
         with painting(self) as p:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             window = self.window()
-            if window.area.isAncestorOf(self.on):
-                p.setClipRect(QRect(0, _TITLE_HEIGHT, self.width(), self.height() - _TITLE_HEIGHT))
+            page = self.on.parentWidget()
+            while page is not None and not isinstance(page, Page):
+                page = page.parentWidget()
+            if page is not None:
+                p.setClipRect(QRect(page.mapTo(window, QPoint()), page.size()))
             at = QRectF(self.on.mapTo(window, self.on.rect().topLeft()), self.on.size()).adjusted(-3, -3, 3, 3)
             at = at.intersected(QRectF(self.rect()).adjusted(1, 1, -1, -1))
             p.setPen(QPen(window.look.mark, 2))
@@ -477,6 +564,16 @@ class Button(QPushButton):
         self.setProperty("main", "true" if main else "false")
 
 
+class Field(QLineEdit):
+    """A line to type or paste in."""
+
+    def __init__(self, name: str, example: str = "") -> None:
+        super().__init__()
+        self.setAccessibleName(name)
+        self.setPlaceholderText(example)
+        self.setFont(themes.font(FONT_SIZE))
+
+
 class Choices(QWidget):
     """Buttons beside each other, of which one is pressed."""
 
@@ -507,36 +604,6 @@ class Choices(QWidget):
         for each, button in self.buttons.items():
             button.setChecked(each == value)
         self._group.setExclusive(True)
-
-
-class Pick(QPushButton):
-    """A row to choose, with a bar that shows how large it is compared with the largest."""
-
-    def __init__(self, name: str, part: float, size: str) -> None:
-        super().__init__(name)
-        self._part, self._size = part, size
-        self.setFont(themes.font(FONT_SIZE))
-        self.setCheckable(True)
-        self.setAccessibleDescription(size)
-        self.setFixedHeight(32)
-
-    @override
-    def paintEvent(self, _event) -> None:
-        with painting(self) as p:
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            look, on = self.window().look, self.isChecked()
-            p.setPen(Qt.PenStyle.NoPen)
-            if on or self.underMouse():
-                p.setBrush(look.chosen if on else look.track)
-                p.drawRoundedRect(QRectF(self.rect()), 6, 6)
-            # As in the mockup: a column of 62 for the name and one of 48 for the size, 10 apart.
-            inner = QRectF(self.rect()).adjusted(8, 0, -8, 0)
-            bar = inner.adjusted(72, (inner.height() - 8) / 2, -58, -(inner.height() - 8) / 2)
-            p.setBrush(look.on_chosen if on else look.dim)
-            p.drawRoundedRect(QRectF(bar.x(), bar.y(), bar.width() * self._part, 8), 4, 4)
-            p.setPen(look.on_chosen if on else look.ink)
-            p.drawText(inner, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
-            p.drawText(inner, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, self._size)
 
 
 class CheckList(QListWidget):
@@ -592,6 +659,77 @@ class _CheckRow(QStyledItemDelegate):
 
 def _check_place(row: QRect) -> QRectF:
     return QRectF(row.x() + 8, row.y() + (row.height() - _BOX) / 2, _BOX, _BOX)
+
+
+class Tabs(QWidget):
+    """The names of the pages, one below another. The arrow keys go from one to the next."""
+
+    chosen = Signal(object)
+
+    def __init__(self, names: dict) -> None:
+        super().__init__()
+        column = QVBoxLayout(self)
+        column.setContentsMargins(8, 4, 8, 8)
+        column.setSpacing(2)
+        self._group = QButtonGroup(self)
+        self.buttons: dict[object, QPushButton] = {}
+        for value, name in names.items():
+            button = Button(name)
+            button.setProperty("tab", "true")
+            button.setCheckable(True)
+            button.toggled.connect(lambda on, v=value: on and self.chosen.emit(v))
+            self._group.addButton(button)
+            column.addWidget(button)
+            self.buttons[value] = button
+        column.addStretch()
+
+
+class Notice(QFrame):
+    """Says something in the window itself, and can ask for a yes. Hidden while there is nothing to say."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("card")
+        self._action: Callable[[], None] | None = None
+        line = QHBoxLayout(self)
+        line.setContentsMargins(12, 8, 8, 8)
+        line.setSpacing(8)
+        self.text = label("")
+        self.text.setWordWrap(True)
+        self.yes, self.no = Button("", main=True), Button("")
+        line.addWidget(self.text, 1)
+        line.addWidget(self.yes)
+        line.addWidget(self.no)
+        self.yes.clicked.connect(self._do)
+        self.no.clicked.connect(self.clear)
+        self.hide()
+
+    def tell(self, text: str, button: str = "", action: Callable[[], None] | None = None, no: str = "Close") -> None:
+        """With ``button`` the user can have ``action`` done."""
+        self.text.setTextFormat(Qt.TextFormat.PlainText)
+        self.text.setFont(themes.font_for(text, FONT_SIZE))
+        self.text.setText(text)
+        self._action = action
+        self.yes.setText(button)
+        self.yes.setVisible(bool(button))
+        self.no.setText(no)
+        self.show()
+
+    def _do(self) -> None:
+        action = self._action
+        self.clear()
+        if action is not None:
+            action()
+
+    def clear(self) -> None:
+        self._action = None
+        self.hide()
+
+
+def page_title(text: str) -> QLabel:
+    result = QLabel(text)
+    result.setFont(themes.font(18, 600))
+    return result
 
 
 def label(text: str) -> QLabel:

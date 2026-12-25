@@ -6,8 +6,10 @@ from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import QPointF, Qt, Signal
 
+from winfo.claude.details import Details as ClaudeDetails
 from winfo.month import Month
-from winfo.ui.designs.base import Drawing, OpenIn, Span, Spot, paint
+from winfo.ui.claude_tables import draw_claude_details
+from winfo.ui.designs.base import Drawing, OpenIn, Pin, Span, Spot, paint
 from winfo.ui.glass import GlassWindow
 from winfo.ui.months import draw_months
 from winfo.ui.painting import painting
@@ -33,6 +35,7 @@ class Flyout(GlassWindow):
     day_clicked = Signal(object)  # a date
     event_clicked = Signal(object)  # an OpenIn
     minutes_chosen = Signal(int)  # for the graphs
+    pin_toggled = Signal(str)  # the name of a program
     month_turned = Signal(object)  # the Month now in the middle, by the user
 
     def __init__(self) -> None:
@@ -49,11 +52,12 @@ class Flyout(GlassWindow):
         self._turned = 0
         self._second_click = False
 
-    def show_details(self, details: Details) -> None:
+    def show_details(self, details: Details | ClaudeDetails) -> None:
         self.month = self._graphs = None
         # While it is open it only gets wider, so that it does not twitch with every number.
         least = self.drawing.width if self.isVisible() else 0
-        self._set_drawing(draw_details(details, least))
+        draw = draw_claude_details if isinstance(details, ClaudeDetails) else draw_details
+        self._set_drawing(draw(details, least))
 
     def show_graphs(self, draw: Callable[[Spot | None], Drawing]) -> None:
         """``draw`` is given the spot under the pointer, and called again when that changes."""
@@ -150,6 +154,9 @@ class Flyout(GlassWindow):
         action = self._under_pointer.action
         if isinstance(action, Span):
             self.minutes_chosen.emit(action.minutes)
+        elif isinstance(action, Pin):
+            if not self._second_click:  # after the first click there may be another program
+                self.pin_toggled.emit(action.name)
         elif isinstance(action, date | OpenIn):
             if not self._second_click:  # a double-click opens one page; on an arrow it turns two months
                 (self.event_clicked if isinstance(action, OpenIn) else self.day_clicked).emit(action)

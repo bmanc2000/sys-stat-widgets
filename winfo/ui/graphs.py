@@ -10,7 +10,7 @@ from winfo import history
 from winfo.config import GRAPH_MINUTES, GadgetId
 from winfo.history import Trace, highest
 from winfo.ui import theme as themes
-from winfo.ui.designs.base import Box, Drawing, Graph, Line, Shape, Span, Spot, Text, baseline, load_color
+from winfo.ui.designs.base import Box, Drawing, Line, Shape, Span, Spot, Text, baseline, load_color, runs
 from winfo.ui.tables import LEFT, LINE, SIZE, TOP, draw_table
 from winfo.view import (
     UNKNOWN,
@@ -208,17 +208,6 @@ def plot(
 ) -> list[Shape]:
     """A graph in a box with its corner at ``x``, ``y``, standing on its lower edge or hanging from its upper one."""
     base = y + 1 if hanging else y + height - 1
-    tall = (height - 2) * (1 if hanging else -1) / top
-    step = width / (len(values) - 1)
-    shapes: list[Shape] = [Line(x, base, x + width, base, "track", 1)]
-    run: list[tuple[float, float]] = []
-    for i, value in enumerate(values):
-        if value == value:  # not NaN
-            run.append((round(x + i * step, 1), round(base + min(value, top) * tall, 1)))
-        elif run:
-            if len(run) > 1:
-                shapes.append(Graph(tuple(run), base, color))
-            run = []
-    if len(run) > 1:
-        shapes.append(Graph(tuple(run), base, color))
-    return shapes
+    tall = (height - 2) * (1 if hanging else -1)
+    line = Line(x, base, x + width, base, "track", 1)
+    return [line, *runs(values, x, base, width / (len(values) - 1), tall, top, color)]

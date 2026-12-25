@@ -80,16 +80,54 @@ class Windows:
         return _area(info.rcMonitor)
 
 
+class Note:
+    """The windows that may hold space, in a file that outlives a crash: one number on each line, no file if none do."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self._path = path
+        self._windows: list[int] = []
+
+    def read(self) -> list[int]:
+        try:
+            self._windows = [int(n) for n in self._path.read_text(encoding="utf-8").split()] if self._path else []
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError) as e:
+            log.warning("Could not read %s (%s)", self._path, e)
+            self._write()
+        return list(self._windows)
+
+    def add(self, hwnd: int) -> None:
+        self._windows.append(hwnd)
+        self._write()
+
+    def remove(self, hwnd: int) -> None:
+        if hwnd in self._windows:
+            self._windows.remove(hwnd)
+            self._write()
+
+    def _write(self) -> None:
+        if self._path is None:
+            return
+        try:
+            if self._windows:
+                self._path.write_text("\n".join(map(str, self._windows)), encoding="utf-8")
+            else:
+                self._path.unlink(missing_ok=True)
+        except OSError as e:
+            log.warning("Could not change %s (%s)", self._path, e)
+
+
 class AppBar:
-    """The space reserved for one window. ``note`` is the file that remembers it across a crash.
+    """The space reserved for one window. ``note`` remembers it across a crash.
 
     More than one window is noted while giving back the space of an earlier one has failed. That is tried again later.
     """
 
-    def __init__(self, note: Path | None = None, windows: Windows | None = None) -> None:
-        self._note = note
+    def __init__(self, note: Note | None = None, windows: Windows | None = None) -> None:
+        self._note = note or Note()
         self._windows = windows or Windows()
-        self._hwnd = 0
+        self.hwnd = 0  # the window that holds it now
         self._noted: list[int] = []  # every window whose space may still be reserved
         self._edge: Edge | None = None
         self.area: Area | None = None  # what is reserved now
@@ -105,7 +143,7 @@ class AppBar:
             if display is None:
                 self.release()
                 return None
-            if hwnd != self._hwnd and not self._register(hwnd):
+            if hwnd != self.hwnd and not self._register(hwnd):
                 return None
             data = _data(hwnd, edge, _band(display, edge, thickness))
             self._windows.send(QUERY_POS, data)  # moves the band away from what is there already
@@ -122,31 +160,24 @@ class AppBar:
     def _register(self, hwnd: int) -> bool:
         self.release()
         self._noted.append(hwnd)
-        self._write_note()  # first, so that there is no moment at which a crash would go unnoticed
+        self._note.add(hwnd)  # first, so that there is no moment at which a crash would go unnoticed
         if not self._windows.send(NEW, _data(hwnd)):
             log.warning("Windows did not accept the strip as an app bar")
             self._forget(hwnd)
             return False
-        self._hwnd = hwnd
+        self.hwnd = hwnd
         return True
 
     def release(self) -> None:
         """Give the space back. Harmless if none is reserved."""
-        self._hwnd = 0
+        self.hwnd = 0
         self._edge = self.area = None
         for hwnd in tuple(self._noted):
             self._give_back(hwnd)
 
     def recover(self) -> None:
         """Give back what an earlier run reserved and never released."""
-        try:
-            self._noted = [int(line) for line in self._note.read_text(encoding="utf-8").split()] if self._note else []
-        except FileNotFoundError:
-            return
-        except (OSError, ValueError) as e:
-            log.warning("Could not read %s (%s)", self._note, e)
-            self._write_note()
-            return
+        self._noted = self._note.read()
         for hwnd in tuple(self._noted):
             if self._windows.exists(hwnd):  # the number belongs to another window by now
                 self._forget(hwnd)
@@ -164,19 +195,28 @@ class AppBar:
 
     def _forget(self, hwnd: int) -> None:
         self._noted.remove(hwnd)
-        self._write_note()
+        self._note.remove(hwnd)
 
-    def _write_note(self) -> None:
-        """The windows noted now, one on each line; no file if there are none."""
-        if self._note is None:
-            return
-        try:
-            if self._noted:
-                self._note.write_text("\n".join(map(str, self._noted)), encoding="utf-8")
-            else:
-                self._note.unlink(missing_ok=True)
-        except OSError as e:
-            log.warning("Could not change %s (%s)", self._note, e)
+
+class AppBars:
+    """The space reserved for all strips: one band at most for each edge of a display, never two side by side."""
+
+    def __init__(self, note: Path | None = None, windows: Windows | None = None) -> None:
+        self._note, self._windows = Note(note), windows or Windows()
+        self._earlier = AppBar(self._note, self._windows)  # what an earlier run left
+        self._bars: dict[tuple[str, Edge], AppBar] = {}
+
+    def at(self, display: str, edge: Edge) -> AppBar:
+        if (display, edge) not in self._bars:
+            self._bars[display, edge] = AppBar(self._note, self._windows)
+        return self._bars[display, edge]
+
+    def recover(self) -> None:
+        self._earlier.recover()
+
+    def release(self) -> None:
+        for bar in (self._earlier, *self._bars.values()):
+            bar.release()
 
 
 def _data(hwnd: int, edge: Edge | None = None, area: Area = Area(0, 0, 0, 0)) -> AppBarData:

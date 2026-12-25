@@ -177,6 +177,9 @@ def test_pop_up_fits_beside_the_strip(desk, design, edge, size):  # noqa: F811
     desk.calendar._find_outlooks = lambda: CLASSIC
     desk.start(edge=edge, design=design, align=Align.END, x=30, y=30)
     desk.controller.show_flyout(GadgetId.CALENDAR)
+    if GadgetId.CALENDAR in desk.strip.left_out:  # Wide is too long for the smallest display
+        assert not desk.controller.flyout.isVisible()
+        return
     g = desk.controller.flyout.geometry()
     assert (g.x() >= 0, g.y() >= 0) == (True, True)
     assert g.x() + g.width() <= size[0]

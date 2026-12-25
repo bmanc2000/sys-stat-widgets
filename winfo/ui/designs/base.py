@@ -5,7 +5,7 @@ them. Two lists can be compared, so the strip knows exactly which gadgets look d
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
@@ -16,7 +16,7 @@ from winfo.view import SECONDS, Series, View
 from winfo.win32.glass import Shape as Pane
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
     from datetime import date, datetime
 
     from winfo.config import GadgetId, Theme
@@ -50,7 +50,7 @@ class Circle:
 
 @dataclass(frozen=True, slots=True)
 class Arc:
-    """Part of a circle with round ends. Degrees run clockwise from the top."""
+    """Part of a circle. Degrees run clockwise from the top."""
 
     x: float
     y: float
@@ -59,6 +59,7 @@ class Arc:
     end: float
     color: str
     width: float
+    round: bool = True  # the ends, which then reach past start and end by half the width
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +128,13 @@ class OpenIn:
 
 
 @dataclass(frozen=True, slots=True)
+class Pin:
+    """The action that pins a program to the lists, or unpins it."""
+
+    name: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
 class Spot:
     """A part of a drawing that can be clicked."""
 
@@ -134,7 +142,23 @@ class Spot:
     y: float
     width: float
     height: float
-    action: int | date | Span | OpenIn  # months to move, 0 for the current month; or a day to open
+    action: int | date | Span | OpenIn | Pin  # months to move, 0 for the current month; or a day to open
+
+    def contains(self, x: float, y: float) -> bool:
+        return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
+
+
+@dataclass(frozen=True, slots=True)
+class Zone:
+    """A part of a gadget with a pop-up of its own, such as a day in a chart, or a switch in the strip itself."""
+
+    x: float
+    y: float
+    width: float
+    height: float
+    key: str
+    apart: bool = False  # like a gadget of its own: the pop-up opens beside it, and it is not marked
+    switch: bool = False  # a click changes a setting
 
     def contains(self, x: float, y: float) -> bool:
         return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
@@ -146,6 +170,8 @@ class Drawing:
     height: float
     shapes: tuple[Shape, ...]
     spots: tuple[Spot, ...] = ()  # a gadget that has any answers clicks and the wheel itself
+    zones: tuple[Zone, ...] = ()
+    panes: tuple[Pane, ...] = ()  # the glass of its parts, where each has its own instead of one for the gadget
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,7 +231,8 @@ def paint(p: QPainter, shapes: Sequence[Shape], theme: Theme) -> None:
                 p.setPen(QPen(themes.color(theme, s.color, s.opacity), s.width, Qt.PenStyle.SolidLine, cap))
                 p.drawLine(QLineF(s.x1, s.y1, s.x2, s.y2))
             case Arc():
-                p.setPen(QPen(themes.color(theme, s.color), s.width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+                cap = Qt.PenCapStyle.RoundCap if s.round else Qt.PenCapStyle.FlatCap
+                p.setPen(QPen(themes.color(theme, s.color), s.width, Qt.PenStyle.SolidLine, cap))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 box = QRectF(s.x - s.radius, s.y - s.radius, 2 * s.radius, 2 * s.radius)
                 # Qt counts sixteenths of a degree, anticlockwise from the right.
@@ -285,8 +312,13 @@ def separate_panes(
         across = max(across, width if vertical else height)
     length = max(at - PANE_GAP, 1)
     across = max(across, 1)
-    panes = tuple(Pane(p.x, p.y, p.width, p.height, radius(p.gadget)) for p in places)
-    return Layout(*((across, length) if vertical else (length, across)), tuple(places), panes)
+    panes: list[Pane] = []
+    for place, (gadget, d) in zip(places, drawings, strict=True):
+        left, top = place.x + padding, place.y + padding
+        panes += (pane._replace(x=left + pane.x, y=top + pane.y) for pane in d.panes)
+        if not d.panes:
+            panes.append(Pane(place.x, place.y, place.width, place.height, radius(gadget)))
+    return Layout(*((across, length) if vertical else (length, across)), tuple(places), tuple(panes))
 
 
 def head(width: float, label: str, value: str) -> list[Shape]:
@@ -349,6 +381,39 @@ def area(values: Series, x: float, y: float, width: float, height: float, top: f
             shapes += [Path(outline, color, 0.28), Path(tuple(run), color, 1, 1.5)]
         run = []
     return shapes
+
+
+def runs(
+    values: Iterable[float], x: float, base: float, step: float, tall: float, top: float, color: str
+) -> list[Graph]:
+    """A graph, a point every ``step``, on ``base``: standing if ``tall`` is negative, or else hanging. NaN is a gap."""
+    shapes: list[Graph] = []
+    run: list[tuple[float, float]] = []
+    for i, value in enumerate(values):
+        if value == value:  # not NaN
+            run.append((round(x + i * step, 1), round(base + min(value, top) * tall / top, 1)))
+        elif run:
+            if len(run) > 1:
+                shapes.append(Graph(tuple(run), base, color))
+            run = []
+    if len(run) > 1:
+        shapes.append(Graph(tuple(run), base, color))
+    return shapes
+
+
+def shortened(text: str, room: float, size: int, weight: int = 400) -> str:
+    """On one line, and cut with an ellipsis where it is too long."""
+    text = " ".join(text[:300].split())
+    if themes.text_width(text, size, weight) <= room:
+        return text
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if themes.text_width(text[:middle].rstrip() + "…", size, weight) <= room:
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low].rstrip() + "…"
 
 
 def flow(incoming: Series, outgoing: Series, x: float, y: float, width: float, height: float) -> list[Shape]:

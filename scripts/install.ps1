@@ -1,191 +1,290 @@
 # winfo installer: installs or updates winfo for the current Windows user. No admin rights needed.
 #
+# From the web, the latest release:
+#
+#   irm https://github.com/bmanc2000/winfo/releases/latest/download/install.ps1 | iex
+#
+# With options, which "iex" can't take:
+#
+#   & ([scriptblock]::Create((irm https://github.com/bmanc2000/winfo/releases/latest/download/install.ps1))) -StartAtLogin
+#
+# Or beside a wheel (winfo-*.whl):
+#
 #   powershell -ExecutionPolicy Bypass -File install.ps1
 #
-# Keep it beside the wheel (winfo-*.whl), or name the wheel with -Wheel. Run it again with a newer wheel to update.
-param(
-    [string]$Wheel,          # the wheel to install; otherwise the newest one beside this script, or in ..\dist
-    [switch]$StartAtLogin,   # also start winfo when you sign in; without this nothing about that is changed
-    [switch]$NoStart,        # don't start winfo afterwards
-    [switch]$Uninstall       # remove winfo and its shortcuts; settings are kept
-)
+# Run it again to update. Everything is inside a script block, so nothing it sets stays in your PowerShell session,
+# and it never ends that session.
+& {
+    [CmdletBinding()]
+    param(
+        [string]$Wheel,          # the wheel to install, a file or a web address; otherwise see "The wheel" below
+        [switch]$StartAtLogin,   # also start winfo when you sign in; without this nothing about that is changed
+        [switch]$NoStart,        # don't start winfo afterwards
+        [switch]$Uninstall       # remove winfo and its shortcuts; settings are kept
+    )
 
-# No global $ErrorActionPreference = 'Stop': in Windows PowerShell 5.1 it turns any stderr line from a native program
-# (uv prints progress there) into a fatal error. Exit codes are checked instead.
+    # No global $ErrorActionPreference = 'Stop': in Windows PowerShell 5.1 it turns any stderr line from a native
+    # program (uv prints progress there) into a fatal error. Exit codes are checked instead.
 
-$Programs = [Environment]::GetFolderPath('Programs')
-$Startup = [Environment]::GetFolderPath('Startup')
+    # The release workflow puts the release's version here, so that each release's script installs that release.
+    $Version = '__VERSION__'
+    $Releases = 'https://github.com/bmanc2000/winfo/releases/download'
+    # The file this runs from; empty when it was piped into iex or made into a script block.
+    $File = $MyInvocation.MyCommand.ScriptBlock.File
+    # How to run this again, for a message
+    $Options = ''
+    if ($Wheel) { $Options += " -Wheel `"$Wheel`"" }
+    if ($StartAtLogin) { $Options += ' -StartAtLogin' }
+    if ($NoStart) { $Options += ' -NoStart' }
+    $Web = 'irm https://github.com/bmanc2000/winfo/releases/latest/download/install.ps1'
+    if ($File) { $Again = "powershell -ExecutionPolicy Bypass -File `"$File`"$Options" }
+    elseif ($Options) { $Again = "& ([scriptblock]::Create(($Web)))$Options" }
+    else { $Again = "$Web | iex" }
+    $Programs = [Environment]::GetFolderPath('Programs')
+    $Startup = [Environment]::GetFolderPath('Startup')
 
-function Find-Uv {
-    # winfo needs uv 0.9 or newer. An older one is left as it is and only used to run a newer one.
-    $found = Get-Command uv -ErrorAction SilentlyContinue
-    if (-not $found) { return $null }
-    if ("$(& uv --version)" -match '(\d+)\.(\d+)' -and ([int]$Matches[1] -gt 0 -or [int]$Matches[2] -ge 9)) {
-        return @('uv')
+    function Stop-Install([string]$Message) {
+        Write-Host $Message
+        # "exit" from a script piped into iex would close the user's PowerShell; an error does not.
+        if ($File) { exit 1 }
+        throw 'The winfo installer stopped; see the message above.'
     }
-    return @('uv', 'tool', 'run', 'uv@latest')
-}
 
-function Invoke-Uv {
-    $rest = @($script:Uv | Select-Object -Skip 1) + $args
-    & $script:Uv[0] @rest
-}
-
-function Test-UvFolder([string]$Folder) {
-    # A name that was decoded wrongly names a folder that is not there: the last part with letters beyond ASCII,
-    # such as the user's own folder, has to exist.
-    if ($Folder -notmatch '^([A-Za-z]:\\|\\\\)' -or $Folder -match '[?*<>|"]' -or $Folder.Contains([string][char]0xFFFD)) {
-        return $false
+    function Find-Uv {
+        # winfo needs uv 0.9 or newer. An older one is left as it is and only used to run a newer one.
+        $found = Get-Command uv -ErrorAction SilentlyContinue
+        if (-not $found) { return $null }
+        if ("$(& uv --version)" -match '(\d+)\.(\d+)' -and ([int]$Matches[1] -gt 0 -or [int]$Matches[2] -ge 9)) {
+            return @('uv')
+        }
+        return @('uv', 'tool', 'run', 'uv@latest')
     }
-    while ($Folder -and [IO.Path]::GetFileName($Folder) -notmatch '[^\x00-\x7F]') {
-        $Folder = [IO.Path]::GetDirectoryName($Folder)
+
+    function Invoke-Uv {
+        $rest = @($Uv | Select-Object -Skip 1) + $args
+        & $Uv[0] @rest
     }
-    return -not $Folder -or (Test-Path -LiteralPath $Folder)
-}
 
-function Get-UvFolders {
-    # uv writes UTF-8; Windows PowerShell reads it in the console's code page, which spoils many user names.
-    $before = $null
-    try {
-        $before = [Console]::OutputEncoding
-        [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
-    } catch {
-        $before = $null  # no console; the check on the folders catches a spoilt name
+    function Test-UvFolder([string]$Folder) {
+        # A name that was decoded wrongly names a folder that is not there: the last part with letters beyond ASCII,
+        # such as the user's own folder, has to exist.
+        if ($Folder -notmatch '^([A-Za-z]:\\|\\\\)' -or $Folder -match '[?*<>|"]' -or $Folder.Contains([string][char]0xFFFD)) {
+            return $false
+        }
+        while ($Folder -and [IO.Path]::GetFileName($Folder) -notmatch '[^\x00-\x7F]') {
+            $Folder = [IO.Path]::GetDirectoryName($Folder)
+        }
+        return -not $Folder -or (Test-Path -LiteralPath $Folder)
     }
-    try {
-        "$(Invoke-Uv tool dir)".Trim()
-        "$(Invoke-Uv tool dir --bin)".Trim()
-    } finally {
-        if ($before) { try { [Console]::OutputEncoding = $before } catch {} }
+
+    function Get-UvFolders {
+        # uv writes UTF-8; Windows PowerShell reads it in the console's code page, which spoils many user names.
+        $before = $null
+        try {
+            $before = [Console]::OutputEncoding
+            [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+        } catch {
+            $before = $null  # no console; the check on the folders catches a spoilt name
+        }
+        try {
+            "$(Invoke-Uv tool dir)".Trim()
+            "$(Invoke-Uv tool dir --bin)".Trim()
+        } finally {
+            if ($before) { try { [Console]::OutputEncoding = $before } catch {} }
+        }
     }
-}
 
-function Get-WinfoProcess {
-    # Only what runs from the installed winfo, not one started from a source folder.
-    $folder = "$script:Installed\"
-    Get-Process winfo, pythonw -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and ($_.Path.StartsWith($folder, 'OrdinalIgnoreCase') -or $_.Path -eq $script:Command) }
-}
-
-function Get-UnknownWinfo {
-    # A winfo started as administrator hides its path, so it can't be told whether it uses these files.
-    $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-    Get-Process winfo -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -and $_.SessionId -eq $session }
-}
-
-function Close-Winfo {
-    if (-not (Get-WinfoProcess)) { return }
-    Write-Host 'Closing the running winfo'
-    # Asked to quit it saves its settings and gives back reserved screen space.
-    if (Test-Path $script:Program) { Start-Process $script:Program '--quit' -Wait }
-    for ($i = 0; $i -lt 50 -and (Get-WinfoProcess); $i++) { Start-Sleep -Milliseconds 200 }
-    Get-WinfoProcess | Stop-Process -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 500
-}
-
-function New-WinfoShortcut([string]$Folder) {
-    # The installed winfo makes it: WScript.Shell can't do names outside the PC's code page. Returns whether it did.
-    try {
-        $made = Start-Process -FilePath $script:Program -ArgumentList '--make-shortcut', "`"$Folder`"" -Wait -PassThru -ErrorAction Stop
-    } catch {
-        Write-Host $_
-        return $false
+    function Get-WinfoProcess {
+        # Only what runs from the installed winfo, not one started from a source folder.
+        $folder = "$Installed\"
+        Get-Process winfo, pythonw -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -and ($_.Path.StartsWith($folder, 'OrdinalIgnoreCase') -or $_.Path -eq $Command) }
     }
-    return $made.ExitCode -eq 0
-}
 
-# 1. The wheel
-if (-not $Uninstall) {
-    if (-not $Wheel) {
-        $Wheel = Get-ChildItem $PSScriptRoot, (Join-Path $PSScriptRoot '..\dist') -Filter 'winfo-*.whl' -ErrorAction SilentlyContinue |
-            Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+    function Get-UnknownWinfo {
+        # A winfo started as administrator hides its path, so it can't be told whether it uses these files.
+        $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+        Get-Process winfo -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -and $_.SessionId -eq $session }
     }
-    if (-not $Wheel -or -not (Test-Path -LiteralPath $Wheel -PathType Leaf)) {
-        Write-Host 'No winfo wheel found. Put winfo-*.whl beside this script, or name it with -Wheel.'
-        exit 1
+
+    function Close-Winfo {
+        if (-not (Get-WinfoProcess)) { return }
+        Write-Host 'Closing the running winfo'
+        # Asked to quit it saves its settings and gives back reserved screen space.
+        if (Test-Path $Program) { Start-Process $Program '--quit' -Wait }
+        for ($i = 0; $i -lt 50 -and (Get-WinfoProcess); $i++) { Start-Sleep -Milliseconds 200 }
+        Get-WinfoProcess | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 500
     }
-    $Wheel = (Resolve-Path -LiteralPath $Wheel).ProviderPath
-}
 
-# Uninstalling removes the shortcuts first, which needs neither uv nor the program
-if ($Uninstall) {
-    Remove-Item -LiteralPath (Join-Path $Programs 'winfo.lnk'), (Join-Path $Startup 'winfo.lnk') -ErrorAction SilentlyContinue
-}
+    function Get-StatusLineProcess {
+        # Claude Code runs winfo-statusline, which starts the python.exe of the installed winfo.
+        $folder = "$Installed\"
+        Get-Process winfo-statusline, winfo-claude-setup, python -ErrorAction SilentlyContinue |
+            Where-Object { $_.Path -and ($_.Path.StartsWith($folder, 'OrdinalIgnoreCase') -or
+                (($_.Name -ne 'python') -and $_.Path.StartsWith("$Bin\", 'OrdinalIgnoreCase'))) }
+    }
 
-# 2. uv, which brings its own Python 3.14 if the PC has none
-$Uv = @(Find-Uv)
-if (-not $Uv -and -not $Uninstall) {
-    Write-Host 'uv was not found; installing it from https://astral.sh/uv'
-    Invoke-RestMethod https://astral.sh/uv/install.ps1 -ErrorAction Stop | Invoke-Expression
-    $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
-    $Uv = @(Find-Uv)
-}
-if (-not $Uv) {
+    function Suspend-StatusLine {
+        # Claude Code can start it at any moment, and uv stops halfway, with winfo half removed, if a file is in use.
+        # A program that runs can be renamed, and then no new one starts. Each run takes a fraction of a second.
+        if (Test-Path -LiteralPath $StatusLine) {
+            Remove-Item -LiteralPath "$StatusLine.paused" -ErrorAction SilentlyContinue
+            Rename-Item -LiteralPath $StatusLine -NewName 'winfo-statusline.exe.paused' -ErrorAction SilentlyContinue
+        }
+        for ($i = 0; $i -lt 15 -and (Get-StatusLineProcess); $i++) { Start-Sleep -Milliseconds 200 }
+        Get-StatusLineProcess | Stop-Process -Force -ErrorAction SilentlyContinue
+        for ($i = 0; $i -lt 10 -and (Get-StatusLineProcess); $i++) { Start-Sleep -Milliseconds 200 }
+    }
+
+    function Resume-StatusLine {
+        # After an update uv has put a new one there. If nothing was updated, the old one comes back.
+        if (-not (Test-Path -LiteralPath "$StatusLine.paused")) { return }
+        if (Test-Path -LiteralPath $StatusLine) {
+            Remove-Item -LiteralPath "$StatusLine.paused" -ErrorAction SilentlyContinue
+        } else {
+            Rename-Item -LiteralPath "$StatusLine.paused" -NewName 'winfo-statusline.exe' -ErrorAction SilentlyContinue
+        }
+    }
+
+    function Disconnect-StatusLine {
+        # Takes winfo's line out of Claude Code's settings.json, after a copy. Another program's line stays.
+        $Setup = Join-Path $Bin 'winfo-claude-setup.exe'
+        if (-not (Test-Path -LiteralPath $Setup)) { return }
+        try {
+            & $Setup --remove | Write-Host
+            if ($LASTEXITCODE -eq 0) { return }
+        } catch {
+            Write-Host $_
+        }
+        Write-Host 'Claude Code still has the status line of winfo. Remove "statusLine" from .claude\settings.json in your user folder.'
+    }
+
+    function New-WinfoShortcut([string]$Folder) {
+        # The installed winfo makes it: WScript.Shell can't do names outside the PC's code page. Returns whether it did.
+        try {
+            $made = Start-Process -FilePath $Program -ArgumentList '--make-shortcut', "`"$Folder`"" -Wait -PassThru -ErrorAction Stop
+        } catch {
+            Write-Host $_
+            return $false
+        }
+        return $made.ExitCode -eq 0
+    }
+
+    # 1. The wheel: the one named; else this release's own, beside this script or from the web; else (a script
+    # without a version, as in the source folder) the newest one beside it or in ..\dist.
+    if (-not $Uninstall) {
+        if (-not $Wheel -and $Version -match '^\d') {
+            $Name = "winfo-$Version-py3-none-any.whl"
+            if ($File -and (Test-Path -LiteralPath (Join-Path (Split-Path $File) $Name))) {
+                $Wheel = Join-Path (Split-Path $File) $Name
+            } else {
+                $Wheel = "$Releases/v$Version/$Name"
+            }
+        }
+        if (-not $Wheel -and $File) {
+            $Here = Split-Path $File
+            $Wheel = Get-ChildItem $Here, (Join-Path $Here '..\dist') -Filter 'winfo-*.whl' -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
+        }
+        if ($Wheel -notmatch '^https?://') {
+            if (-not $Wheel -or -not (Test-Path -LiteralPath $Wheel -PathType Leaf)) {
+                Stop-Install 'No winfo wheel found. Put winfo-*.whl beside this script, or name it with -Wheel.'
+            }
+            $Wheel = (Resolve-Path -LiteralPath $Wheel).ProviderPath
+        }
+    }
+
+    # Uninstalling removes the shortcuts first, which needs neither uv nor the program
     if ($Uninstall) {
-        Write-Host 'The shortcuts are removed, but uv was not found, so the program itself is still installed.'
-    } else {
-        Write-Host 'uv could not be found. If it was just installed, open a new terminal and run this again.'
+        Remove-Item -LiteralPath (Join-Path $Programs 'winfo.lnk'), (Join-Path $Startup 'winfo.lnk') -ErrorAction SilentlyContinue
     }
-    exit 1
-}
-$Tools, $Bin = @(Get-UvFolders)
-if (-not (Test-UvFolder $Tools) -or -not (Test-UvFolder $Bin)) {
-    Write-Host "uv did not give usable folders for its tools: '$Tools' and '$Bin'. Nothing was changed."
-    exit 1
-}
-$Installed = Join-Path $Tools 'winfo'
-$Program = Join-Path $Installed 'Scripts\winfo.exe'
-$Command = Join-Path $Bin 'winfo.exe'
 
-# 3. Before anything is closed: fetch Python and Qt and see that this wheel loads with them. An update that could not
-# be downloaded would otherwise leave no winfo at all.
-if (-not $Uninstall) {
-    Write-Host "Checking $(Split-Path $Wheel -Leaf), and fetching what it needs"
-    # -P: not to load a winfo folder that happens to be where this is run from.
-    Invoke-Uv tool run --isolated --refresh-package winfo --python 3.14 --from $Wheel python -P -c 'import winfo.cli_tools.app, winfo.ui.controller, winfo.ui.settings'
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host 'This winfo could not be fetched or loaded; see the messages above. Nothing was changed.'
-        exit 1
+    # 2. uv, which brings its own Python 3.14 if the PC has none
+    $Uv = @(Find-Uv)
+    if (-not $Uv -and -not $Uninstall) {
+        Write-Host 'uv was not found; installing it from https://astral.sh/uv'
+        # In a process of its own: Astral's script ends with "exit" when it fails, which would close this window.
+        powershell -NoProfile -ExecutionPolicy Bypass -Command 'irm https://astral.sh/uv/install.ps1 -ErrorAction Stop | iex'
+        $env:Path = "$env:USERPROFILE\.local\bin;$env:Path"
+        $Uv = @(Find-Uv)
     }
-}
-
-# 4. A running winfo keeps its files locked
-$WasRunning = [bool](Get-WinfoProcess)
-Close-Winfo
-if ((Get-WinfoProcess) -or (Get-UnknownWinfo)) {
-    Write-Host 'winfo is still running (as administrator?). Quit it from its tray icon, then run this again.'
-    exit 1
-}
-
-if ($Uninstall) {
-    Invoke-Uv tool uninstall winfo
-    if ($LASTEXITCODE -ne 0) { exit 1 }
-    Write-Host "winfo is removed. Your settings are still in $env:LOCALAPPDATA\winfo"
-    exit 0
-}
-
-# 5. Install or update
-Write-Host "Installing $(Split-Path $Wheel -Leaf)"
-Invoke-Uv tool install --force --reinstall-package winfo --python 3.14 $Wheel
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Program)) {
-    Write-Host 'Installing failed; see the messages above.'
-    if ($WasRunning -and (Test-Path -LiteralPath $Program)) {
-        Write-Host 'Starting the winfo that was there'
-        Start-Process $Program
+    if (-not $Uv) {
+        if ($Uninstall) {
+            Stop-Install 'The shortcuts are removed, but uv was not found, so the program itself is still installed.'
+        }
+        Stop-Install 'uv could not be found. If it was just installed, open a new terminal and run this again.'
     }
-    exit 1
-}
+    $Tools, $Bin = @(Get-UvFolders)
+    if (-not (Test-UvFolder $Tools) -or -not (Test-UvFolder $Bin)) {
+        Stop-Install "uv did not give usable folders for its tools: '$Tools' and '$Bin'. Nothing was changed."
+    }
+    $Installed = Join-Path $Tools 'winfo'
+    $Program = Join-Path $Installed 'Scripts\winfo.exe'
+    $Command = Join-Path $Bin 'winfo.exe'
+    $StatusLine = Join-Path $Bin 'winfo-statusline.exe'
 
-# 6. Shortcuts: always in the Start menu, at login only if asked for
-$Missing = @()
-if (-not (New-WinfoShortcut $Programs)) { $Missing += 'in the Start menu' }
-if ($StartAtLogin -and -not (New-WinfoShortcut $Startup)) { $Missing += 'for starting at login' }
+    # 3. Before anything is closed: fetch Python and Qt and see that this wheel loads with them. An update that could not
+    # be downloaded would otherwise leave no winfo at all.
+    if (-not $Uninstall) {
+        Write-Host "Checking $([IO.Path]::GetFileName($Wheel)), and fetching what it needs"
+        # -P: not to load a winfo folder that happens to be where this is run from.
+        Invoke-Uv tool run --isolated --refresh-package winfo --python 3.14 --from $Wheel python -P -c 'import winfo.cli_tools.app, winfo.ui.controller, winfo.ui.settings'
+        if ($LASTEXITCODE -ne 0) {
+            Stop-Install 'This winfo could not be fetched or loaded; see the messages above. Nothing was changed.'
+        }
+    }
 
-# 7. Start it
-if (-not $NoStart) { Start-Process $Program }
-if ($Missing) {
-    Write-Host "winfo is installed, but no shortcut could be made $($Missing -join ' or '). See $env:LOCALAPPDATA\winfo\winfo.log"
-    exit 1
-}
-Write-Host 'Done. winfo is in the Start menu, and while it runs in the tray.'
-if (-not $StartAtLogin) { Write-Host 'To start it when you sign in, turn on "Start at login" in its tray menu.' }
+    # 4. A running winfo keeps its files locked, and so does its status line in Claude Code
+    try {
+        Suspend-StatusLine
+        if (Get-StatusLineProcess) {
+            Stop-Install 'winfo-statusline is still running (as administrator?). Close Claude Code, then run this again. Nothing was changed.'
+        }
+        $WasRunning = [bool](Get-WinfoProcess)
+        Close-Winfo
+        if ((Get-WinfoProcess) -or (Get-UnknownWinfo)) {
+            Stop-Install 'winfo is still running (as administrator?). Quit it from its tray icon, then run this again.'
+        }
+
+        if ($Uninstall) {
+            Disconnect-StatusLine
+            Invoke-Uv tool uninstall winfo
+            if ($LASTEXITCODE -ne 0) { Stop-Install 'uv could not remove winfo; see the messages above.' }
+            Remove-Item -LiteralPath "$StatusLine.paused" -ErrorAction SilentlyContinue
+            Write-Host "winfo is removed. Your settings are still in $env:LOCALAPPDATA\winfo"
+            return
+        }
+
+        # 5. Install or update
+        Write-Host "Installing $([IO.Path]::GetFileName($Wheel))"
+        Invoke-Uv tool install --force --reinstall-package winfo --python 3.14 $Wheel
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $Program)) {
+            if ($WasRunning -and (Test-Path -LiteralPath $Program)) {
+                Write-Host 'Starting the winfo that was there'
+                Start-Process $Program
+            }
+            if (Test-Path -LiteralPath $Program) { Stop-Install "Installing failed; see the messages above. To try again, run:`n  $Again" }
+            Stop-Install "Installing failed; see the messages above. winfo is not installed now. Your settings are kept. To install it, run:`n  $Again"
+        }
+    } finally {
+        Resume-StatusLine
+    }
+
+    # 6. Shortcuts: always in the Start menu, at login only if asked for
+    $Missing = @()
+    if (-not (New-WinfoShortcut $Programs)) { $Missing += 'in the Start menu' }
+    if ($StartAtLogin -and -not (New-WinfoShortcut $Startup)) { $Missing += 'for starting at login' }
+
+    # 7. Start it
+    if (-not $NoStart) { Start-Process $Program }
+    if (Test-Path -LiteralPath (Join-Path $Tools 'claude-usage')) {
+        Write-Host 'claude-usage is installed too. winfo now shows the same: turn on the Claude gadgets in its settings.'
+        Write-Host 'Nothing of claude-usage was changed or removed.'
+    }
+    if ($Missing) {
+        Stop-Install "winfo is installed, but no shortcut could be made $($Missing -join ' or '). See $env:LOCALAPPDATA\winfo\winfo.log"
+    }
+    Write-Host 'Done. winfo is in the Start menu, and while it runs in the tray.'
+    if (-not $StartAtLogin) { Write-Host 'To start it when you sign in, turn on "Start at login" in its tray menu.' }
+} @args

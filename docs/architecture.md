@@ -7,17 +7,30 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
 - Python 3.14, uv, Taskfile, hatchling, ruff, pytest and pytest-qt, laid out like `claude-usage`.
 - PySide6-Essentials (Qt Widgets), with all gadgets drawn by `QPainter`. No web engine.
 - Windows APIs through `ctypes`. No other runtime dependency.
-- **No database.** The last five minutes of readings live in memory; settings are a TOML file.
+- **No database** for readings: the last five minutes live in memory. Settings are a TOML file. Only what is read about Claude is
+  in SQLite.
 - Installed with `uv tool install` by `scripts/install.ps1`, so each PC needs only uv. An old uv is left alone and only used
-  to run a newer one. The script closes a running winfo with `winfo --quit`, which goes through the pipe of the
+  to run a newer one. One script serves three ways: `irm ... | iex`, a script block (for options) and a file beside a wheel.
+  The release workflow stamps its version into it, so a release's script installs that release's wheel, taking it from
+  beside the script or giving uv its address. It runs inside `& { }` and ends with `exit` only when it runs from a file,
+  so it never closes the PowerShell it was piped into. Astral's uv installer runs in a process of its own for that reason.
+- The script closes a running winfo with `winfo --quit`, which goes through the pipe of the
   single-instance check, so that settings are saved and reserved space is given back.
   - Before that it loads the wheel in a throwaway environment (`uv tool run --isolated`), which also downloads Python and
     Qt, so an update that can't be fetched or started changes nothing. It stops if winfo is still running afterwards,
     also one that hides its path (started as administrator). If installing fails, the winfo that was there is started
-    again, as far as it survived.
+    again, as far as it survived; if it did not, the script says that winfo is not installed now, and how to run it again.
+  - Claude Code can start `winfo-statusline` at any moment, and uv removes the old winfo before it meets a file in use, which would
+    leave half of it. So that command has another name while uv works, and one that runs is waited for, then ended.
   - uv prints UTF-8, so its folders are read as that, and refused if they can't be right.
   - Shortcuts are made by the installed winfo (`winfo --make-shortcut <folder>`). `-Uninstall` removes them before it
-    looks for uv.
+    looks for uv, and before removing winfo it runs `winfo-claude-setup --remove`, which takes out only winfo's own line.
+- **One Python:** 3.14 stands in `.python-version`, in both workflows and in `install.ps1`, and a test compares them. Without it
+  uv takes the newest one it finds, such as 3.15 on GitHub's runners.
+- **Versions and releases**, as in `claude-usage`: bump-my-version writes `.bumpversion.toml`, `winfo/version.py` and
+  `hatch_dynamic_version.py`, which gives hatchling the version. `release.yml` runs on main by hand, refuses a version that
+  is not `X.Y.Z`, and attaches the wheel and the stamped `install.ps1`. Only the
+  steps that make the release and push the next version get the write token. `release_notes.py` keeps `RELEASE_NOTES.md` in step.
 - Start at login is a shortcut in the Startup folder (`autostart.py`), off by default. Shortcuts are written through the
   shell's `IShellLinkW` with `ctypes`: `WScript.Shell` can't handle names outside the PC's code page.
 
@@ -34,16 +47,24 @@ winfo/
   sensors/
     pdh.py          ctypes wrapper for Windows performance counters
     topology.py     cores and their types, drives, adapters, memory
+    processes.py    all processes: number, start, processor time, memory, name
+    system.py       number of processes, committed memory, time since Windows started
     source.py       everything the sampler asks Windows for, behind one interface tests can replace
     sampler.py      one sample per tick -> Reading
-  placement.py      pure geometry: edges, snapping, scaling, fallback display
+  groups.py         make, fill, name, delete and arrange groups
+  placement.py      pure geometry: edges, snapping, scaling, several groups at an edge, fallback display
   history.py        five minutes of every graph, in compact arrays
+  processes.py      processes added up by program, the top list in a steady order, pinned ones
   month.py          calendar arithmetic
   calendars.py      where a clicked day opens, and which Outlook this PC has
   events.py         events by day, and the interface of whatever they come from
   outlook.py        classic Outlook: read events, show a day
   google.py         Google Calendar: sign in, keep the sign-in, read events
+  calendar_link.py  a published calendar: its link, requests, and the source of its events
+  ics.py            reads the iCalendar format: time zones, recurring events
+  vault.py          files that only this Windows user can read
   view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
+  claude/           limits, logs, prices, database, status line and what is said about them; ported from claude-usage
   win32/
     glass.py        blurred panes behind a window
     messages.py     lock, sleep, display, taskbar and settings messages; whether anybody can see the desktop
@@ -58,21 +79,29 @@ winfo/
     shadow.py       soft shadow of toolbar and flyout
     painting.py     a painter that always ends and logs what went wrong
     strip.py        the window: layout, drag
-    controller.py   strip, toolbar and flyout together: hover, layer, links
+    places.py       puts all strips in their places together, and reserves space for them
+    controller.py   strip, toolbar and flyout of one group: hover, design, layer, links
     displays.py     Qt's screens as placement displays
     guide.py        where a dragged strip will land
     graphs.py  tables.py  months.py  what the flyout shows: graphs, words, three months with events
-    toolbar.py  flyout.py  settings.py  frosted.py  google_card.py  tray.py  theme.py
+    settings.py     the settings window; groups_page.py, group_map.py, performance_page.py, claude_page.py and form.py are parts
+                    of it, frosted.py is its glass and controls
+    program_lists.py  the list of processes at the foot of the CPU and memory pop-ups
+    claude_tables.py  the pop-ups about Claude
+    toolbar.py  flyout.py  google_card.py  link_card.py  tray.py  theme.py
     setup_steps.py  `google-calendar-setup.md`, which is in the package, as a page for the browser
     designs/
       base.py       Design interface, shapes and their painting
       compact_month.py  the calendar of Dials and Panels, used in the strip itself
-      sliver.py  dials.py  panels.py
+      sliver.py  dials.py  panels.py  wide.py
+      process_list.py  rows of programs, for Wide and the pop-ups
+      claude.py     Claude's gadgets for every design, with claude_<design>.py and claude_parts.py
   service.py        timer that connects sampler to UI; events; settings that follow edits of the file
-  cli_tools/        launcher, app, and the helper that talks to Outlook
+  claude_service.py keeps Claude's numbers current on worker threads
+  cli_tools/        launcher, app, the helper that talks to Outlook, and `winfo-statusline` and `winfo-claude-setup`
 ```
 
-Everything outside `ui/`, `service.py` and `cli_tools/` is Qt-free, so it can be tested without a window.
+Everything outside `ui/`, `service.py`, `claude_service.py` and `cli_tools/` is Qt-free, so it can be tested without a window.
 
 ## Data flow
 
@@ -113,6 +142,13 @@ any Windows language.
 | Drive space | `GetDiskFreeSpaceExW`, every 30 s; removable drives every 5 s |
 | Network | `\Network Interface(*)\Bytes Received/sec` and `Sent`, for the adapters `GetIfTable2` calls physical and connected (listed again every 5 s) |
 | Memory | `GlobalMemoryStatusEx` |
+| Clock speed | `\Processor Information(_Total)\Actual Frequency` |
+| Memory that is free and empty | `\Memory\Free & Zero Page List Bytes`; "cached" is what is neither in use nor empty |
+| Drive busy | `\LogicalDisk(*)\% Idle Time` |
+| GPU engines | the same counter as GPU usage, busiest engine of each kind |
+| Kind, link speed and totals of adapters | `GetIfTable2`. Its rows also hold the adapter's description, which is only used to match counters |
+| Number of processes, commit, time since start | `K32GetPerformanceInfo`, `GetTickCount64` |
+| Processes | `NtQuerySystemInformation`, one call for all |
 | Core types | `GetLogicalProcessorInformationEx`, efficiency class per core |
 
 Checked on the current PC without admin rights: every row above, including the core types (8 performance cores with two
@@ -134,8 +170,9 @@ threads, 16 efficiency cores with one).
 - **Integrated graphics (decided 2026-12-24):** a GPU with less than 1 GiB of its own memory works mostly in main memory.
   For those, used and total are dedicated plus shared. Other GPUs show only their own memory. When loads are equal, the
   GPU with its own memory is shown.
-- **Clock corrections:** processor counters are stamped with the time of day. If that differs by more than 20% from the time
-  that really passed, CPU load is unknown for that sample.
+- **Clock corrections:** processor counters are stamped with the time of day, somewhere while they are collected, which can take
+  long the first time. If the stamps differ by more than 20% from every time that can really have passed, CPU load is unknown
+  for that sample.
 - **Drives:** fixed and removable drives with readable space. Network and optical drives are left out.
 
 ## Calendar events
@@ -177,9 +214,80 @@ answer from the browser and two addresses to read. `http`, `ssl` and the encrypt
   the answer for a free/busy calendar, so that one is not checked with a real one.
 - Errors carry Google's one-word reason at most. The log has the kind of failure or its number, never an address or an answer.
 
+**The calendar link** (`calendar_link.py`, `ics.py`) takes the column of Outlook, in place of classic Outlook.
+
+- *Addresses.* The two links differ in how they end: `calendar.html` at Microsoft 365 and `index.html` at Outlook.com become
+  `calendar.ics`, and `/calendar/published/`, which the browser shows, becomes `/owa/calendar/`. An unknown link gets no 404
+  from Outlook but a redirect to `errorFE.aspx?httpCode=404` (tried with made-up links on 2026-12-24).
+- *Requests:* HTTPS only, 15 seconds without an answer, 60 in all, after which the connection is cut, also under a server that
+  sends a byte now and then; 20 MB, at most 5 redirects, no cookies. The name is
+  looked up once, every address must be public, and the connection goes to that address; so neither a link nor a redirect
+  leads into the user's own network. Behind a proxy the proxy looks the name up, so only addresses written as numbers are
+  checked. **Known limit:** a name that leads into the private network is then not refused. That matters little, as the proxy decides
+  what it lets through, and what comes back is shown only if it is a calendar.
+- *Pace:* the source keeps the whole calendar in memory, so other months need no request and also show offline. It asks
+  again after 15 minutes, with `If-None-Match` and `If-Modified-Since`; after a failure after one minute, or as long as
+  `Retry-After` says. `Events.as_of` tells the feed how old its answer is.
+- *Own reader rather than a package.* `recurring-ical-events` is under the LGPL; `icalendar` (BSD) took 3.5 s and 48 MB for
+  5000 events, `ics.py` 0.15 s. `python-dateutil` (BSD) goes through a series from its first day, and on to the year 9999
+  for a rule that nothing fits. It is used in the tests instead: 3000 random rules gave the same dates.
+- *Time zones:* as the file defines them, else by the Windows name, else by the IANA name, which Windows' own ICU
+  translates. An unknown one counts as this PC's. A series keeps its time of day in its own zone.
+- *Budget:* what repeats is worked out in steps, at most 200,000 for a calendar and 40,000 for one event, which took 0.6 s at most
+  in tests. Events that need little come first; what is left out is counted and logged. The last answer is kept
+  until the calendar, the days or the PC's time zone change. 5000 single events of a year take 0.02 s, 5000 weekly
+  series 1.3 s (before 0.6 s and 8.7 s).
+- *Not read:* rules by hour, minute, second or week number, which Outlook does not make. Such an event is skipped and
+  counted in the log.
+
 **The new Outlook** (`olk.exe`) offers other programs no automation, and Microsoft documents no link to a day in it or in
 Outlook on the web. Days open at `https://outlook.office.com/calendar/view/day/2026/12/24`, the address the web app itself
 shows. As the app for mail links the new Outlook is an `AppX...` name; its application id tells which app that is.
+
+## Processes
+
+`ProcessWatch` reads all processes in one call, at most every 2 seconds, and only while a `StripController` says that a list can
+be seen (`processes_wanted`). A process is known by number and start time, so a number that is used again is another process.
+One that started since the last reading counts with all its time; one that ended counts no more. A gap of more than 5 seconds
+starts over. Loads are smoothed, and two programs change places only when they differ clearly (`steady`). Names come with the
+data, need no further call, and characters that can't be shown are replaced.
+
+Cost on the current PC with 412 processes: 8.7 ms each time on the UI thread, so 0.43% of one core or 0.013% of the PC. The whole
+of winfo, 45 s each: Wide 0.027% of the PC and 87 MB, Sliver 0.014% and 82 MB, Sliver with the CPU pop-up and its list 0.042% and
+90 MB.
+
+The next events in Wide come from `CalendarService.follow`. It reads the months the pop-up opens with, so both use one answer.
+While the pop-up is open it decides what is read, and Wide shows what it had.
+
+## Claude
+
+`ClaudeService` runs three kinds of jobs, each on a thread and a connection of its own and never two of a kind at once: look at the
+database (every 30 s), read the logs (60 s), ask the backup source (when due). It runs only while a group with a
+Claude gadget can be seen. Its `ClaudeView` is a field of `View`. Switches change `Config` and the last view at once, without a new look.
+
+- **Database:** `claude.db` beside the settings if it is there already, else `usage.db` in claude-usage's folder, else a new
+  `claude.db`. So history stays when claude-usage comes later; copying it into the other app's file would risk more. winfo never makes that
+  folder. A damaged `claude.db` is renamed to `claude.damaged-<time>.db` and begun anew from the logs. claude-usage's file is never
+  moved or replaced; the Claude page says that it is damaged. Both apps write at once: WAL, a busy timeout of 5 s (0.2 s in the status line), `BEGIN IMMEDIATE`, and messages saved by
+  their ids, so that reading a log twice counts nothing twice. The schema stays at claude-usage's version 3. A file with a higher
+  number is only read, which is checked again under the lock of every write. A winfo started with `WINFO_HOME` ignores the real
+  `usage.db`, unless `CLAUDE_USAGE_HOME` names it.
+- **Logs** are read on from where they ended the last time; from the start if one shrank or was replaced. A last line without its
+  end waits. A line or file that can't be read never stops the others. Days before the oldest log come from `stats-cache.json`, which knows no types and so has no cost.
+- **Which limit counts:** a Claude Code session that is idle can redraw its status line with old numbers. So a status line's number
+  is ignored if its window has ended, or if a later reset or more use in the same window is known. The endpoint's
+  answer always counts. The rule holds for saving and for reading, as claude-usage's status line writes into the same database.
+- **Times** follow the PC's time zone while winfo runs (`localtime.py`); Python would keep the one it started with.
+- **Status line:** `winfo-statusline` prints first and saves then, always ends with 0 and never loads Qt; it takes about 0.1 s.
+- **Setup** changes only `statusLine` in `settings.json`: a copy first (`settings.json.bak-winfo`, never overwritten, and
+  `settings.json.bak-winfo-<time>` for each change), then a new file in place of the old, unless that changed meanwhile. Nothing is
+  written if any other value would not come back exactly as it was, such as a number with too many digits. claude-usage's own status line serves winfo as well and is left alone.
+- **Backup source:** `limits_api.py` alone knows the undocumented `GET /api/oauth/usage` and the sign-in. Redirects don't get the
+  sign-in, and of an error only its kind is logged. An expired sign-in is said, never renewed. A limit of a single model goes when
+  the last good answer no longer has it; the two main limits always stay.
+- **Prices** are a table in `pricing.py`, with the date they were checked.
+- **Cost of running**, with 100,000 made-up messages: 0.024% of the PC and 92 MB, against 0.020% and 83 MB without
+  (`task perf -- --design panels --claude`).
 
 ## Designs
 
@@ -196,8 +304,12 @@ A `Drawing` is a size and boxes, lines, circles, paths and texts with colour nam
 how the strip knows what to repaint: a clock without a second hand once a minute, for example. It also lets tests check
 positions without comparing pixels.
 
-A drawing can also have spots that answer clicks: the calendars of Dials and Panels. The strip then handles the pointer
+A drawing can also have spots that answer clicks: the calendars of Dials, Panels and Wide, and its events and processes. The strip then handles the pointer
 itself. `Browsing` tells the design which month is shown and what is under the pointer.
+
+A drawing can have `zones` too: parts with a pop-up of their own (a day, a column, a limit) or switches. The strip marks the one under
+the pointer and the controller fills the pop-up for it. A drawing with `panes` has glass for each part instead of one: the limits
+in Panels and Dials, which are one gadget however many there are.
 
 Adding a design or gadget means adding one drawing function per design, with no change to the strip.
 
@@ -213,13 +325,13 @@ Needs Windows 11 (build 22000).
 
 | Question | Answer | Evidence |
 |---|---|---|
-| Does blur stop at the panes, leaving gaps clear? | Yes, with smooth edges, circles too | [glass-100.png](images/glass-100.png): blur on the left, none on the right |
+| Does blur stop at the panes, leaving gaps clear? | Yes, with smooth edges, circles too | `scripts/glass_check.py`: photographed with blur on the left, none on the right |
 | Do clicks in the gaps reach what is behind? | Yes | `WindowFromPoint` in gaps and on panes, at 100% and 150% |
-| Does it look right behind the strip, toolbar and flyout? | Yes | [Sliver](images/strip-sliver.png), [Dials](images/strip-dials.png), [Panels](images/strip-panels.png), [light](images/strip-light.png) |
+| Does it look right behind the strip, toolbar and flyout? | Yes | The same photographs, of all designs, dark and light |
 | Does the glass stay directly beneath after a drag and a layer change? | Yes | `GetWindow`, asked after each |
 
 Accent blur (`ACCENT_ENABLE_BLURBEHIND`), which `claude-usage` uses, was tried first and dropped: it ignores the window's
-region and fills the whole rectangle. `uv run python scripts/glass_check.py docs/images` makes the pictures again.
+region and fills the whole rectangle. `uv run python scripts/glass_check.py` takes the photographs again, into `build/glass`.
 
 - **Following the window.** `ui/glass.py` is the only caller. It moves both windows in one step while dragging
   (`DeferWindowPos`, physical pixels), puts the glass back beneath when Windows reports a new stacking order, and redoes the
@@ -235,6 +347,24 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py docs
 - **Shadow.** The toolbar and flyout have the mockup's shadow (`ui/shadow.py`), in a third window beneath the glass that lets
   clicks through. Painted in the content window it would catch them, because its pixels are not fully transparent.
 - **Without blur** (Windows 10, transparency effects off, or a failure) the tint is made stronger, so text stays readable.
+
+## Groups
+
+A group is a `StripConfig`. `App` has one `StripController` for each; they share the sampler, the calendar, the tray and one
+`Places`. After a change `groups.match` finds which controller goes on with which group, so windows are not made anew.
+  The controller of a group that is gone destroys its windows and glass (`discard`).
+
+- **Placing.** Only `Places.refit` moves strips. It gives all of a display to `placement.arrange`, a function of the settings and
+  sizes alone: nothing is remembered, so a neighbour that gave way goes back by itself. Along an edge `spread` finds the places
+  that differ least from the wanted ones (least squares, order kept). `land` tries the plain place and both sides of every
+  neighbour, and takes the one that moves the others least. The outline and the map in settings use the same functions.
+- **First start.** Claude's gadgets have their size only once there is something to show, so the groups are spread after Claude's first
+  view, or after 10 seconds without one.
+- **Reserved space.** `AppBars` has one `AppBar` for each edge of a display. One strip's window holds it for all, and another
+  takes over only when that one is hidden, moved or closed. `reserved-space.txt` lists all these windows, for after a crash.
+- **Full screen** is looked for once per display with groups. A covered strip keeps its place and space.
+- **Settings window.** It holds the settings. Its pages get every change and report theirs, so that they always agree. The tab
+  Claude shows where Claude Code's folder exists.
 
 ## Docking and displays
 
@@ -286,7 +416,12 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py docs
 
 `%LOCALAPPDATA%\winfo\config.toml`, separate on each PC. Tests redirect it with `WINFO_HOME`. Invalid values fall back
 to defaults and are logged. Writes go to a temporary file first, then replace the original. A locked file is retried for
-half a second. The file is watched, so edits by hand apply at once.
+half a second. winfo looks once a second whether the file changed, by the folder's list and
+without opening it, so edits by hand apply at once. Qt's file watcher kept it open, for which Windows refused an editor's
+save now and then (125 of 1500 tries; without it 1, from some other program).
+
+A file with one group and nothing that only 1.0 writes is from 0.1.0, or written by hand for it. There, usual gadgets it does not
+mention are added at the end, as 0.1.0 did. In every other file a gadget that is not mentioned is off.
 
 `ui/settings.py` is a window with a `Config` of its own that it shows and sends on after every change. `ui/frosted.py` has its
 glass and controls: a `GlassWindow` that is an ordinary window to Windows, styled by a style sheet, with the parts painted that
@@ -297,7 +432,7 @@ applies it at once and saves it 0.4 s after the last one, because the transparen
 
 No setting the user wrote is lost on a save. The file is read again first, and once more just before it is replaced:
 settings edited by hand since then are kept, unless the app changes the same one. If any setting in the file was not used as
-written (locked at startup, a typo, an unknown, rejected or out-of-range value, the same setting changed twice), the file is
+written (locked at startup, a typo, a gadget in two groups, an unknown, rejected or out-of-range value, the same setting changed twice), the file is
 first copied to `config.kept-<time>.toml`. Comments are not kept and do not cause a copy; the first lines of the file say so.
 A file that can't be read is never replaced. While it can't be, it is tried again every 5 seconds. A change that could not be
 saved is kept in memory, joined with later edits by hand, and saved with the next change or at the end.
@@ -307,11 +442,16 @@ saved is kept in memory, joined with later edits by hand, and saved with the nex
 - Unit: placement, config, calendar maths, sampler with recorded counter data from different PC shapes (4 threads, hybrid,
   128 threads, no GPU, two GPUs).
 - Drawing: each design's shapes on each PC shape, and every combination painted offscreen.
-- Look: `scripts/compare_mockup.py` draws app and mockup from the same readings and shows the
-  difference (needs Chrome): [Sliver](images/sliver-mockup-app-difference.png), [Panels](images/panels-mockup-app-difference.png)
-  and [Dials](images/dials-mockup-app-difference.png), mockup left, app right of it. The pop-ups too:
-  [CPU](images/popup-cpu.png), [network](images/popup-network.png), [calendar](images/popup-calendar.png), with made-up events. The settings window was compared by eye:
-  [dark](images/settings-dark.png), [light](images/settings-light.png), [connecting Google](images/settings-google.png).
+- Look: `scripts/compare_mockup.py` draws app and mockup from the same readings into `build/compare`, with the difference
+  (needs Chrome). Wide is compared with `mockups/groups.html`.
+- Pictures: `scripts/render.py` (`task pictures`) draws those of the README and the docs from made-up data, on a plain
+  background, without showing a window: [groups](images/groups.png), [Sliver](images/strip-sliver.png),
+  [Dials](images/strip-dials.png), [Panels](images/strip-panels.png), [Wide](images/strip-wide.png), [light](images/strip-light.png),
+  [Claude](images/claude.png); the pop-ups of [CPU](images/popup-cpu.png), [network](images/popup-network.png),
+  [calendar](images/popup-calendar.png) and [Claude](images/popup-claude.png); the settings [Groups](images/settings-groups.png)
+  ([light](images/settings-light.png)), [Performance](images/settings-performance.png), [Calendar](images/settings-calendar.png),
+  [Claude](images/settings-claude.png) and [General](images/settings-general.png). A test keeps the folder and
+  the links in step with the script.
 - By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. The checklist
   is [manual-tests.md](manual-tests.md).
 - Performance: `task perf` starts a winfo with scratch settings, measures it for a minute (`-- --seconds 300` for longer)

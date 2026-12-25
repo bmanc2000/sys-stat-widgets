@@ -4,13 +4,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 import shiboken6
-from PySide6.QtCore import QPoint, QPointF, QRect, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget
 
 from winfo.config import Theme
 from winfo.ui import frosted
-from winfo.ui.frosted import Button, CheckBox, CheckList, Choices, ComboBox, FrostedWindow, Slider
+from winfo.ui.frosted import Button, CheckBox, CheckList, Choices, ComboBox, FrostedWindow, Page, Slider
 from winfo.win32 import glass as native
 from winfo.win32 import zorder
 from winfo.win32.messages import Event
@@ -28,10 +29,19 @@ def contrast(monkeypatch):
     return on
 
 
+def make_window():
+    w = FrostedWindow("Test", 860, 600)
+    w.page = Page()
+    line = QVBoxLayout(w.content)
+    line.setContentsMargins(0, 0, 0, 0)
+    line.addWidget(w.page)
+    return w
+
+
 @pytest.fixture
 def window(qtbot, contrast):
-    w = FrostedWindow("Test", 430)
-    column = QVBoxLayout(w.page)
+    w = make_window()
+    column = QVBoxLayout(w.page.body)
     w.choices, w.check, w.box = Choices({1: "One", 2: "Two"}), CheckBox("Check"), ComboBox()
     w.box.addItems(["a", "b"])
     for each in (w.choices, w.check, w.box, Slider(), Button("Button"), CheckList()):
@@ -78,18 +88,18 @@ def test_it_scrolls_on_a_low_display_and_stays_on_it(window, monkeypatch):
         def availableGeometry(self):
             return self.rect
 
-    window.page.layout().addSpacing(900)
+    window.page.body.layout().addSpacing(900)
     monkeypatch.setattr(window, "screen", lambda: Screen(0, 0, 800, 600))
     window.show()
-    assert window.height() == 540
-    assert window.area.verticalScrollBar().maximum() > 0
+    assert (window.width(), window.height()) == (740, 540)
+    assert window.page.verticalScrollBar().maximum() > 0
     window.move(5000, 5000)  # as when its display is gone
     window.fit()
     assert 0 < window.x() < 800
     assert 0 < window.y() < 600
     monkeypatch.setattr(window, "screen", lambda: Screen(0, 0, 3000, 3000))
     window.fit()
-    assert 900 < window.height() < 1500
+    assert (window.width(), window.height()) == (860, 600)  # as large as it was made
 
 
 def test_focus_shows_for_the_keyboard_only(window, qtbot):
@@ -154,10 +164,10 @@ def test_another_contrast_theme(window, contrast, qtbot, monkeypatch):
 
 @pytest.mark.parametrize("text", ["R&D", "&File", "A && B", "Last &"])
 def test_names_are_shown_as_they_are(qtbot, text, monkeypatch):
-    w = FrostedWindow("Test", 430)
+    w = make_window()
     qtbot.addWidget(w)
     box = CheckBox(text)
-    QVBoxLayout(w.page).addWidget(box)
+    QVBoxLayout(w.page.body).addWidget(box)
     assert box.shortcut().isEmpty()
     assert box.accessibleName() == text
     written = []
@@ -198,6 +208,8 @@ def test_text_can_be_read_over_anything(theme, below):
         "hovered": ratio(over(look.ink, over(look.track, glass)), over(look.track, glass)),
         "chosen": ratio(over(look.on_chosen, glass), over(look.chosen, glass)),
         "mark": ratio(over(look.mark, glass), glass),
+        "late": ratio(over(look.late, glass), glass),
+        "typed": ratio(over(look.ink, over(look.track, glass)), over(look.track, glass)),
     }
     print(theme, below, {k: round(v, 1) for k, v in found.items()})  # shown by pytest -s
     assert min(found.values()) >= 4.5
@@ -229,3 +241,31 @@ def test_everything_is_painted_in_both_themes(window, theme, caplog):
     assert isinstance(window, QWidget)
     assert not window.grab().isNull()
     assert not caplog.records
+
+
+@pytest.mark.parametrize("border", range(8))
+def test_window_is_resized_at_its_edges_and_corners(window, border):
+    window.show()
+    window.setGeometry(100, 50, 800, 500)
+    grip = window.borders[border]
+    assert window.childAt(grip.geometry().center()) is grip
+    outwards = QPoint(-30 if border in {0, 4, 6} else 30, -20 if border in {1, 4, 5} else 20)
+    for by, across, down in ((outwards, 30, 20), (outwards * -100, None, None)):
+        window.setGeometry(100, 50, 800, 500)
+        start = QPointF(grip.rect().center())
+        QApplication.sendEvent(grip, mouse(grip, QEvent.Type.MouseButtonPress, start))
+        QApplication.sendEvent(grip, mouse(grip, QEvent.Type.MouseMove, start + QPointF(by)))
+        QApplication.sendEvent(grip, mouse(grip, QEvent.Type.MouseButtonRelease, start))
+        g, least = window.geometry(), window.minimumSize()
+        width = 800 + across if across else least.width()
+        height = 500 + down if down else least.height()
+        assert g.width() == (width if border not in {1, 3} else 800)
+        assert g.height() == (height if border not in {0, 2} else 500)
+        assert g.right() == 899 or border not in {0, 4, 6}
+        assert g.bottom() == 549 or border not in {1, 4, 5}
+
+
+def mouse(widget, kind, at):
+    left = Qt.MouseButton.LeftButton
+    held = Qt.MouseButton.NoButton if kind is QEvent.Type.MouseButtonRelease else left
+    return QMouseEvent(kind, at, widget.mapToGlobal(at), left, held, Qt.KeyboardModifier.NoModifier)

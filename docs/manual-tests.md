@@ -26,6 +26,17 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 - [ ] Between displays with different scaling, the strip stays under the pointer and has the right size when dropped.
 - [ ] Unplugging its display moves it to the main one; plugging it in again brings it back.
 
+## Groups
+
+- [ ] Without a settings file, Performance and Time (and Claude, where it is used) appear below each other, or on both sides.
+- [ ] Dragged beside, onto and between others, a group lands where the outline is. Another design or one more gadget
+      pushes the neighbours; undone, they go back. The same with an upright and a flat group in one corner.
+- [ ] *Reserve space* for two groups at one edge: a maximized window stops beside the thicker one, and stays there while either is
+      hidden, moved away or deleted. After ending winfo in Task Manager and starting it again no empty band is left.
+- [ ] The design button, clicked quickly many times at each edge and corner: the button stays under the pointer, only that group
+      changes, and a maximized window moves once, after the last click. Right-click and Shift+click go back.
+- [ ] Full screen on one display hides only the groups there. The tray's *Groups* menu hides and shows each.
+
 ## Hover
 
 - [ ] The toolbar appears beside the strip, and nothing in the strip moves.
@@ -37,7 +48,8 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 ## Settings
 
 - [ ] Every setting applies at once, and is still there after a restart. Dragging the transparency slider is smooth.
-- [ ] Dragging a gadget in the list changes the order in the strip.
+- [ ] Dragging a gadget in the list changes the order in the strip. Dragging a group in the map moves it on the desktop.
+- [ ] The window can be resized at every edge and corner, also on a display with other scaling.
 - [ ] An edit in `config.toml` shows in the open window on saving.
 - [ ] The window looks right with Windows in dark and in light mode, and at 150% scaling. The lists that drop down match it.
 - [ ] It is in the taskbar and in Alt+Tab. Its glass follows when it is dragged, also to a display with other scaling, and is gone
@@ -55,11 +67,28 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 - [ ] *Open dates in*, each choice: a clicked day opens there, at that day. Outlook, closed before, starts and comes to the front.
 - [ ] Pointing at a day lists its events. Checked against Outlook: a recurring one, one that lasts all day, one past midnight, a
       private one (shows "Private"), a canceled one (is not there).
+- [ ] With a link to a published calendar (HTML, then ICS): the card shows its name, and the days match Outlook: a recurring event, one
+      date of it moved and one deleted, one that lasts all day, one from another time zone, a private one.
+- [ ] After *Unpublish* in Outlook the pop-up says "Link no longer works" within 15 minutes, and settings say why.
 - [ ] With Outlook closed the pop-up says so, and winfo does not start it. With a question open in Outlook, winfo goes on working.
 - [ ] Left on overnight, and after sleep, today is marked correctly.
 
 Links to a day in Outlook on the web are not documented by Microsoft, so they can stop working. They then open the calendar at
 today. The new Outlook has no way to be shown a day at all; winfo opens the web instead.
+
+## Claude
+
+Where Claude Code is used. Compare with claude-usage if that is installed.
+
+- [ ] The limits match `/usage` in Claude Code, and today's tokens and cost those of claude-usage.
+- [ ] *Connect* on the Claude page: Claude Code shows winfo's line, and the pop-up of a limit says "status line". *Disconnect* takes it
+      out, and nothing else in `settings.json` has changed.
+- [ ] With the status line disconnected, limits come from Anthropic; with *Ask Anthropic when that is old* off, they get dim.
+- [ ] The switches in Wide change chart and settings, the toolbar's *read now* renews the numbers, and pointing at a day shows it.
+
+## Processes
+
+- [ ] In Wide and in the CPU pop-up the list matches Task Manager roughly. A click pins and unpins, in every group and in settings.
 
 ## Google Calendar
 
@@ -76,7 +105,7 @@ Needs a real account, so only the user can do this. Follow
 - [ ] After a restart of winfo it is still connected. After 8 days too, if the app is published.
 - [ ] *Disconnect* removes the events, and winfo is gone from myaccount.google.com/connections.
 
-## On a work PC
+## On a PC managed by a company
 
 With Office 365, before relying on it:
 
@@ -117,8 +146,11 @@ With Office 365, before relying on it:
 
 - [ ] `install.ps1` on a PC without uv and Python installs and starts winfo; the Start menu entry has its icon.
 - [ ] Run again while winfo runs, it updates it and starts it again, with the same settings.
+- [ ] The same, and `-Uninstall`, while Claude Code works and shows winfo's status line, which is there again after the update.
 - [ ] *Start at login* in the tray menu works after signing out and in; turned off, winfo no longer starts.
 - [ ] `-Uninstall` removes winfo and both shortcuts, and keeps the settings.
+- [ ] Once a release is out and the repository is public: the `irm ... | iex` line of the README installs it, and the
+      script block form takes `-StartAtLogin`.
 
 ## Several displays
 

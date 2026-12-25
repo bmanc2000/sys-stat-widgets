@@ -9,7 +9,7 @@ from PySide6.QtGui import QImage, QMouseEvent, QWheelEvent
 from PySide6.QtWidgets import QApplication
 
 from tests import fake_pcs
-from tests.test_sliver import NOW, make_view
+from tests.test_sliver import GADGETS, NOW, make_view
 from winfo.calendars import MailApp, Outlooks
 from winfo.config import Align, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.month import Month
@@ -63,6 +63,11 @@ class Desk:
         """From a point in the strip to a point on the desktop, as the mouse would."""
         self.strip.press(QPointF(self.strip.pos() + start))
         self.strip.drag(QPointF(end))
+
+
+def room_for(design):
+    """Gadgets to hide so that the strip does not fill its edge: Wide is long."""
+    return tuple(GadgetId)[2:] if design is Design.WIDE else ()
 
 
 @pytest.fixture
@@ -246,7 +251,7 @@ def test_gadget_that_disappears_during_a_drag_is_painted_until_the_drop(desk, ca
     for config in ({}, {"design": Design.PANELS}, {"hidden": (GadgetId.CPU,)}):
         desk.controller.set_config(StripConfig(**config))
         desk.controller.show_view(make_view(drives=0, now=NOW.replace(minute=30)))
-        assert set(desk.strip._drawings) == set(GadgetId)
+        assert set(desk.strip._drawings) == set(GADGETS)
         picture(desk.strip)
     assert "failed" not in caplog.text
 
@@ -335,7 +340,7 @@ def test_dropping_near_the_middle_goes_exactly_there(desk):
 @pytest.mark.parametrize("edge", [Edge.LEFT, Edge.RIGHT, Edge.TOP, Edge.BOTTOM])
 def test_docked_strip_slides_along_its_edge(desk, edge, design):
     desk.displays = [Display("main", Rect(0, 0, 1600, 1100), Rect(0, 0, 1600, 1060), primary=True), SECOND]
-    desk.start(edge=edge, design=design)
+    desk.start(edge=edge, design=design, hidden=room_for(design))
     before = desk.strip.geometry()
     along = QPoint(0, -90) if desk.strip.vertical else QPoint(-90, 0)
     grab = QPoint(30, 30)
@@ -401,7 +406,7 @@ def test_strip_that_fills_its_edge_keeps_its_place_there(desk, before):
 def test_pop_ups_of_a_strip_anywhere_along_its_edge(desk, edge, along):
     desk.start(edge=edge, align=Align.FREE, along=along)
     desk.controller.show_toolbar()
-    for gadget in GadgetId:
+    for gadget in GADGETS:
         desk.controller.show_flyout(gadget)
         flyout = desk.controller.flyout.geometry()
         assert not flyout.intersects(desk.strip.geometry())
@@ -440,7 +445,7 @@ def test_strip_fits_every_display(desk, design, edge, length, pixels):
     assert g.y() + g.height() <= area.bottom
     assert strip.scale >= 0.75
     if strip.left_out:
-        assert strip.left_out == tuple(GadgetId)[-len(strip.left_out) :]
+        assert strip.left_out == GADGETS[-len(strip.left_out) :]
         assert strip.scale < 1 or len(strip.left_out) > 0
     else:
         assert len(strip.layout_.places) == 7

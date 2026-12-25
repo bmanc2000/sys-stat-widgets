@@ -1,70 +1,33 @@
-"""The settings window, of frosted glass like the strip. Every change applies at once and is saved."""
+"""The settings window: frosted glass, with a page for each part of winfo. Every change applies at once and is saved."""
 
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
+from enum import StrEnum
 from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import QSignalBlocker, Qt, Signal
-from PySide6.QtWidgets import (
-    QAbstractItemView,
-    QButtonGroup,
-    QCheckBox,
-    QComboBox,
-    QGridLayout,
-    QHBoxLayout,
-    QListWidgetItem,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
-from winfo import calendars, placement
-from winfo.calendars import GoogleStatus, Outlooks
-from winfo.config import OPACITY_RANGE, Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
-from winfo.ui.designs import get_design
-from winfo.ui.frosted import (
-    FONT_SIZE,
-    Button,
-    CheckBox,
-    CheckList,
-    Choices,
-    ComboBox,
-    FrostedWindow,
-    Pick,
-    Slider,
-    heading,
-    label,
-    note,
-)
+from winfo import calendars
+from winfo.calendars import LinkState
+from winfo.config import CalendarApp, Config, Theme
+from winfo.ui.claude_page import ClaudePage
+from winfo.ui.form import Facts, columns, heading
+from winfo.ui.frosted import Button, CheckBox, Choices, ComboBox, FrostedWindow, Page, Tabs, note, page_title
 from winfo.ui.google_card import GoogleCard
-from winfo.ui.theme import font_for
-from winfo.ui.toolbar import LAYER_NAMES
-from winfo.view import MAX_DRIVES
+from winfo.ui.groups_page import GADGET_NAMES, GroupsPage
+from winfo.ui.link_card import LinkCard
+from winfo.ui.performance_page import PerformancePage
+from winfo.version import __version__
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable
 
-    from winfo.placement import Display
+    from winfo.config import Edge, StripConfig
 
-GADGET_NAMES = {
-    GadgetId.CLOCK: "Clock",
-    GadgetId.CALENDAR: "Calendar",
-    GadgetId.CPU: "CPU",
-    GadgetId.MEMORY: "Memory",
-    GadgetId.GPU: "GPU",
-    GadgetId.DRIVES: "Drives",
-    GadgetId.NETWORK: "Network",
-}
-_DESIGN_NAMES = {Design.SLIVER: "Sliver", Design.DIALS: "Dials", Design.PANELS: "Panels"}
-_EDGE_NAMES = {
-    Edge.LEFT: "Left",
-    Edge.RIGHT: "Right",
-    Edge.TOP: "Top",
-    Edge.BOTTOM: "Bottom",
-    Edge.FLOAT: "Float free",
-}
-_ALIGN_NAMES = {
-    True: {Align.START: "Top", Align.MIDDLE: "Middle", Align.END: "Bottom"},  # upright
-    False: {Align.START: "Left", Align.MIDDLE: "Middle", Align.END: "Right"},
-}
+__all__ = ["GADGET_NAMES", "Facts", "SettingsWindow", "Tab"]
+
+_SIZE = 860, 600
+_TABS_WIDTH = 150
 _CALENDAR_NAMES = {
     CalendarApp.AUTOMATIC: "Automatic",
     CalendarApp.GOOGLE: "Google Calendar",
@@ -72,431 +35,189 @@ _CALENDAR_NAMES = {
     CalendarApp.OUTLOOK_WEB: "Outlook on the web",
 }
 _THEME_NAMES = {Theme.DARK: "Dark", Theme.LIGHT: "Light"}
-_NOTHING_TO_SHOW = {
-    GadgetId.GPU: "GPU is hidden because Windows reports no graphics card.",
-    GadgetId.DRIVES: "Drives is hidden because there is no drive to show.",
-}
-_WIDTH = 430
-_DRIVES_PER_ROW = 6
 
 
-@dataclass(frozen=True, slots=True)
-class Facts:
-    """What this PC offers to choose from, and how the strip came out."""
-
-    displays: tuple[Display, ...] = ()
-    gpus: tuple[str, ...] = ()
-    adapters: tuple[str, ...] = ()
-    drives: tuple[str, ...] = ()
-    left_out: tuple[GadgetId, ...] = ()  # for lack of room
-    empty: tuple[GadgetId, ...] = ()  # this PC has nothing to show in them
-    blur_missing: bool = False
-    starts_at_login: bool = False
-    outlooks: Outlooks = field(default_factory=Outlooks)
-    events_refused: bool = False
-    google: GoogleStatus = field(default_factory=GoogleStatus)
+class Tab(StrEnum):
+    GROUPS = "Groups"
+    PERFORMANCE = "Performance"
+    CALENDAR = "Calendar"
+    CLAUDE = "Claude"
+    GENERAL = "General"
 
 
 class SettingsWindow(FrostedWindow):
     changed = Signal(object)  # a Config
     file_requested = Signal()
     start_at_login_toggled = Signal(bool)
+    arrange_requested = Signal()  # replace the groups, which the user has confirmed
 
-    def __init__(self, float_place: Callable[[], tuple[str, int, int]]) -> None:
-        """``float_place`` gives the display and position for a strip that is undocked here."""
-        super().__init__("winfo settings", _WIDTH)
-        self._float_place = float_place
+    def __init__(
+        self,
+        float_place: Callable[[int], tuple[str, int, int]],
+        drop: Callable[[int, str, Edge, float], StripConfig] | None = None,
+    ) -> None:
+        """What the two are for: see ``GroupsPage``."""
+        super().__init__("winfo settings", *_SIZE)
         self._config = Config()
         self._facts = Facts()
-        self._drive_boxes: dict[str, QCheckBox] = {}
+        self.groups = GroupsPage(float_place, drop)
+        self.groups.changed.connect(self._apply)
+        self.groups.arrange_requested.connect(self.arrange_requested)
 
-        column = QVBoxLayout(self.page)
-        column.setContentsMargins(20, 8, 20, 14)
-        column.setSpacing(6)
-        for title, section in (
-            ("Design", self._design_section()),
-            ("Dock to", self._place_section()),
-            ("Layer", self._layer_section()),
-            ("Glass", self._glass_section()),
-            ("Gadgets", self._gadget_section()),
-            ("Calendar", self._calendar_section()),
-            ("Readings", self._reading_section()),
-        ):
-            column.addWidget(heading(title))
-            column.addWidget(section)
-            column.addSpacing(8)
-        self.start_at_login = CheckBox("Start winfo at login")
-        self.start_at_login.toggled.connect(self.start_at_login_toggled)
-        column.addWidget(self.start_at_login)
-        column.addSpacing(8)
-        self.file_button = Button("Edit settings file")
-        self.file_button.clicked.connect(self.file_requested)
-        column.addWidget(self.file_button, 0, Qt.AlignmentFlag.AlignLeft)
-        column.addStretch()
-        self._fill()
+        self.performance = PerformancePage()
+        self.performance.changed.connect(self._apply)
+        self.claude = ClaudePage()
+        self.claude.changed.connect(lambda values: self._change(**values))
+        self.pages: dict[Tab, Page] = {
+            Tab.GROUPS: self.groups,
+            Tab.PERFORMANCE: _page(Tab.PERFORMANCE, self.performance),
+            Tab.CALENDAR: self._calendar_page(),
+            Tab.CLAUDE: _page(Tab.CLAUDE, self.claude),
+            Tab.GENERAL: self._general_page(),
+        }
+        self.tabs = Tabs({tab: tab.value for tab in self.pages})
+        self.tabs.setFixedWidth(_TABS_WIDTH)
+        self.stack = QStackedWidget()
+        self.stack.setObjectName("pages")
+        for page in self.pages.values():
+            self.stack.addWidget(page)
+        self.tabs.chosen.connect(lambda tab: self.stack.setCurrentWidget(self.pages[tab]))
+        self.tabs.buttons[Tab.CLAUDE].hide()
+        self.tabs.buttons[Tab.GROUPS].setChecked(True)
+        line = QHBoxLayout(self.content)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(0)
+        line.addWidget(self.tabs)
+        line.addWidget(self.stack, 1)
+        self._show(self._config)
 
     @override
     def showEvent(self, e) -> None:
-        self.designs[self._strip.design].setFocus()
+        self.tabs.buttons[self.tab].setFocus()
         super().showEvent(e)
+
+    @property
+    def tab(self) -> Tab:
+        return next(tab for tab, page in self.pages.items() if page is self.stack.currentWidget())
 
     # --- from the app -------------------------------------------------------------------------
 
     def set_config(self, config: Config) -> None:
         if config != self._config:
-            self._config = config
-            self._fill()
+            self._show(config)
 
     def set_facts(self, facts: Facts) -> None:
         if facts != self._facts:
             self._facts = facts
+            self.groups.set_facts(facts)
+            self.performance.set_choices(facts.gpus, facts.adapters, facts.drives)
             self._fill()
         with QSignalBlocker(self.start_at_login):  # even if nothing changed: turning it on may have failed
             self.start_at_login.setChecked(facts.starts_at_login)
         self.google.set_status(facts.google)
+        self.link.set_status(facts.link)
+        self.claude.set_status(facts.claude)
+        self.tabs.buttons[Tab.CLAUDE].setVisible(facts.uses_claude)
+        if not facts.uses_claude and self.tabs.buttons[Tab.CLAUDE].isChecked():
+            self.show_tab(Tab.GROUPS)
 
-    # --- sections -----------------------------------------------------------------------------
+    def show_tab(self, tab: Tab) -> None:
+        self.tabs.buttons[tab].setChecked(True)
 
-    def _design_section(self) -> QWidget:
-        group = QButtonGroup(self)
-        widest = max(get_design(d).thickness for d in Design)
-        self.designs: dict[Design, Pick] = {}
-        for design in sorted(Design, key=lambda d: get_design(d).thickness):
-            thickness = get_design(design).thickness
-            button = Pick(_DESIGN_NAMES[design], thickness / widest, f"{thickness} px")
-            button.toggled.connect(lambda on, d=design: on and self._change(design=d))
-            group.addButton(button)
-            self.designs[design] = button
-        return _stacked(*self.designs.values(), spacing=0)
+    def show_group(self, group: int) -> None:
+        self.show_tab(Tab.GROUPS)
+        self.groups.choose(group)
 
-    def _place_section(self) -> QWidget:
-        self.display = ComboBox()
-        self.display.setAccessibleName("Display")
-        self.display.activated.connect(lambda _: self._change(display=self.display.currentData()))
-        self.edge = Choices(_EDGE_NAMES)
-        self.edge.chosen.connect(self._choose_edge)
-        self.align = Choices(_ALIGN_NAMES[True])
-        self.align.setAccessibleName("Where along the edge")
-        self.align.chosen.connect(lambda align: self._change(align=align, along=0.5))
-        self.along = Slider()
-        self.along.setAccessibleName("Position along the edge")
-        self.along.setRange(0, 100)
-        self.along.setPageStep(10)
-        self.along.valueChanged.connect(self._slide_along)
-        return _stacked(self.display, self.edge, self.align, _row("Position", self.along))
+    def tell(self, text: str) -> None:
+        """Say something about the groups."""
+        self.show_tab(Tab.GROUPS)
+        self.groups.notice.tell(text)
 
-    def _layer_section(self) -> QWidget:
-        self.layer = Choices({Layer.TOP: "On top", Layer.BEHIND: "Behind windows", Layer.RESERVE: "Reserve space"})
-        for layer, button in self.layer.buttons.items():
-            button.setToolTip(LAYER_NAMES[layer])
-        self.layer.chosen.connect(lambda layer: self._change(layer=layer))
-        self.layer_note = note("Maximized windows stop beside the strip.")
-        return _stacked(self.layer, self.layer_note)
+    # --- pages --------------------------------------------------------------------------------
 
-    def _glass_section(self) -> QWidget:
-        self.tone = Choices(_THEME_NAMES)
-        self.tone.chosen.connect(lambda theme: self._change(theme=theme))
-        self.transparency = Slider()
-        self.transparency.setAccessibleName("Transparency")
-        self.transparency.setRange(*(round(100 - 100 * v) for v in reversed(OPACITY_RANGE)))
-        self.transparency.setPageStep(5)
-        self.transparency.valueChanged.connect(lambda v: self._change(opacity=round(1 - v / 100, 2)))
-        self.blur = CheckBox("Blur")
-        self.blur.toggled.connect(lambda on: self._change(blur=on))
-        self.blur_note = note(
-            "Windows does not show blur now. It needs Windows 11, with transparency effects turned on in "
-            "Settings, Personalization, Colors."
-        )
-        return _stacked(self.tone, _row("Transparency", self.transparency, self.blur), self.blur_note)
-
-    def _gadget_section(self) -> QWidget:
-        self.gadgets = CheckList()
-        self.gadgets.setAccessibleName("Gadgets")
-        self.gadgets.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
-        self.gadgets.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        for gadget in GadgetId:
-            item = QListWidgetItem(GADGET_NAMES[gadget])
-            item.setData(Qt.ItemDataRole.UserRole, gadget)
-            item.setFlags(
-                Qt.ItemFlag.ItemIsEnabled
-                | Qt.ItemFlag.ItemIsSelectable
-                | Qt.ItemFlag.ItemIsUserCheckable
-                | Qt.ItemFlag.ItemIsDragEnabled
-            )
-            item.setCheckState(Qt.CheckState.Checked)
-            self.gadgets.addItem(item)
-        height = self.gadgets.sizeHintForRow(0) * self.gadgets.count() + 2 * self.gadgets.frameWidth()
-        self.gadgets.setFixedHeight(height + 4)
-        self.gadgets.itemChanged.connect(self._gadgets_changed)
-        self.gadgets.model().rowsMoved.connect(self._gadgets_changed)
-        self.gadgets.currentRowChanged.connect(self._sync_move_buttons)
-        self.up, self.down = Button("Move up"), Button("Move down")
-        self.up.clicked.connect(lambda: self._move_gadget(-1))
-        self.down.clicked.connect(lambda: self._move_gadget(1))
-        self.second_hand = CheckBox("Second hand on clock")
-        self.second_hand.toggled.connect(lambda on: self._change(second_hand=on))
-        row = QWidget()
-        line = QHBoxLayout(row)
-        line.setContentsMargins(0, 0, 0, 0)
-        line.addWidget(self.up)
-        line.addWidget(self.down)
-        line.addStretch()
-        line.addWidget(self.second_hand)
-        self.gadget_note = note("")
-        return _stacked(self.gadgets, row, self.gadget_note)
-
-    def _calendar_section(self) -> QWidget:
+    def _calendar_page(self) -> Page:
         self.calendar = ComboBox()
         self.calendar.setAccessibleName("Open dates in")
         for app, name in _CALENDAR_NAMES.items():
             self.calendar.addItem(name, app)
-        self.calendar.activated.connect(
-            lambda _: self._change_config(calendar=CalendarApp(self.calendar.currentData()))
-        )
+        self.calendar.activated.connect(lambda _: self._change(calendar=CalendarApp(self.calendar.currentData())))
         self.events = CheckBox("Show events from Outlook")
-        self.events.toggled.connect(lambda on: self._change_config(outlook_events=on))
+        self.events.toggled.connect(lambda on: self._change(outlook_events=on))
         self.calendar_note = note("")
-        self.google = GoogleCard()
-        return _stacked(_row("Open dates in", self.calendar), self.events, self.calendar_note, self.google)
+        self.second_hand = CheckBox("Second hand")
+        self.second_hand.toggled.connect(lambda on: self._change_all(second_hand=on))
+        self.google, self.link = GoogleCard(), LinkCard()
+        left = (heading("Open dates in"), self.calendar, self.events, self.calendar_note)
+        right = (heading("Clock"), self.second_hand)
+        return _page(Tab.CALENDAR, columns(left, right), self.link, self.google)
 
-    def _reading_section(self) -> QWidget:
-        self.gpu, self.network = ComboBox(), ComboBox()
-        for box in (self.gpu, self.network, self.display):  # long names must not make the window wide
-            box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-            box.setMinimumContentsLength(20)
-        self.gpu.activated.connect(lambda _: self._change_config(gpu=self.gpu.currentData()))
-        self.network.activated.connect(lambda _: self._change_config(network=self.network.currentData()))
-        self.usual_drives = CheckBox("The first six, also those added later")
-        self.usual_drives.clicked.connect(self._usual_drives_clicked)
-        boxes = QWidget()
-        self._drive_grid = QGridLayout(boxes)
-        self._drive_grid.setContentsMargins(0, 0, 0, 0)
-        self._drive_grid.setColumnStretch(_DRIVES_PER_ROW, 1)
-        section = QWidget()
-        form = QGridLayout(section)
-        form.setContentsMargins(0, 0, 0, 0)
-        form.setHorizontalSpacing(12)
-        form.setColumnStretch(1, 1)
-        for row, (title, choice) in enumerate(
-            (("GPU", self.gpu), ("Network", self.network), ("Drives", _stacked(self.usual_drives, boxes)))
-        ):
-            name = label(title)
-            name.setFixedHeight(min(choice.sizeHint().height(), 32))
-            form.addWidget(name, row, 0, Qt.AlignmentFlag.AlignTop)
-            form.addWidget(choice, row, 1)
-        return section
+    def _general_page(self) -> Page:
+        self.start_at_login = CheckBox("Start winfo at login")
+        self.start_at_login.toggled.connect(self.start_at_login_toggled)
+        self.tone = Choices(_THEME_NAMES)
+        self.tone.chosen.connect(lambda theme: self._change_all(theme=theme))
+        self.file_button = Button("Edit settings file")
+        self.file_button.clicked.connect(self.file_requested)
+        parts = (self.start_at_login, heading("Theme"), self.tone, heading("Settings file"), self.file_button)
+        parts += (heading("About"), note(f"winfo {__version__}"))
+        page = _page(Tab.GENERAL, *parts)
+        for widget in (self.tone, self.file_button):
+            page.body.layout().setAlignment(widget, Qt.AlignmentFlag.AlignLeft)
+        return page
 
     # --- what the user does -------------------------------------------------------------------
 
     def _change(self, **values: object) -> None:
-        self._change_config(strips=(replace(self._strip, **values), *self._config.strips[1:]))
+        self._apply(replace(self._config, **values))
 
-    def _change_config(self, **values: object) -> None:
-        config = replace(self._config, **values)
+    def _change_all(self, **values: object) -> None:
+        """In every group alike."""
+        self._change(strips=tuple(replace(s, **values) for s in self._config.strips))
+
+    def _apply(self, config: Config) -> None:
+        """A change made here or on one of the pages, which all have the same settings."""
         if config != self._config:
-            self._config = config
-            self._fill()
+            self._show(config)
             self.changed.emit(config)
 
-    @property
-    def _strip(self) -> StripConfig:
-        return self._config.strips[0]
-
-    def _choose_edge(self, edge: Edge) -> None:
-        if edge is Edge.FLOAT and self._strip.edge is not Edge.FLOAT:
-            display, x, y = self._float_place()
-            self._change(edge=edge, display=display, x=x, y=y)
-        else:
-            self._change(edge=edge)
-
-    def _slide_along(self, percent: int) -> None:
-        align = {0: Align.START, 50: Align.MIDDLE, 100: Align.END}.get(percent, Align.FREE)
-        self._change(align=align, along=percent / 100 if align is Align.FREE else 0.5)
-
-    def _listed_gadgets(self) -> list[tuple[GadgetId, bool]]:
-        items = (self.gadgets.item(row) for row in range(self.gadgets.count()))
-        return [
-            (GadgetId(item.data(Qt.ItemDataRole.UserRole)), item.checkState() == Qt.CheckState.Checked)
-            for item in items
-        ]
-
-    def _gadgets_changed(self, *_: object) -> None:
-        listed = self._listed_gadgets()
-        self._change(order=tuple(g for g, _ in listed), hidden=tuple(g for g, on in listed if not on))
-
-    def _move_gadget(self, by: int) -> None:
-        row = self.gadgets.currentRow()
-        if row < 0 or not 0 <= row + by < self.gadgets.count():
-            return
-        with QSignalBlocker(self.gadgets):
-            self.gadgets.insertItem(row + by, self.gadgets.takeItem(row))
-            self.gadgets.setCurrentRow(row + by)
-        self._gadgets_changed()
-        self._sync_move_buttons()
-
-    def _sync_move_buttons(self, *_: object) -> None:
-        row = self.gadgets.currentRow()
-        self.up.setEnabled(row > 0)
-        self.down.setEnabled(0 <= row < self.gadgets.count() - 1)
-
-    def _drive_toggled(self, letter: str, on: bool) -> None:
-        before = self._chosen_drives()
-        chosen = [d for d in before if d != letter]
-        if on:
-            chosen.append(letter)
-            if list(before) == sorted(before):  # otherwise the order was written by hand
-                chosen.sort()
-        self._change_config(drives=tuple(chosen))
-
-    def _usual_drives_clicked(self, on: bool) -> None:
-        self._change_config(drives=() if on else self._chosen_drives())
-        self._fill()  # without any drive to choose nothing has changed
-
-    def _chosen_drives(self) -> tuple[str, ...]:
-        """In the settings there may be more than six: those not connected leave room for others."""
-        return self._config.drives or self._facts.drives[:MAX_DRIVES]
+    def _show(self, config: Config) -> None:
+        self._config = config
+        for page in (self.groups, self.performance, self.claude):
+            page.set_config(config)
+        self._fill()
 
     # --- showing the settings -----------------------------------------------------------------
 
     def _fill(self) -> None:
         """Show the settings as they are, without taking that for a change by the user."""
-        self.set_theme(self._strip.theme)
-        strip, facts = self._strip, self._facts
-        inputs = (
-            *(*self.designs.values(), self.along, self.transparency, self.blur, self.second_hand),
-            *(self.gadgets, self.display, self.gpu, self.network, self.calendar, self.events),
-        )
-        blockers = [QSignalBlocker(widget) for widget in inputs]
-        self.designs[strip.design].setChecked(True)
-        self._fill_displays()
-        self.edge.set_value(strip.edge)
-        self.layer.set_value(strip.effective_layer)
-        docked = strip.edge is not Edge.FLOAT
-        self.align.setEnabled(docked)
-        self.align.rename(_ALIGN_NAMES[placement.is_vertical(strip.edge)])
-        self.align.set_value(strip.align)
-        self.along.setEnabled(docked)
-        named = {Align.START: 0, Align.MIDDLE: 50, Align.END: 100}
-        self.along.setValue(named.get(strip.align, round(100 * strip.along)))
-        self.layer.buttons[Layer.RESERVE].setEnabled(docked)
-        self.layer_note.setText(
-            "Reserve space: maximized windows stop beside the strip."
-            if docked
-            else "Reserve space needs a strip that is docked to an edge."
-        )
-        self.tone.set_value(strip.theme)
-        self.transparency.setValue(round(100 - 100 * strip.opacity))
-        self.blur.setChecked(strip.blur)
-        self.blur_note.setVisible(facts.blur_missing)
-        self._fill_gadgets()
-        self.second_hand.setChecked(strip.second_hand)
-        _fill_names(self.gpu, "The busiest", facts.gpus, self._config.gpu)
-        _fill_names(self.network, "All connected", facts.adapters, self._config.network)
-        self._fill_drives()
+        first = self._config.strips[0]
+        self.set_theme(first.theme)
+        blockers = [QSignalBlocker(w) for w in (self.calendar, self.events, self.second_hand)]
+        self.tone.set_value(first.theme)
+        self.second_hand.setChecked(any(s.second_hand for s in self._config.strips))
         self._fill_calendar()
         del blockers
-
-    def _fill_displays(self) -> None:
-        displays = [
-            (f"{n}: {d.name or d.identity}, {round(d.area.width * d.pixels)} x {round(d.area.height * d.pixels)}", d)
-            for n, d in enumerate(self._facts.displays, 1)
-        ]
-        items = [("Main display", ""), *((text, d.identity) for text, d in displays)]
-        found = placement.match_display(self._facts.displays, self._strip.display)
-        chosen = found.identity if found else self._strip.display
-        _fill_box(self.display, items, chosen, "Another display, not connected now")
-
-    def _fill_gadgets(self) -> None:
-        strip, facts = self._strip, self._facts
-        if self._listed_gadgets() != [(g, g not in strip.hidden) for g in strip.order]:
-            current = self.gadgets.currentItem()
-            items = {g: self.gadgets.takeItem(0) for g, _ in self._listed_gadgets()}
-            for gadget in strip.order:
-                item = items[gadget]
-                shown = gadget not in strip.hidden
-                item.setCheckState(Qt.CheckState.Checked if shown else Qt.CheckState.Unchecked)
-                self.gadgets.addItem(item)
-            self.gadgets.setCurrentItem(current)
-        notes = [_NOTHING_TO_SHOW[g] for g in facts.empty if g in strip.shown and g in _NOTHING_TO_SHOW]
-        if facts.left_out:
-            names = ", ".join(GADGET_NAMES[g] for g in facts.left_out)
-            where = "on this display" if strip.edge is Edge.FLOAT else "along this edge"
-            notes.append(f"Left out because there is no room {where}: {names}.")
-        self.gadget_note.setText("\n".join(notes))
-        self.gadget_note.setVisible(bool(notes))
-        self._sync_move_buttons()
 
     def _fill_calendar(self) -> None:
         app, outlooks = self._config.calendar, self._facts.outlooks
         self.calendar.setCurrentIndex(list(_CALENDAR_NAMES).index(app))
-        possible = calendars.events_possible(calendars.opens(app, outlooks), outlooks)
+        linked = self._facts.link.state is LinkState.CONNECTED
+        possible = not linked and calendars.events_possible(calendars.opens(app, outlooks), outlooks)
         self.events.setEnabled(possible)
         self.events.setChecked(possible and self._config.outlook_events)
         self.calendar_note.setText(
-            calendars.explain(app, outlooks, self._config.outlook_events, self._facts.events_refused)
+            calendars.explain(app, outlooks, self._config.outlook_events, self._facts.events_refused, linked)
         )
 
-    def _fill_drives(self) -> None:
-        letters = sorted({*self._facts.drives, *self._config.drives})
-        if letters != list(self._drive_boxes):
-            for box in self._drive_boxes.values():
-                box.hide()
-                box.deleteLater()
-            self._drive_boxes = {}
-            for n, letter in enumerate(letters):
-                box = CheckBox(letter)
-                box.toggled.connect(lambda on, d=letter: self._drive_toggled(d, on))
-                self._drive_grid.addWidget(box, *divmod(n, _DRIVES_PER_ROW))
-                self._drive_boxes[letter] = box
-        self.usual_drives.setChecked(not self._config.drives)
-        chosen = self._chosen_drives()
-        shown = sum(d in self._facts.drives for d in chosen)
-        for letter, box in self._drive_boxes.items():
-            with QSignalBlocker(box):
-                box.setChecked(letter in chosen)
-            # The last one can't be turned off; that is what turning off the gadget is for.
-            box.setEnabled(len(chosen) > 1 if letter in chosen else shown < MAX_DRIVES)
-            connected = letter in self._facts.drives
-            box.setToolTip("" if connected else "Not connected now")
 
-
-# --- parts ------------------------------------------------------------------------------------
-
-
-def _row(name: str, widget: QWidget, *more: QWidget) -> QWidget:
-    row = QWidget()
-    line = QHBoxLayout(row)
-    line.setContentsMargins(0, 0, 0, 0)
-    line.addWidget(label(name))
-    line.addWidget(widget, 1)
-    for each in more:
-        line.addSpacing(12)
-        line.addWidget(each)
-    return row
-
-
-def _stacked(*widgets: QWidget, spacing: int = 6) -> QWidget:
-    section = QWidget()
-    column = QVBoxLayout(section)
-    column.setContentsMargins(0, 0, 0, 0)
-    column.setSpacing(spacing)
-    for widget in widgets:
-        column.addWidget(widget)
-    return section
-
-
-def _fill_names(box: QComboBox, automatic: str, names: Iterable[str], chosen: str) -> None:
-    items = [(automatic, ""), *((name, name) for name in dict.fromkeys(names))]
-    _fill_box(box, items, chosen, f"{chosen} (not found)")
-
-
-def _fill_box(box: QComboBox, items: list[tuple[str, str]], chosen: str, unknown: str) -> None:
-    """List the items and select the chosen one, which is added under the name ``unknown`` if it is not among them."""
-    if chosen not in (value for _, value in items):
-        items = [*items, (unknown, chosen)]
-    if items != [(box.itemText(i), box.itemData(i)) for i in range(box.count())]:
-        box.clear()
-        for text, value in items:
-            box.addItem(text, value)
-        box.setFont(font_for("".join(text for text, _ in items), FONT_SIZE))  # Windows names things in its own language
-    box.setCurrentIndex([value for _, value in items].index(chosen))
+def _page(tab: Tab, *parts: QWidget) -> Page:
+    """A page with its name on top and its parts below each other."""
+    page = Page()
+    column = QVBoxLayout(page.body)
+    column.setContentsMargins(20, 4, 20, 16)
+    column.setSpacing(10)
+    column.addWidget(page_title(tab.value))
+    for part in parts:
+        column.addWidget(part)
+    column.addStretch()
+    return page

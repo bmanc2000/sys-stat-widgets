@@ -1,6 +1,6 @@
 # winfo: to confirm and to do
 
-Open points as of release 0.1.0 (2026-12-24). The full check list is [docs/manual-tests.md](docs/manual-tests.md); this is what
+Open points for release 1.0.0 (2026-12-25). The full check list is [docs/manual-tests.md](docs/manual-tests.md); this is what
 matters most from it, and what waits for a decision.
 
 ## Google Calendar setup: on hold
@@ -24,18 +24,30 @@ on hold by the user. Until this is done, treat events from Google Calendar as un
 
 - [ ] Confirm that events show from a real, open classic Outlook. It was closed at every check so far.
 - [ ] Confirm that clicking a day opens classic Outlook at that day.
-- [ ] Work PC: is it only the new Outlook (`olk`), or is "Outlook (classic)" there too?
-- [ ] Work PC: does company policy allow installing winfo, and reading Outlook from another program?
-- [ ] Events with only the new Outlook need a Microsoft sign-in, probably approved by the IT department (plan, step 35). Decide
-  whether to ask for it.
+- [ ] Calendar link with a real published calendar, from Microsoft 365 and from Outlook.com: titles, days and times, recurring and
+  changed events. So far only made-up files were read.
+- [ ] On a PC managed by a company: does it allow installing winfo, reading classic Outlook, and publishing a calendar?
+- [ ] Reading the new Outlook directly needs a Microsoft sign-in, which a company may have to approve (plan, step 35). Decide
+  whether the calendar link is enough.
+
+## Claude
+
+- [ ] Real limits: connect the status line and compare with `/usage` in Claude Code, also after a reset.
+- [ ] Limits asked from Anthropic while Claude Code is closed. The real address was never called in a test.
+- [ ] winfo beside a running claude-usage, with one history.
+
+- [ ] A limit that Anthropic raises or resets early shows only after winfo has asked Anthropic, about 10 minutes later, or
+  after the window resets if that is off. Decide whether that is good enough.
+- [ ] claude-usage installed after winfo and serving the status line: winfo then gets limits only by asking Anthropic.
 
 ## Using it
 
-- [ ] Docking to corners and sliding along the edge with a real mouse, also with *Reserve space* and maximized windows.
+- [ ] Docking to corners, sliding along the edge and dropping groups between others with a real mouse.
+- [ ] *Reserve space* with several groups at one edge and at different edges, with maximized windows.
 - [ ] The strip comes back after the display was off, after lock and after sleep.
 - [ ] Several displays, and scaling other than 100%.
 - [ ] Settings window with a contrast theme, and with transparency effects off.
-- [ ] Install on a second PC (plan, step 21).
+- [ ] Install on a second PC (plan, step 21), with the one line from the README, and update from 0.1.0.
 - [ ] *Start at login* after signing out and in.
 
 ## Measure and decide

@@ -32,6 +32,7 @@ class Design(StrEnum):
     SLIVER = "sliver"
     DIALS = "dials"
     PANELS = "panels"
+    WIDE = "wide"
 
 
 class Edge(StrEnum):
@@ -71,6 +72,13 @@ class CalendarApp(StrEnum):
     OUTLOOK_WEB = "outlook_web"
 
 
+class ClaudeMeasure(StrEnum):
+    """What the chart of Claude's days shows."""
+
+    COST = "cost"
+    TOKENS = "tokens"
+
+
 class GadgetId(StrEnum):
     CLOCK = "clock"
     CALENDAR = "calendar"
@@ -79,11 +87,34 @@ class GadgetId(StrEnum):
     GPU = "gpu"
     DRIVES = "drives"
     NETWORK = "network"
+    CLAUDE_LIMITS = "claude_limits"
+    CLAUDE_USAGE = "claude_usage"
+    CLAUDE_DAYS = "claude_days"
 
 
+# On in a new strip. Gadgets that came after 0.1.0 are only shown where the settings name them.
+USUAL_GADGETS = (
+    GadgetId.CLOCK,
+    GadgetId.CALENDAR,
+    GadgetId.CPU,
+    GadgetId.MEMORY,
+    GadgetId.GPU,
+    GadgetId.DRIVES,
+    GadgetId.NETWORK,
+)
+CLAUDE_GADGETS = (GadgetId.CLAUDE_LIMITS, GadgetId.CLAUDE_USAGE, GadgetId.CLAUDE_DAYS)
 OPACITY_RANGE = (0.05, 0.9)  # the mockup's transparency slider, 10 to 95%
-_RANGES = {"opacity": OPACITY_RANGE, "along": (0.0, 1.0)}
+_RANGES = {
+    "opacity": OPACITY_RANGE,
+    "along": (0.0, 1.0),
+    "claude_warn": (0.0, 100.0),
+    "claude_critical": (0.0, 100.0),
+}
 GRAPH_MINUTES = (1, 5)
+TOP_PROCESSES = (0, 5, 10)
+MAX_PINNED = 5
+CLAUDE_DAYS = (7, 30, 90)
+_CHOICES = {"graph_minutes": GRAPH_MINUTES, "top_processes": TOP_PROCESSES, "claude_days": CLAUDE_DAYS}
 MAX_STRIPS = 8
 _TRIES = 5  # another program, such as a virus scanner, may hold the file for a moment
 _RETRY_S = 0.1
@@ -95,8 +126,12 @@ class _EditedMeanwhileError(OSError):
 
 @dataclass(frozen=True, slots=True)
 class StripConfig:
-    """One strip. Field names are the setting names; each default decides which values are accepted."""
+    """One strip, which people know as a group. Field names are the setting names; each default decides which values
+    are accepted.
+    """
 
+    name: str = ""  # empty: it is called after its number
+    visible: bool = True  # turned off in the tray menu
     design: Design = Design.SLIVER
     display: str = ""  # hardware identity; empty means the main display
     edge: Edge = Edge.RIGHT
@@ -110,8 +145,8 @@ class StripConfig:
     blur: bool = True
     second_hand: bool = False
     graph_minutes: int = 1  # how far back the graphs in the pop-ups go
-    order: tuple[GadgetId, ...] = tuple(GadgetId)
-    hidden: tuple[GadgetId, ...] = ()
+    order: tuple[GadgetId, ...] = USUAL_GADGETS  # those that belong to this strip
+    hidden: tuple[GadgetId, ...] = ()  # those of them that are turned off, and keep their place
 
     @property
     def shown(self) -> tuple[GadgetId, ...]:
@@ -130,6 +165,13 @@ class Config:
     drives: tuple[str, ...] = ()  # letters; empty means the first six
     calendar: CalendarApp = CalendarApp.AUTOMATIC
     outlook_events: bool = True  # only where dates open in Outlook, and classic Outlook is installed
+    top_processes: int = 5
+    pinned_processes: tuple[str, ...] = ()  # names of programs, without .exe
+    claude_measure: ClaudeMeasure = ClaudeMeasure.COST
+    claude_days: int = 30
+    claude_warn: float = 60.0  # percent
+    claude_critical: float = 85.0
+    claude_backup_source: bool = True
     strips: tuple[StripConfig, ...] = (StripConfig(),)
 
 
@@ -139,7 +181,16 @@ _HELP = {
     "drives": 'Drives to show, such as ["C", "D"]. Empty: the first six',
     "calendar": "Where a clicked day opens: automatic (follows the PC's mail app), google, outlook or outlook_web",
     "outlook_events": "Show events of classic Outlook on this PC, when dates open in Outlook",
-    "design": "sliver, dials or panels",
+    "name": "What the group is called",
+    "visible": "Whether this group is shown; the tray menu turns it on and off",
+    "top_processes": "How many of the busiest programs to list: 0, 5 or 10",
+    "pinned_processes": f'Programs that are always listed, such as ["chrome"]. At most {MAX_PINNED}',
+    "claude_measure": "What the chart of Claude's days shows: cost or tokens",
+    "claude_days": "Days in that chart: 7, 30 or 90",
+    "claude_warn": "Claude's limits turn amber at this percentage (0 to 100, at most claude_critical)",
+    "claude_critical": "Claude's limits turn red at this percentage (0 to 100)",
+    "claude_backup_source": "Ask Anthropic for the limits when Claude Code's status line has not told them lately",
+    "design": "sliver, dials, panels or wide",
     "display": "Which display, by hardware identity. Empty: the main display",
     "edge": "left, right, top, bottom or float",
     "align": "Where along the edge: start (top or left), middle, end (bottom or right) or free",
@@ -151,8 +202,8 @@ _HELP = {
     "blur": "Blur what is behind the glass",
     "second_hand": "Second hand on the clock",
     "graph_minutes": "Minutes shown by the graphs in the pop-ups: 1 or 5",
-    "order": "Gadgets from first to last",
-    "hidden": "Gadgets that are turned off",
+    "order": "Gadgets of this group, from first to last. A gadget is in one group at most",
+    "hidden": "Gadgets of this group that are turned off",
 }
 
 
@@ -210,6 +261,7 @@ class ConfigFile:
             log.warning("Not applying %s: %s", self.path, e)
             return None
         config, conflict = _merge(self._base, unsaved, edited) if unsaved else (edited, False)
+        config = one_group_each(config)
         # A conflict lasts until the save, also when the file is read again before that works.
         conflict = unsaved is not None and (conflict or self._conflict)
         self._remember(data, edited, understood=not problems, conflict=conflict)
@@ -233,6 +285,7 @@ class ConfigFile:
                 keep_copy = True
             else:
                 config, conflict = _merge(self._base, config, edited)
+                config = one_group_each(config)
                 keep_copy = keep_copy or conflict or bool(problems)
         if keep_copy and data is not None and data != self._kept:
             self._keep_copy(data)
@@ -254,6 +307,12 @@ class ConfigFile:
         except FileNotFoundError:
             return None
 
+    def keep_copy(self) -> None:
+        """Copy the file as it is now, before a change that replaces much of it. Raises ``OSError``."""
+        data = retry(self._read)
+        if data is not None:
+            self._keep_copy(data)
+
     def _keep_copy(self, data: bytes) -> None:
         stamp = f"{datetime.now():%Y%m%d-%H%M%S}"  # noqa: DTZ005 - local time, for the user to recognize
         for number in range(1000):
@@ -263,7 +322,7 @@ class ConfigFile:
                     f.write(data)
             except FileExistsError:
                 continue
-            log.warning("Parts of the old settings are not used any more; kept as %s", copy)
+            log.warning("The old settings are kept as %s", copy)
             return
         raise FileExistsError(copy)
 
@@ -312,11 +371,59 @@ def parse_config(data: bytes) -> tuple[Config, list[str]]:
                 StripConfig(**_values(StripConfig, t, f"strips[{i}].", problems))
                 for i, t in enumerate(tables[:MAX_STRIPS])
             )
+            if _is_from_0_1(raw, values["strips"], tables):
+                values["strips"] = (_with_the_usual(values["strips"][0]),)
+            problems += _in_two_groups(values["strips"], tables)
         else:
             problems.append("strips is ignored: expected one or more [[strips]] sections")
+    config = Config(**values)
+    if config.claude_warn > config.claude_critical:
+        problems.append("claude_warn is above claude_critical; the usual values are used for both")
+        usual = Config()
+        config = dataclasses.replace(config, claude_warn=usual.claude_warn, claude_critical=usual.claude_critical)
     for problem in problems:
         log.warning("Settings: %s", problem)
-    return Config(**values), problems
+    return one_group_each(config), problems
+
+
+def _is_from_0_1(raw: dict[str, object], strips: tuple[StripConfig, ...], tables: list[dict[str, object]]) -> bool:
+    """Whether this is a file of winfo 0.1.0: nothing in it came later. winfo itself always writes every setting."""
+    later = {"name", "visible"} & tables[0].keys() or any(
+        name.startswith("claude_") or name in ("top_processes", "pinned_processes") for name in raw
+    )
+    strip = strips[0]
+    return len(tables) == 1 and not later and strip.design is not Design.WIDE and not {*strip.order} & {*CLAUDE_GADGETS}
+
+
+def _with_the_usual(strip: StripConfig) -> StripConfig:
+    """In 0.1.0 a gadget that ``order`` did not name came after the others. Since then it is off."""
+    return dataclasses.replace(strip, order=(*strip.order, *(g for g in USUAL_GADGETS if g not in strip.order)))
+
+
+def one_group_each(config: Config) -> Config:
+    """With every gadget in one strip at most: the first that shows it, or else the first that lists it."""
+    owner: dict[GadgetId, int] = {}
+    for listed in (StripConfig.shown.fget, lambda s: s.order):
+        for i, strip in enumerate(config.strips):
+            for gadget in listed(strip):
+                owner.setdefault(gadget, i)
+    strips = tuple(
+        dataclasses.replace(s, order=order, hidden=tuple(g for g in s.hidden if g in order))
+        for i, s in enumerate(config.strips)
+        for order in [tuple(g for g in s.order if owner[g] == i)]
+    )
+    return config if strips == config.strips else dataclasses.replace(config, strips=strips)
+
+
+def _in_two_groups(strips: tuple[StripConfig, ...], tables: list[dict[str, object]]) -> list[str]:
+    """Gadgets that the file itself puts in a second strip, where they are left out."""
+    seen: set[GadgetId] = set()
+    problems = []
+    for i, (strip, table) in enumerate(zip(strips, tables, strict=False)):
+        if "order" in table:
+            problems += [f"strips[{i}].order: {g} is in another group already" for g in strip.shown if g in seen]
+        seen.update(strip.shown)
+    return problems
 
 
 def _merge[S: (Config, StripConfig)](base: S, ours: S, edited: S) -> tuple[S, bool]:
@@ -388,19 +495,21 @@ def _values(
             else:
                 if name in _RANGES and values[name] != value:
                     problems.append(f"{where}{name} = {value} is out of range; {values[name]} is used")
+                elif name == "pinned_processes" and len(_programs(value)) > MAX_PINNED:
+                    problems.append(f"only the first {MAX_PINNED} {name} are used")
     return values
 
 
 def _convert(name: str, default: object, value: object) -> object:
     if name in ("order", "hidden"):
-        gadgets = tuple(dict.fromkeys(GadgetId(v) for v in _strings(value)))
-        # A gadget missing from the order, such as one added in a newer version, goes at the end.
-        return gadgets if name == "hidden" else gadgets + tuple(g for g in GadgetId if g not in gadgets)
+        return tuple(dict.fromkeys(GadgetId(v) for v in _strings(value)))
     if name == "drives":
         letters = tuple(dict.fromkeys(v.rstrip(":\\").upper() for v in _strings(value)))
         if not all(len(v) == 1 and "A" <= v <= "Z" for v in letters):
             raise ValueError(value)
         return letters
+    if name == "pinned_processes":
+        return _programs(_strings(value))[:MAX_PINNED]
     if isinstance(default, StrEnum):
         return type(default)(value)
     if isinstance(default, float):
@@ -410,11 +519,22 @@ def _convert(name: str, default: object, value: object) -> object:
         return float(min(max(value, lowest), highest))
     if type(value) is not type(default):  # exact, so true is not taken for 1
         raise TypeError(value)
-    if name == "graph_minutes" and value not in GRAPH_MINUTES:
+    if name in _CHOICES and value not in _CHOICES[name]:
         raise ValueError(value)
     if isinstance(value, int) and not isinstance(value, bool) and not -(2**31) <= value < 2**31:
         raise ValueError(value)  # Windows coordinates are 32-bit
     return value
+
+
+def _programs(names: list[str]) -> tuple[str, ...]:
+    """Each program once, whether it was written as ``chrome``, ``Chrome`` or ``chrome.exe``."""
+    found: dict[str, str] = {}
+    for name in names:
+        name = name.strip()
+        name = name[:-4] if name.casefold().endswith(".exe") else name
+        if name:
+            found.setdefault(name.casefold(), name)
+    return tuple(found.values())
 
 
 def _strings(value: object) -> list[str]:

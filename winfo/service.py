@@ -3,19 +3,22 @@
 import contextlib
 import logging
 import math
+import os
 import threading
 import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
-from winfo import calendars, outlook, paths
-from winfo.calendars import GoogleStatus, Link, Opens, Outlooks
+from winfo import calendars, groups, outlook, paths
+from winfo.calendars import GoogleStatus, Link, LinkState, LinkStatus, Opens, Outlooks
 from winfo.config import CalendarApp, Config, ConfigFile, retry
 from winfo.events import Column, Events, Kind, State, ago
 from winfo.history import Trace
 from winfo.model import History, Reading
+from winfo.month import Month
+from winfo.processes import ProcessWatch
 from winfo.view import View
 from winfo.win32.localtime import local_now
 
@@ -24,6 +27,8 @@ if TYPE_CHECKING:
     from datetime import date, datetime
     from pathlib import Path
 
+    from winfo.calendar_link import LinkEvents
+    from winfo.claude.view import ClaudeView
     from winfo.config import StripConfig
     from winfo.events import EventSource
     from winfo.google import Account, GoogleEvents, Servers, SignIn
@@ -35,6 +40,7 @@ log = logging.getLogger(__name__)
 _AFTER_THE_SECOND_MS = 60  # Qt's timers may be up to 5% early; this keeps every tick within its own second
 _RETRY_READING_MS = 5000
 _SAVE_AFTER_MS = 400
+_LOOK_AT_FILE_MS = 1000
 
 
 class SamplerService(QObject):
@@ -43,7 +49,11 @@ class SamplerService(QObject):
     updated = Signal(object)
 
     def __init__(
-        self, sampler: Sampler, now: Callable[[], datetime] = local_now, parent: QObject | None = None
+        self,
+        sampler: Sampler,
+        now: Callable[[], datetime] = local_now,
+        parent: QObject | None = None,
+        processes: ProcessWatch | None = None,
     ) -> None:
         super().__init__(parent)
         self._sampler = sampler
@@ -51,15 +61,36 @@ class SamplerService(QObject):
         self._config = Config()
         self._history = History()
         self._trace = Trace()
+        self._processes = processes or ProcessWatch()
+        self._watchers: set[object] = set()  # those who show processes now
         self._failed = False
+        self._view: View | None = None  # the last that was sent
+        self._claude: ClaudeView | None = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._tick)
+
+    def set_claude(self, claude: ClaudeView | None) -> None:
+        """Part of every view from now on; at once if there is one, as it may follow a click."""
+        self._claude = claude
+        if self.running and self._view is not None:
+            self._view = replace(self._view, claude=claude)
+            self.updated.emit(self._view)
 
     def set_config(self, config: Config) -> None:
         self._config = config
         self._sampler.pinned_gpu = config.gpu
         self._sampler.pinned_network = config.network
+        if self._processes.choose(config.top_processes, config.pinned_processes) and self.running:
+            self._send()  # at once, as an answer to a click
+
+    def watch_processes(self, who: object, on: bool) -> None:
+        """Processes are read only while somebody shows them."""
+        if on:
+            self._watchers.add(who)
+            self._processes.sample()  # the first loads are known at the second one
+        else:
+            self._watchers.discard(who)
 
     @property
     def network_adapters(self) -> tuple[NetworkAdapter, ...]:
@@ -86,16 +117,21 @@ class SamplerService(QObject):
         reading = self._sample()
         self._history = self._history.add(reading)
         self._trace.add(reading, self._sampler.topology)
-        self.updated.emit(
-            View(
-                now=self._now(),
-                topology=self._sampler.topology,
-                history=self._history,
-                drive_letters=self._config.drives,
-                second_hand=self._config.strips[0].second_hand,
-                trace=self._trace,
-            )
+        if self._watchers:
+            self._processes.sample()
+        self._send()
+
+    def _send(self) -> None:
+        self._view = View(
+            now=self._now(),
+            topology=self._sampler.topology,
+            history=self._history,
+            drive_letters=self._config.drives,
+            trace=self._trace,
+            programs=self._processes.programs(),
+            claude=self._claude,
         )
+        self.updated.emit(self._view)
 
     def _sample(self) -> Reading:
         try:
@@ -128,6 +164,8 @@ class Pace:
 
 OUTLOOK_PACE = Pace(again=300, on_opening=60, after_failing=15, at_most=60)
 GOOGLE_PACE = Pace(again=600, on_opening=120, after_failing=30, at_most=1800)
+# The link's source keeps the whole calendar and decides itself when to ask for it again, so asking it costs little.
+LINK_PACE = Pace(again=60, on_opening=5, after_failing=60, at_most=60)
 _SAVE_AGAIN_MS = 30_000
 _LAST_REQUEST_S = 3  # when winfo ends just after the user disconnected
 _READ_AFTER_MS = 250
@@ -155,6 +193,10 @@ class Feed(QObject):
         self._failures = 0
         self._asked_at = -math.inf
         self._not_before = -math.inf  # the source asked to be left alone until then
+        # For a strip that lists the next events. The pop-up may be looking at other months than these.
+        self._followed: tuple[date, date] | None = None
+        self._near: Events | None = None
+        self._near_asked_at, self._near_updated = -math.inf, None
         # A moment after the pop-up opens or turns, as the pointer may only pass by and the wheel turn on.
         self._start_timer = QTimer(self)
         self._start_timer.setSingleShot(True)
@@ -167,24 +209,39 @@ class Feed(QObject):
         if self._due(opened) and not self._reading and not self._start_timer.isActive():
             self._start_timer.start()
 
-    def _due(self, opened: bool) -> bool:
+    def follow(self, first: date, after: date, now: datetime) -> Column:
+        """The events of the coming days, kept up to date. While the pop-up is open it decides what is read."""
+        self._followed = first, after
+        busy = self._looked_at or self._reading or self._start_timer.isActive()
+        if not busy and self._due(opened=False, near=True):
+            self._wanted = self._followed
+            self._start_timer.start()
+        return Column(self.kind, self.state, self._near, self._late(self._near, self._near_updated, now))
+
+    def _due(self, opened: bool, near: bool = False) -> bool:
         if self.state.final:
             return False
         since = time.monotonic() - self._asked_at
         if time.monotonic() < self._not_before:
             return False
+        have = self._near if near else self._events
+        fits = have is not None and (have.first, have.after) == (self._followed if near else self._wanted)
         if self._failures:
+            if self._events is not None and self._events.as_of and not fits:
+                return True  # the source has the other months in memory
             pause = min(self._pace.after_failing * 2 ** (self._failures - 1), self._pace.at_most)
             return since > (min(pause, self._pace.on_opening) if opened else pause)
-        if self._events is None or (self._events.first, self._events.after) != self._wanted:
+        if not fits:
             return True
+        if near:
+            return time.monotonic() - self._near_asked_at > self._pace.again
         return since > (self._pace.on_opening if opened else self._pace.again)
 
     def ask_again(self) -> None:
         """What is known is out of date, such as after other calendars were chosen. So is an answer on its way."""
         self._question += 1
         self._asked_at, self._failures = -math.inf, 0
-        self._events = None
+        self._events = self._near = None
         self.state = State.FAILED if time.monotonic() < self._not_before else State.READING
         self.changed.emit()
 
@@ -194,12 +251,16 @@ class Feed(QObject):
         self._start_timer.stop()
 
     def column(self, now: datetime) -> Column:
-        late = ""
+        return Column(self.kind, self.state, self._events, self._late(self._events, self.updated, now))
+
+    def _late(self, events: Events | None, updated: datetime | None, now: datetime) -> str:
         if self.state is State.SIGN_IN:
-            late = "Sign in again"
-        elif self._failures and self._events is not None and self.updated is not None:
-            late = f"Offline, updated {ago(self.updated, now)}"
-        return Column(self.kind, self.state, self._events, late)
+            return "Sign in again"
+        if self.state is State.GONE and events is not None:
+            return "Link no longer works"
+        if self._failures and events is not None and updated is not None:
+            return f"Offline, updated {ago(updated, now)}"
+        return ""
 
     def _start(self) -> None:
         if self._source is None or self._wanted is None or self._reading:
@@ -231,18 +292,25 @@ class Feed(QObject):
         self.state = events.state
         if events.state is State.READY:
             self._failures = 0
-            self._events, self.updated = events, local_now()
+            self._keep(events, events.as_of or local_now())
         else:
+            if events.as_of:
+                self._keep(events, events.as_of)
             self._failures = min(self._failures + 1, 20)
             if events.state.final:
-                self._events = None
+                self._events = self._near = None
         self.changed.emit()  # whoever looks at other months by now asks for those
+
+    def _keep(self, events: Events, read_at: datetime) -> None:
+        self._events, self.updated = events, read_at
+        if (events.first, events.after) == self._followed:
+            self._near, self._near_asked_at, self._near_updated = events, self._asked_at, read_at
 
     def close(self) -> None:
         self._start_timer.stop()
         if self._source is not None:
             self._source.close()
-        self._source = self._events = None
+        self._source = self._events = self._near = None
 
 
 class CalendarService(QObject):
@@ -265,6 +333,7 @@ class CalendarService(QObject):
         self._make_source = make_source
         self._open_day = open_day
         self._setting: tuple[CalendarApp, bool] | None = None
+        self._linked = False
         self.outlooks = Outlooks()
         self.opens = Opens.GOOGLE
         self.feeds: dict[Kind, Feed] = {}  # of the calendars that are connected
@@ -288,11 +357,22 @@ class CalendarService(QObject):
         setting, wanted = self._setting or (CalendarApp.AUTOMATIC, True)
         self.outlooks = self._find_outlooks()
         self.opens = calendars.opens(setting, self.outlooks)
+        if self._linked:  # or the same events would show twice
+            return
         possible = wanted and calendars.events_possible(self.opens, self.outlooks)
         if possible and Kind.OUTLOOK not in self.feeds:
             self.connect_source(Kind.OUTLOOK, self._make_source(), OUTLOOK_PACE)
         elif not possible:
             self.disconnect_source(Kind.OUTLOOK)
+
+    def use_link(self, source: EventSource | None) -> None:
+        """Have Outlook's events come from a published calendar, or without one from classic Outlook again."""
+        self._linked = source is not None
+        self.disconnect_source(Kind.OUTLOOK)
+        if source is not None:
+            self.connect_source(Kind.OUTLOOK, source, LINK_PACE)
+        elif self._setting is not None:
+            self.look()
 
     # --- events ---------------------------------------------------------------------------------
 
@@ -322,6 +402,14 @@ class CalendarService(QObject):
         now = local_now()
         return tuple(feed.column(now) for feed in feeds)
 
+    def follow(self, today: date) -> tuple[Column, ...]:
+        """The events of the coming days, for a strip that lists the next ones. Called again and again.
+
+        These are the months the pop-up opens with, so that both can use the same answer.
+        """
+        months, now = Month.of(today).around(), local_now()
+        return tuple(self.feeds[kind].follow(*months, now) for kind in Kind if kind in self.feeds)
+
     def rest(self) -> None:
         """Nobody looks at the months any more."""
         for feed in self.feeds.values():
@@ -336,7 +424,7 @@ class CalendarService(QObject):
         if kind is Kind.GOOGLE:
             where = Opens.GOOGLE
         elif kind is Kind.OUTLOOK and where is Opens.GOOGLE:
-            where = Opens.CLASSIC_OUTLOOK
+            where = Opens.CLASSIC_OUTLOOK if self.outlooks.classic else Opens.OUTLOOK_WEB
         if where is not Opens.CLASSIC_OUTLOOK:
             self._open_url(calendars.url(where, day, whole_month))
             return
@@ -582,6 +670,164 @@ class GoogleAccount(QObject):
             self._revoking.join(_LAST_REQUEST_S)
 
 
+class CalendarLink(QObject):
+    """The user's link to a published Outlook calendar: checking it, keeping it, and the source of its events.
+
+    ``winfo.calendar_link`` is imported only by those who use it.
+    """
+
+    changed = Signal()
+    _checked = Signal(object, str)  # from another thread
+
+    def __init__(self, service: CalendarService, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._service = service
+        self._source: LinkEvents | None = None
+        self._attempt: LinkEvents | None = None  # one that is being checked
+        self._problem = ""
+        self._checked.connect(self._check_ended, Qt.ConnectionType.QueuedConnection)
+        service.changed.connect(self._events_changed)
+        if paths.link_path().exists():
+            from winfo import calendar_link
+
+            try:
+                kept = calendar_link.load()
+            except (OSError, ValueError) as e:
+                log.warning("The calendar link can't be read (%s)", type(e).__name__)
+                self._problem = "The link that was kept can't be read. Add it again."
+            else:
+                if kept is not None:
+                    self._use(calendar_link.LinkEvents(kept.address, kept.name))
+
+    def status(self) -> LinkStatus:
+        if self._attempt is not None:
+            return LinkStatus(LinkState.CHECKING)
+        source = self._source
+        if source is None:
+            return LinkStatus(problem=self._problem)
+        problem = self._problem or source.problem
+        if not problem and source.busy_only:
+            from winfo.calendar_link import BUSY_ONLY
+
+            problem = BUSY_ONLY
+        return LinkStatus(LinkState.CONNECTED, source.name, problem, source.updated)
+
+    def add(self, text: str) -> None:
+        """Check the link that the user has pasted, and keep it if there is a calendar."""
+        from winfo.calendar_link import LinkError, LinkEvents, ics_address
+
+        self.cancel()
+        try:
+            attempt = LinkEvents(ics_address(text))
+        except LinkError as e:
+            self._problem = str(e)
+            self.changed.emit()
+            return
+
+        def check() -> None:
+            problem = ""
+            try:
+                attempt.refresh()
+            except LinkError as e:
+                problem = str(e)
+            except Exception as e:
+                log.warning("Checking the calendar link failed (%s)", type(e).__name__)  # its text could hold the link
+                problem = "The link could not be checked."
+            with contextlib.suppress(RuntimeError):  # winfo has ended meanwhile
+                self._checked.emit(attempt, problem)
+
+        self._attempt, self._problem = attempt, ""
+        threading.Thread(target=check, name="check link", daemon=True).start()
+        self.changed.emit()
+
+    def cancel(self) -> None:
+        if self._attempt is not None:
+            self._attempt.close()
+            self._attempt = None
+            self.changed.emit()
+
+    def remove(self) -> None:
+        """Forget the link and its events."""
+        from winfo import calendar_link
+
+        self.cancel()
+        try:
+            calendar_link.delete()
+        except OSError as e:
+            log.warning("The calendar link can't be deleted (%s)", type(e).__name__)
+            self._problem = "The link could not be deleted. Try again."
+        else:
+            self._problem = ""
+            self._use(None)
+        self.changed.emit()
+
+    def _check_ended(self, attempt: LinkEvents, problem: str) -> None:
+        if attempt is not self._attempt:  # canceled
+            return
+        from winfo import calendar_link
+
+        self._attempt = None
+        if not problem:
+            try:
+                calendar_link.save(attempt.kept)
+            except OSError as e:
+                log.warning("The calendar link can't be saved (%s)", type(e).__name__)
+                problem = "The link could not be saved. Try again."
+        self._problem = problem
+        if not problem:
+            self._use(attempt)
+        self.changed.emit()
+
+    def _use(self, source: LinkEvents | None) -> None:
+        self._source = source
+        self._service.use_link(source)
+
+    def _events_changed(self) -> None:
+        if self._source is not None:
+            self.changed.emit()
+
+    def close(self) -> None:
+        self.cancel()
+
+
+class FileWatch(QObject):
+    """Tells when a file was changed, replaced, made or deleted, by looking at its folder's list once a second.
+
+    Not ``QFileSystemWatcher``: after every change in the folder that opens the file for a moment, on a thread of its
+    own, and Windows then refuses an editor that wants to replace the file.
+    """
+
+    changed = Signal()
+
+    def __init__(self, path: Path, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._path = path
+        self._last = _listed(path)
+        self._timer = QTimer(self)
+        self._timer.setInterval(_LOOK_AT_FILE_MS)
+        self._timer.timeout.connect(self._look)
+        self._timer.start()
+
+    def _look(self) -> None:
+        now = _listed(self._path)
+        if now != self._last:
+            self._last = now
+            self.changed.emit()
+
+
+def _listed(path: Path) -> tuple[int, int, int] | None:
+    """Size and times of a file as its folder lists them, or ``None`` if it is not there. Does not open the file."""
+    try:
+        with os.scandir(path.parent) as entries:
+            entry = next((e for e in entries if e.name.casefold() == path.name.casefold()), None)
+            if entry is None:
+                return None
+            s = entry.stat(follow_symlinks=False)
+            return s.st_size, s.st_mtime_ns, s.st_birthtime_ns
+    except OSError:
+        return None
+
+
 class Settings(QObject):
     """The current settings. Applies edits made to the file by hand, and saves changes made in the app."""
 
@@ -590,9 +836,10 @@ class Settings(QObject):
     def __init__(self, file: ConfigFile | None = None, delay_ms: int = 300, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._file = file or ConfigFile()
+        self.missing = not self._file.path.exists()  # nothing was ever saved here
         self.config = self._file.load()
         self._unsaved = False  # the last save failed, so the file lacks something
-        # Editors often save by replacing the file, which shows up as a change to its folder. The delay lets them end.
+        # An editor can write in several steps. The delay lets it end.
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(delay_ms)
@@ -601,14 +848,12 @@ class Settings(QObject):
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(_SAVE_AFTER_MS)
         self._save_timer.timeout.connect(self.save)
-        self._watcher = QFileSystemWatcher(self)
-        self._watcher.fileChanged.connect(self._timer.start)
-        self._watcher.directoryChanged.connect(self._timer.start)
+        self._watch = FileWatch(self._file.path, self)
+        self._watch.changed.connect(self._timer.start)
         self._retry_timer = QTimer(self)  # one, however often it is started
         self._retry_timer.setSingleShot(True)
         self._retry_timer.setInterval(_RETRY_READING_MS)
         self._retry_timer.timeout.connect(lambda: self._reload(tries=1))
-        self._watch()
         self._retry_if_unread()
 
     def _retry_if_unread(self) -> None:
@@ -621,16 +866,7 @@ class Settings(QObject):
     def path(self) -> str:
         return str(self._file.path)
 
-    def _watch(self) -> None:
-        for path, watched in (
-            (self._file.path, self._watcher.files),
-            (self._file.path.parent, self._watcher.directories),
-        ):
-            if path.exists() and path.as_posix() not in watched():
-                self._watcher.addPath(path.as_posix())
-
     def _reload(self, tries: int = 5) -> None:
-        self._watch()
         if self._save_timer.isActive():
             self.save()  # which also takes over what was edited in the file
             return
@@ -645,13 +881,23 @@ class Settings(QObject):
             self.config = config
             self.changed.emit(config)
 
-    def change_strip(self, strip: StripConfig) -> None:
-        self.save(replace(self.config, strips=(strip, *self.config.strips[1:])))
+    def change_strip(self, strip: StripConfig, number: int = 0) -> None:
+        self.save(replace(self.config, strips=groups.change_to(self.config.strips, number, strip)))
 
     def change(self, config: Config) -> None:
         """Apply at once and save a moment later, as a slider changes many times a second."""
         self._apply(config)
         self._save_timer.start()
+
+    def keep_copy(self) -> bool:
+        """Keep the settings as they are now in a file beside them."""
+        self.flush()
+        try:
+            self._file.keep_copy()
+        except OSError:
+            log.exception("Could not keep a copy of the settings")
+            return False
+        return not self._unsaved
 
     def flush(self) -> None:
         """Save now what still waits for it."""
@@ -670,4 +916,3 @@ class Settings(QObject):
             log.exception("Could not save the settings")
         self._retry_if_unread()
         self._apply(wanted)
-        self._watch()
