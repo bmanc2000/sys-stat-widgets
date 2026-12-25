@@ -456,3 +456,27 @@ def test_file_that_is_gone_or_broken_is_no_longer_unread(monkeypatch, content):
         paths.config_path().write_bytes(content)
     assert settings.reload() is None
     assert not settings.unread
+
+
+@pytest.mark.parametrize(
+    "line", ["top_processes = 7", "top_processes = true", 'pinned_processes = "chrome"', "pinned_processes = [1]"]
+)
+def test_bad_choices_of_processes_fall_back(line, caplog):
+    assert _load(line) == Config()
+    assert caplog.text
+
+
+def test_pinned_processes_are_normalized(caplog):
+    text = 'top_processes = 10\npinned_processes = ["Chrome.exe", " chrome", "", ".exe", "Code", "a", "b"]'
+    config = _load(text)
+    assert (config.top_processes, config.pinned_processes) == (10, ("Chrome", "Code", "a", "b"))
+    assert "only the first" not in caplog.text
+    odd = Config(pinned_processes=('say "hi"', "back\\slash", "名前", "Memory Compression"))
+    save_config(odd)
+    assert load_config() == odd
+
+
+def test_more_than_five_pinned_are_cut_and_the_file_is_kept(caplog):
+    names = ", ".join(f'"p{i}"' for i in range(7))
+    assert _load(f"pinned_processes = [{names}]").pinned_processes == ("p0", "p1", "p2", "p3", "p4")
+    assert "only the first 5" in caplog.text

@@ -32,6 +32,7 @@ class Design(StrEnum):
     SLIVER = "sliver"
     DIALS = "dials"
     PANELS = "panels"
+    WIDE = "wide"
 
 
 class Edge(StrEnum):
@@ -84,6 +85,8 @@ class GadgetId(StrEnum):
 OPACITY_RANGE = (0.05, 0.9)  # the mockup's transparency slider, 10 to 95%
 _RANGES = {"opacity": OPACITY_RANGE, "along": (0.0, 1.0)}
 GRAPH_MINUTES = (1, 5)
+TOP_PROCESSES = (0, 5, 10)
+MAX_PINNED = 5
 MAX_STRIPS = 8
 _TRIES = 5  # another program, such as a virus scanner, may hold the file for a moment
 _RETRY_S = 0.1
@@ -130,6 +133,8 @@ class Config:
     drives: tuple[str, ...] = ()  # letters; empty means the first six
     calendar: CalendarApp = CalendarApp.AUTOMATIC
     outlook_events: bool = True  # only where dates open in Outlook, and classic Outlook is installed
+    top_processes: int = 5
+    pinned_processes: tuple[str, ...] = ()  # names of programs, without .exe
     strips: tuple[StripConfig, ...] = (StripConfig(),)
 
 
@@ -139,7 +144,9 @@ _HELP = {
     "drives": 'Drives to show, such as ["C", "D"]. Empty: the first six',
     "calendar": "Where a clicked day opens: automatic (follows the PC's mail app), google, outlook or outlook_web",
     "outlook_events": "Show events of classic Outlook on this PC, when dates open in Outlook",
-    "design": "sliver, dials or panels",
+    "top_processes": "How many of the busiest programs to list: 0, 5 or 10",
+    "pinned_processes": f'Programs that are always listed, such as ["chrome"]. At most {MAX_PINNED}',
+    "design": "sliver, dials, panels or wide",
     "display": "Which display, by hardware identity. Empty: the main display",
     "edge": "left, right, top, bottom or float",
     "align": "Where along the edge: start (top or left), middle, end (bottom or right) or free",
@@ -388,6 +395,8 @@ def _values(
             else:
                 if name in _RANGES and values[name] != value:
                     problems.append(f"{where}{name} = {value} is out of range; {values[name]} is used")
+                elif name == "pinned_processes" and len(_programs(value)) > MAX_PINNED:
+                    problems.append(f"only the first {MAX_PINNED} {name} are used")
     return values
 
 
@@ -401,6 +410,8 @@ def _convert(name: str, default: object, value: object) -> object:
         if not all(len(v) == 1 and "A" <= v <= "Z" for v in letters):
             raise ValueError(value)
         return letters
+    if name == "pinned_processes":
+        return _programs(_strings(value))[:MAX_PINNED]
     if isinstance(default, StrEnum):
         return type(default)(value)
     if isinstance(default, float):
@@ -410,11 +421,22 @@ def _convert(name: str, default: object, value: object) -> object:
         return float(min(max(value, lowest), highest))
     if type(value) is not type(default):  # exact, so true is not taken for 1
         raise TypeError(value)
-    if name == "graph_minutes" and value not in GRAPH_MINUTES:
+    if value not in {"graph_minutes": GRAPH_MINUTES, "top_processes": TOP_PROCESSES}.get(name, (value,)):
         raise ValueError(value)
     if isinstance(value, int) and not isinstance(value, bool) and not -(2**31) <= value < 2**31:
         raise ValueError(value)  # Windows coordinates are 32-bit
     return value
+
+
+def _programs(names: list[str]) -> tuple[str, ...]:
+    """Each program once, whether it was written as ``chrome``, ``Chrome`` or ``chrome.exe``."""
+    found: dict[str, str] = {}
+    for name in names:
+        name = name.strip()
+        name = name[:-4] if name.casefold().endswith(".exe") else name
+        if name:
+            found.setdefault(name.casefold(), name)
+    return tuple(found.values())
 
 
 def _strings(value: object) -> list[str]:
