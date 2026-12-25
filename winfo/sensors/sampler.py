@@ -40,6 +40,7 @@ class Sampler:
         self._source = source
         self._clock = clock
         self._last: float | None = None
+        self._failing: set[str] = set()  # readings whose failure is in the log already
         self._cores = source.cores()
         self._gpu_luids: frozenset[int] | None = None  # those with counters
         self._gpu_retry_s = GPU_RETRY_S[0]
@@ -64,24 +65,49 @@ class Sampler:
 
     def sample(self) -> Reading:
         now = self._clock()
-        collected = self._source.counters()
+        collected = self._try("counters", self._source.counters, None)
         counters = collected or Counters()
         rates = self._last is not None and 0 < now - self._last <= MAX_GAP_S
         if collected is not None:
             self._last = now
 
-        threads = _thread_loads(counters.cpu if rates else None, self._topology.threads)
-        gpus = self._gpus(now, counters.gpu_engines if rates else None, counters)
+        # One reading that fails must not take the others with it, nor its gadget: see the last parameter of each.
+        known = self._topology.threads
+        threads = self._try(
+            "processors", lambda: _thread_loads(counters.cpu if rates else None, known), (None,) * len(known)
+        )
+        gpus = self._try(
+            "graphics cards",
+            lambda: self._gpus(now, counters.gpu_engines if rates else None, counters),
+            tuple(Gpu(a, None, None) for a in self._topology.gpus),
+        )
+        read, write = (counters.disk_read, counters.disk_write) if rates else (None, None)
+        received, sent = (counters.net_received, counters.net_sent) if rates else (None, None)
         return Reading(
             time=now,
             cpu=mean(threads),
             threads=threads,
-            memory=self._source.memory(),
+            memory=self._try("memory", self._source.memory, None),
             gpu=self._shown_gpu(gpus),
             gpus=gpus,
-            drives=self._drives(now, counters.disk_read if rates else None, counters.disk_write if rates else None),
-            network=self._network(now, counters.net_received if rates else None, counters.net_sent if rates else None),
+            drives=self._try(
+                "drives",
+                lambda: self._drives(now, read, write),
+                tuple(Drive(letter, *space, None, None) for letter, space in self._space.items()),
+            ),
+            network=self._try("network", lambda: self._network(now, received, sent), None),
         )
+
+    def _try[T](self, name: str, read: Callable[[], T], otherwise: T) -> T:
+        try:
+            result = read()
+        except Exception:
+            if name not in self._failing:
+                log.exception("Reading the %s failed", name)
+            self._failing.add(name)
+            return otherwise
+        self._failing.discard(name)
+        return result
 
     def close(self) -> None:
         self._source.close()

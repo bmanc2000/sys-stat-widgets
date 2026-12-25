@@ -418,3 +418,30 @@ def test_totals_are_not_taken_for_threads(clock):
     pc.samples = [counters({"0,0": 0.0, "0,1": 0.0, "0,2": 0.0, "0,3": 0.0})]
     sampler, _ = start(pc, clock)
     assert sampler.sample().cpu == 0
+
+
+@pytest.mark.parametrize("broken", ["counters", "memory", "drive_letters", "network_adapters", "gpus"])
+def test_one_reading_that_raises_leaves_the_others_and_its_gadget(clock, broken, caplog):
+    pc = fake_pcs.two_gpus()
+    sampler, first = start(pc, clock)
+
+    def fail(*_):
+        raise RuntimeError("driver gone")
+
+    setattr(pc, broken, fail)
+    if broken == "gpus":
+        change(pc, gpu_memory={adapter_memory(0x77): 1.0})  # makes it list them again
+    clock.now += NETWORK_ADAPTERS_S
+    sampler.sample()
+    clock.now += 1
+    r = sampler.sample()
+    assert [d.letter for d in r.drives] == [d.letter for d in first.drives]
+    assert (r.memory is None) == (broken == "memory")
+    assert (r.cpu is None) == (broken == "counters")
+    assert (r.network is None) == (broken in ("counters", "network_adapters"))
+    assert r.gpu is not None
+    assert caplog.text.count("driver gone") <= 2  # once, and in the traceback
+    delattr(pc, broken)
+    clock.now += 1
+    sampler.sample()
+    assert not sampler._failing
