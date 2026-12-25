@@ -287,3 +287,33 @@ def test_backfill_skips_malformed_entries(conn, tmp_path):
     stats.write_text(json.dumps({"dailyModelTokens": entries}))
     assert load_backfill(conn, stats) == 1
     assert backfilled(conn, D) == [7]
+
+
+def test_one_bad_line_or_file_stops_nothing(conn, tmp_path, monkeypatch):
+    """Half a character is allowed in JSON and in file names, but not in SQLite."""
+    folder = tmp_path / "projects" / "half \ud83d"
+    folder.mkdir(parents=True)
+    lines = line(model="claude-\ud83d"), line(mid="\udc00"), line(mid="msg_9")
+    (folder / "a.jsonl").write_bytes(data(*lines))
+    (folder / "b.jsonl").write_bytes(data(line(mid="msg_2")))
+    assert ingest_all(conn, tmp_path / "projects") == 4
+    assert ingest_all(conn, tmp_path / "projects") == 0  # and not read again
+    assert {"msg_1", "msg_2", "msg_9"} < set(ids(conn))
+
+    read = ingest.ingest_file
+
+    def fail_for_one(conn, path, project):
+        if path.name == "a.jsonl":
+            raise ValueError("something unforeseen")
+        return read(conn, path, project)
+
+    monkeypatch.setattr(ingest, "ingest_file", fail_for_one)
+    append(folder / "b.jsonl", data(line(mid="msg_3")))
+    assert ingest_all(conn, tmp_path / "projects") == 1
+
+
+def test_a_backfill_with_half_a_character(conn, tmp_path):
+    cache = tmp_path / "stats-cache.json"
+    cache.write_text(json.dumps({"dailyModelTokens": [{"date": "2026-12-14", "tokensByModel": {"x\ud83d": 5}}]}))
+    assert load_backfill(conn, cache) == 1
+    assert backfilled(conn, D) == [5]

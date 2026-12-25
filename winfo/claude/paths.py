@@ -46,9 +46,18 @@ def shared_db_path() -> Path | None:
     return db if db.is_file() else None
 
 
+def own_db_path() -> Path:
+    return paths.data_dir() / "claude.db"
+
+
 def db_path() -> Path:
-    """claude-usage's database where there is one, so that both apps have one history. Otherwise winfo's own."""
-    return shared_db_path() or paths.data_dir() / "claude.db"
+    """claude-usage's database where there is one, so that both apps have one history. Otherwise winfo's own.
+
+    Once winfo has its own it stays with that: the history in it can be older than the logs that are left, and is
+    nowhere in the database of a claude-usage that is installed later.
+    """
+    own = own_db_path()
+    return own if own.is_file() else shared_db_path() or own
 
 
 def long_path(p: Path) -> str:

@@ -8,6 +8,7 @@ from winfo.claude.view import WEEKDAYS, format_known_cost, format_tokens
 from winfo.config import ClaudeMeasure
 from winfo.ui.designs.base import Arc, Box, Circle, Drawing, Shape, Text, Zone
 from winfo.ui.theme import text_width
+from winfo.win32 import localtime
 from winfo.win32.glass import Shape as Pane
 
 if TYPE_CHECKING:
@@ -53,7 +54,7 @@ def short_resets(row: LimitRow, now: datetime, tz: tzinfo | None = None) -> tupl
     if left < timedelta(hours=24):
         hours, minutes = divmod(max(int(left.total_seconds()), 0) // 60, 60)
         return (f"{hours}h {minutes}m" if hours else f"{minutes}m",)
-    local = row.resets_at.astimezone(tz)
+    local = localtime.in_zone(row.resets_at, tz)
     day, half = WEEKDAYS[local.weekday()], "AM" if local.hour < 12 else "PM"
     at = f"{local.hour % 12 or 12}" + (f":{local.minute:02d}" if local.minute else "")
     return f"{day} {at} {half}", f"{day} {at}{half[0].lower()}", day

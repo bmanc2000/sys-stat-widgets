@@ -1,6 +1,6 @@
 """What is shown about Claude: the database and the current time turned into numbers and words. No Qt.
 
-``tz`` arguments default to the system's local zone (None).
+``tz`` arguments default to the zone the PC is in now (None).
 """
 
 from dataclasses import dataclass, field
@@ -13,6 +13,7 @@ from winfo.claude.pace import CORE_WINDOWS, STALE_S
 from winfo.claude.pricing import quote
 from winfo.config import ClaudeMeasure
 from winfo.view import UNKNOWN
+from winfo.win32 import localtime
 
 if TYPE_CHECKING:
     import sqlite3
@@ -128,7 +129,7 @@ def format_reset(resets_at: datetime, now: datetime, tz: tzinfo | None) -> str:
     left = resets_at - now
     if left <= timedelta(0):
         return _RESET_TEXT
-    local = resets_at.astimezone(tz)
+    local = localtime.in_zone(resets_at, tz)
     if left >= timedelta(hours=24):
         return f"Resets {WEEKDAYS[local.weekday()]} {_clock(local)}"
     hours, minutes = divmod(int(left.total_seconds()) // 60, 60)
@@ -265,7 +266,7 @@ def _total(days: list[DayUsage]) -> Usage:
 def empty_view(now: datetime, tz: tzinfo | None = None) -> ClaudeView:
     """What to show before anything could be read."""
     rows = [LimitRow(key, *window_label(key), None, "ok", _EMPTY_TEXT, "empty", None, None) for key in CORE_WINDOWS]
-    today = now.astimezone(tz).date()
+    today = localtime.in_zone(now, tz).date()
     days = [DayUsage(today - timedelta(days=n), Usage()) for n in range(_USAGE_DAYS - 1, -1, -1)]
     return ClaudeView(None, rows, usage_days=days, now=now)
 
@@ -288,7 +289,7 @@ def build_view(
     keys = [*CORE_WINDOWS, *sorted(snaps.keys() - set(CORE_WINDOWS))]
     rows = [_limit_row(key, snaps.get(key), now, cfg, tz) for key in keys]
 
-    today = now.astimezone(tz).date()
+    today = localtime.in_zone(now, tz).date()
     day_rows = store.usage_by_day(conn, today - timedelta(days=_USAGE_DAYS - 1), today, tz)
     usage_days = [_day_usage(rows) for rows in day_rows]
     usage_today, week, month = (_total(usage_days[-n:]) for n in (1, _WEEK_DAYS, _MONTH_DAYS))

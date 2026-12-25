@@ -171,6 +171,8 @@ def cli_run(args, home, stdin=b""):
 
 def test_cli_end_to_end_under_300ms(winfo_home, full):
     connect(paths.db_path()).close()
+    for window in full["rate_limits"].values():
+        window["resets_at"] = time.time() + 3600  # the command goes by the real clock
     stdin = json.dumps(full).encode()
     times = []
     for _ in range(5):
@@ -217,7 +219,7 @@ def test_main_prints_and_exits_zero_on_unexpected_error(monkeypatch, capsys):
 
 
 def test_statusline_imports_no_qt(winfo_home):
-    code = "import sys, winfo.cli_tools.statusline; print('PySide6' in sys.modules)"
+    code = "import sys, winfo.cli_tools.statusline; print('PySide6' in sys.modules or 'winfo.win32' in sys.modules)"
     result = cli_run(["-c", code], winfo_home)
     assert result.stdout.decode().strip() == "False", result.stderr
 
@@ -233,3 +235,19 @@ def test_main_does_not_print_twice_when_save_blows_up(monkeypatch, capsys):
         cli.main()
     assert exc.value.code == 0
     assert capsys.readouterr().out == "the line\n"
+
+
+def test_an_idle_session_does_not_bring_back_old_limits(tmp_path, out):
+    db = tmp_path / "u.db"
+    reset = NOW.timestamp() + 3600
+
+    def draw(minutes, used, resets_at=reset):
+        data = {"rate_limits": {"five_hour": {"used_percentage": used, "resets_at": resets_at}}}
+        run(json.dumps(data), out, db, datetime.fromtimestamp(NOW.timestamp() + 60 * minutes, UTC))
+
+    draw(0, 50)
+    draw(1, 10)
+    draw(2, 90, reset - 7200)
+    assert saved(db)["five_hour"].used_pct == 50
+    draw(61, 2, reset + 18000)
+    assert saved(db)["five_hour"].used_pct == 2

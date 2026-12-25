@@ -7,16 +7,14 @@ kept or logged.
 import json
 import logging
 import os
+import sqlite3
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO
+from typing import BinaryIO
 
 from winfo.claude import store
 from winfo.claude.models import MessageUsage
 from winfo.claude.paths import long_path
-
-if TYPE_CHECKING:
-    import sqlite3
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +36,12 @@ def _cache_write_1h(usage: dict[str, object], cache_write: int) -> int | None:
 
 def _text(value: object) -> str | None:
     """``value`` if it is a non-empty string, else None."""
-    return value if isinstance(value, str) and value else None
+    return _storable(value) if isinstance(value, str) and value else None
+
+
+def _storable(text: str) -> str:
+    """Without lone surrogates, half of a character each: JSON and Windows' file names can hold them, SQLite can't."""
+    return text.encode("utf-8", "backslashreplace").decode()
 
 
 def _timestamp(value: object) -> datetime | None:
@@ -104,8 +107,9 @@ def ingest_file(conn: sqlite3.Connection, path: Path, project: str) -> int:
 
     Raises OSError if the file cannot be read.
     """
-    key = os.path.abspath(path).removeprefix("\\\\?\\")
-    full = long_path(Path(key))
+    whole = os.path.abspath(path).removeprefix("\\\\?\\")
+    key, project = _storable(whole), _storable(project)
+    full = long_path(Path(whole))
     info = os.stat(full)
     state = store.get_ingest_state(conn, key)
     if state is not None and (state.size, state.mtime) == (info.st_size, info.st_mtime):
@@ -137,6 +141,10 @@ def _warn_unreadable(error: OSError) -> None:
     log.warning("Cannot read session log: %s", error)
 
 
+# What one file can be at fault for. Anything else, such as a database that is locked, concerns them all.
+_FAULTS_OF_A_FILE = (ValueError, OverflowError, sqlite3.DataError, sqlite3.IntegrityError, sqlite3.InterfaceError)
+
+
 def ingest_all(conn: sqlite3.Connection, projects_dir: Path) -> int:
     """Ingest every ``*.jsonl`` under ``projects_dir``. Returns the number of messages saved."""
     base = projects_dir.absolute()
@@ -153,6 +161,8 @@ def ingest_all(conn: sqlite3.Connection, projects_dir: Path) -> int:
                 saved += ingest_file(conn, base / relative, relative.parts[0])
             except OSError as error:
                 _warn_unreadable(error)
+            except _FAULTS_OF_A_FILE as error:
+                log.warning("Skipped a session log (%s)", type(error).__name__)  # not its text, which could quote it
     return saved
 
 
@@ -181,7 +191,7 @@ def load_backfill(conn: sqlite3.Connection, stats_cache: Path) -> int:
         for model, value in by_model:
             tokens = _count(value)
             if model and tokens is not None:
-                rows[day, model] = tokens
+                rows[day, _storable(model)] = tokens
 
     if rows:
         store.upsert_backfill(conn, rows)

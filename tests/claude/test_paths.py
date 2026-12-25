@@ -24,6 +24,12 @@ def test_own_database_unless_claude_usage_has_one(tmp_path):
     assert paths.db_path() == folder / "usage.db"
 
 
+def test_own_history_does_not_vanish_when_claude_usage_comes_later(usage_db):
+    assert paths.db_path() == usage_db
+    paths.own_db_path().touch()
+    assert paths.db_path() == paths.own_db_path()
+
+
 def test_a_winfo_on_trial_leaves_the_real_history_alone(tmp_path, monkeypatch):
     (tmp_path / "claude-usage").mkdir()
     db = tmp_path / "claude-usage" / "usage.db"

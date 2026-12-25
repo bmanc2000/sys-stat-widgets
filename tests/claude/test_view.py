@@ -432,3 +432,20 @@ def test_today_begins_at_local_midnight(conn):
 def test_plan_and_age_of_the_tokens(conn):
     v = view(conn, plan="Max", last_ingest=NOW - timedelta(seconds=75))
     assert (v.plan, v.tokens_read_at) == ("Max", NOW - timedelta(seconds=75))
+
+
+def test_times_are_those_of_the_place_the_pc_is_in_now(conn, monkeypatch):
+    """Python itself keeps the time zone it found at the start."""
+    from winfo.ui.designs.claude_parts import short_resets
+    from winfo.win32 import localtime
+
+    tokyo, from_utc = localtime.find_zone("Asia/Tokyo"), localtime.from_utc
+    monkeypatch.setattr(localtime, "from_utc", lambda at, zone=None: from_utc(at, zone or tokyo))
+    now = datetime(2026, 12, 23, 20, 0, tzinfo=UTC)  # already the 24th in Tokyo
+    resets_at = datetime(2026, 12, 25, 20, 30, tzinfo=UTC)
+    assert format_reset(resets_at, now, None) == "Resets Sat 5:30 AM"
+    assert empty_view(now).usage_days[-1].day == date(2026, 12, 24)
+    store.save_limit_snapshots(conn, [LimitSnapshot("seven_day", 1.0, resets_at, now, "api")])
+    built = build_view(conn, now, Config(), None)
+    assert built.usage_days[-1].day == date(2026, 12, 24)
+    assert short_resets(next(r for r in built.limits if r.key == "seven_day"), now)[0] == "Sat 5:30 AM"

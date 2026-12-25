@@ -388,3 +388,51 @@ def test_status_line_is_changed_only_as_asked(make, claude_dir, monkeypatch):
     assert "statusLine" in json.loads(settings.read_text(encoding="utf-8"))
     service.disconnect_line()
     assert (told[-1].line, told[-1].problem) == (Line.NONE, "")
+
+
+# --- a damaged database -----------------------------------------------------------------------
+
+
+def damage(path):
+    """The first page stays, so that it still opens."""
+    with closing(store.connect(path)) as conn:
+        store.save_limit_snapshots(conn, [LimitSnapshot("five_hour", 5.0, None, NOW, "api")])
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    content = path.read_bytes()
+    path.write_bytes(content[:4096] + bytes(b ^ 0xA5 for b in content[4096:]))
+
+
+def test_own_damaged_database_is_made_again_from_the_logs(make, run, claude_dir, caplog):
+    message = {
+        "type": "assistant",
+        "timestamp": NOW.isoformat(),
+        "requestId": "r1",
+        "message": {"id": "m1", "model": "claude-opus-5-6", "usage": {"input_tokens": 7}},
+    }
+    (claude_dir / "projects" / "p").mkdir()
+    (claude_dir / "projects" / "p" / "s.jsonl").write_text(json.dumps(message) + "\n", encoding="utf-8")
+    own = paths.own_db_path()
+    own.parent.mkdir(parents=True, exist_ok=True)
+    damage(own)
+    service = make(NO_BACKUP)
+    for _ in range(3):
+        run(service, 1)
+    assert service.views[-1].today.total_tokens == 7
+    assert service.views[-1].refresh_error is None
+    assert len(list(own.parent.glob("claude.damaged-*.db"))) == 1
+    assert "was damaged" in caplog.text
+    assert not service.status().damaged
+
+
+def test_a_damaged_database_of_claude_usage_is_only_reported(make, run, usage_db):
+    damage(usage_db)
+    before = usage_db.read_bytes()
+    service = make(NO_BACKUP)
+    told = []
+    service.status_changed.connect(lambda: told.append(service.status().damaged))
+    run(service)
+    assert told == [True]
+    assert service.status().shared
+    assert usage_db.read_bytes() == before
+    assert [p.name for p in usage_db.parent.glob("*.db")] == ["usage.db"]
+    assert not paths.own_db_path().exists()

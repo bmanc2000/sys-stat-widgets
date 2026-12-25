@@ -7,6 +7,7 @@ never stops the timer.
 
 import contextlib
 import logging
+import sqlite3
 import threading
 import time
 from contextlib import closing
@@ -22,7 +23,6 @@ from winfo.claude.view import REFRESH_FAILED_TEXT, ClaudeView, LastPoll, build_v
 from winfo.config import Config
 
 if TYPE_CHECKING:
-    import sqlite3
     from collections.abc import Callable
     from pathlib import Path
 
@@ -55,7 +55,7 @@ def ask_anthropic(conn: sqlite3.Connection, credentials: Path, now: datetime) ->
 class ClaudeService(QObject):
     updated = Signal(object)  # a ClaudeView
     status_changed = Signal()
-    _ended = Signal(str, bool, object)  # kind of job, whether it worked and its result, from its thread
+    _ended = Signal(str, bool, bool, object)  # kind of job, if it worked, if the database is damaged, and its result
 
     def __init__(
         self,
@@ -74,6 +74,8 @@ class ClaudeService(QObject):
         self._failures = 0  # of looks, in a row
         self._failed: set[str] = set()  # kinds of jobs that failed last time
         self._newer = False
+        self._damaged: set[str] = set()  # kinds of jobs for which claude-usage's database was found to be damaged
+        self._setting_aside = threading.Lock()
         self._problem = ""
         self._plan: str | None = None
         self._plan_wanted = True
@@ -137,7 +139,13 @@ class ClaudeService(QObject):
     # --- Claude Code's status line ------------------------------------------------------------
 
     def status(self) -> ClaudeStatus:
-        return ClaudeStatus(setup.line_state(), self._problem, paths.shared_db_path() is not None, self._newer)
+        return ClaudeStatus(
+            setup.line_state(),
+            self._problem,
+            shared=paths.db_path() != paths.own_db_path(),
+            damaged=bool(self._damaged),
+            newer=self._newer,
+        )
 
     def connect_line(self) -> None:
         """As the user asks. The only thing, with the next one, that changes anything of Claude Code's."""
@@ -163,14 +171,20 @@ class ClaudeService(QObject):
             return False
 
         def run() -> None:
-            worked, result = False, None
+            worked, damaged, result = False, False, None
             try:
-                result = job()
+                try:
+                    result = job()
+                except sqlite3.DatabaseError as e:
+                    if not store.is_damage(e) or not self._begin_anew():
+                        raise
+                    result = job()
                 worked = True
             except Exception as e:
                 self._note_failure(kind, e)
+                damaged = isinstance(e, sqlite3.DatabaseError) and store.is_damage(e)
             with contextlib.suppress(RuntimeError):  # winfo has ended meanwhile
-                self._ended.emit(kind, worked, result)
+                self._ended.emit(kind, worked, damaged, result)
 
         self._jobs[kind] = threading.Thread(target=run, name=f"claude: {kind}", daemon=True)
         self._jobs[kind].start()
@@ -183,9 +197,28 @@ class ClaudeService(QObject):
         detail = type(error).__name__ if kind == ASK else f"{type(error).__name__}: {error}"
         log.error("Claude: could not %s (%s)", kind, detail)
 
-    def _job_ended(self, kind: str, worked: bool, result: object) -> None:
+    def _begin_anew(self) -> bool:
+        """After a job found the database damaged. winfo's own is put aside: a new one is filled from the logs again.
+
+        That of claude-usage is never touched. Whether there is a database to try again with.
+        """
+        with self._setting_aside:
+            own = paths.own_db_path()
+            if paths.db_path() != own:
+                return False
+            if not store.set_aside(own):
+                return False
+            self._backfilled = False
+            self._logs_started = None  # at the next tick
+            return True
+
+    def _job_ended(self, kind: str, worked: bool, damaged: bool, result: object) -> None:
         self._jobs.pop(kind, None)
         (self._failed.discard if worked else self._failed.add)(kind)
+        before = bool(self._damaged)
+        (self._damaged.add if damaged else self._damaged.discard)(kind)
+        if bool(self._damaged) != before:
+            self.status_changed.emit()
         if kind == ASK and result:  # there is nothing in it if asking failed, and always a core window if not
             self._last_poll = result
         if kind == READ_LOGS and worked and result is not None:

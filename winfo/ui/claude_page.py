@@ -118,7 +118,12 @@ class ClaudePage(QWidget):
         self.problem.setVisible(bool(status.problem))
         self.connect_button.setVisible(status.line is Line.NONE)
         self.disconnect_button.setVisible(status.line is Line.OURS)
-        if status.newer:
+        if status.damaged and status.shared:
+            history = (
+                "The history of claude-usage on this PC is damaged, so winfo can't read it. winfo leaves the file as "
+                "it is: %LOCALAPPDATA%\\claude-usage\\usage.db"
+            )
+        elif status.newer:
             history = "A newer claude-usage keeps the history on this PC. winfo can only read it. Update winfo."
         elif status.shared:
             history = "Uses the history of claude-usage on this PC."

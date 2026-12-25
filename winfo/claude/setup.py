@@ -1,7 +1,8 @@
 """Claude Code's status line: whether it is winfo's, and setting or removing it, as the user asks.
 
 This is the one place that writes to Claude Code's folder, and only to the ``statusLine`` of ``settings.json``, after
-keeping a copy. Another program's status line is never replaced. No Qt, so that the command starts fast.
+keeping a copy, and only if everything else in it stays as it is. Another program's status line is never replaced. No
+Qt, so that the command starts fast.
 """
 
 import contextlib
@@ -9,6 +10,8 @@ import json
 import logging
 import shutil
 from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -43,6 +46,7 @@ class ClaudeStatus:
     line: Line = Line.NO_CLAUDE
     problem: str = ""  # why the last change did not work
     shared: bool = False  # with claude-usage
+    damaged: bool = False  # that database can't be read
     newer: bool = False  # the database is of a later claude-usage, so winfo only reads it
 
 
@@ -95,6 +99,19 @@ def _parse(content: bytes | None) -> dict:
     return data
 
 
+def _exactly(content: bytes | None) -> dict:
+    """The settings with every digit of their numbers. Raises ``ValueError`` if a key is there twice."""
+
+    def once(pairs: list[tuple[str, object]]) -> dict:
+        if len(found := dict(pairs)) != len(pairs):
+            raise ValueError("a key is there twice")
+        return found
+
+    if content is None:
+        return {}
+    return json.loads(content.decode("utf-8-sig"), parse_float=Decimal, object_pairs_hook=once)
+
+
 def _state(data: dict) -> Line:
     entry = data.get("statusLine")
     if entry is None:
@@ -114,10 +131,12 @@ def _change(expected: Line, change) -> Line:
         data = _parse(before)
         if (state := _state(data)) is not expected:
             return state
-        temporary.write_bytes((json.dumps(change(data), indent=2, ensure_ascii=False) + "\n").encode())
-        backup = settings.with_name(settings.name + BACKUP_SUFFIX)
-        if before is not None and not backup.exists():  # the first one is kept: it is from before winfo
-            backup.write_bytes(before)
+        after = (json.dumps(change(data), indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode()
+        if _exactly(after) != change(_exactly(before)):  # such as a number with more digits than Python keeps
+            raise ValueError("not all settings would stay as they are")
+        temporary.write_bytes(after)
+        if before is not None:
+            _keep_copy(settings, before)
         if _read(settings) != before:
             raise OSError("settings.json was changed at the same moment")
         temporary.replace(settings)
@@ -129,6 +148,19 @@ def _change(expected: Line, change) -> Line:
             temporary.unlink(missing_ok=True)
         return Line.FAILED
     return line_state()
+
+
+def _keep_copy(settings: Path, content: bytes) -> None:
+    """The first copy is from before winfo. Each later change adds one beside it."""
+    stamp = f"{datetime.now():%Y%m%d-%H%M%S}"  # noqa: DTZ005 - local time, for the user to recognize
+    for end in ("", f"-{stamp}", *(f"-{stamp}-{n}" for n in range(1, 100))):
+        with (
+            contextlib.suppress(FileExistsError),
+            settings.with_name(settings.name + BACKUP_SUFFIX + end).open("xb") as f,
+        ):
+            f.write(content)
+            return
+    raise FileExistsError(settings.name + BACKUP_SUFFIX)
 
 
 MESSAGES = {

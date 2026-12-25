@@ -6,12 +6,12 @@ Timestamps are stored as UTC ISO-8601 text. Connections are in autocommit mode; 
 function wraps its statements in one ``BEGIN IMMEDIATE`` transaction.
 """
 
+import logging
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
-from datetime import time as day_time
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
@@ -73,6 +73,15 @@ MIGRATIONS = [
     """,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)  # claude-usage writes to the same file, so never beyond its own version, which is 3
+
+
+STATUS_LINE = "statusline"  # the source of limits that can be old; the answers of Anthropic's endpoint never are
+_LONGEST_WINDOW = timedelta(days=8)
+_SAME_RESET = timedelta(minutes=5)  # the two sources round the time differently
+_HIGHEST = "used_pct DESC, captured_at DESC"
+
+
+log = logging.getLogger(__name__)
 
 
 class NewerDatabaseError(Exception):
@@ -155,6 +164,40 @@ def connect(path: Path | None = None, busy_timeout_ms: int = 5000) -> sqlite3.Co
     return conn
 
 
+def is_damage(error: sqlite3.DatabaseError) -> bool:
+    """Whether the file is damaged, or no database at all."""
+    code = getattr(error, "sqlite_errorcode", None)
+    return code is not None and code & 0xFF in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB)
+
+
+def set_aside(path: Path) -> bool:
+    """Give a damaged database another name, so that a new one can take its place.
+
+    True also if it is in order, as another thread was faster. False if it can't be done now, such as while the status
+    line has it open.
+    """
+    try:
+        with closing(connect(path)) as conn:
+            if conn.execute("PRAGMA quick_check(1)").fetchone()[0] == "ok":
+                return True
+    except sqlite3.DatabaseError as e:
+        if not is_damage(e):
+            return False
+    stamp = f"{datetime.now():%Y%m%d-%H%M%S}"  # noqa: DTZ005 - local time, for the user to recognize
+    kept = path.with_name(f"{path.stem}.damaged-{stamp}{path.suffix}")
+    try:
+        path.rename(kept)
+        for end in ("-wal", "-shm"):
+            beside = path.with_name(path.name + end)
+            if beside.exists():
+                beside.rename(kept.with_name(kept.name + end))
+    except OSError as e:
+        log.warning("The damaged %s could not be put aside (%s)", path.name, type(e).__name__)
+        return False
+    log.warning("%s was damaged. It is kept as %s, and a new one is made from Claude Code's logs", path.name, kept)
+    return True
+
+
 def _enable_wal(conn: sqlite3.Connection, busy_timeout_ms: int) -> None:
     # Switching a new file to WAL fails at once, ignoring the busy timeout, if another connection
     # is doing the same (the app and the status line can both be first). So retry here.
@@ -217,20 +260,25 @@ def save_limit_snapshots(conn: sqlite3.Connection, snaps: list[LimitSnapshot], d
     """Insert snapshots, skipping repeats of the latest row for the same window and source.
 
     A repeat has equal ``used_pct`` and ``resets_at`` and follows that row by less than ``dedupe_s``
-    seconds. Returns the number of rows written.
+    seconds. What the status line says of an earlier state is skipped too, see ``_is_older``. Returns the number of
+    rows written.
     """
     written = 0
     with _transaction(conn):
         for s in snaps:
             captured = _to_text(s.captured_at)
             resets = None if s.resets_at is None else _to_text(s.resets_at)
+            if s.source == STATUS_LINE and _is_older(s, _latest_limit(conn, s.window)):
+                continue
             last = conn.execute(
-                "SELECT captured_at, used_pct, resets_at FROM limit_snapshot"
-                " WHERE window = ? AND source = ? ORDER BY captured_at DESC, id DESC LIMIT 1",
-                (s.window, s.source),
+                "SELECT captured_at, used_pct, resets_at, source FROM limit_snapshot"
+                # An answer is a repeat only if the status line has said nothing since.
+                " WHERE window = ? AND source IN (?, ?) ORDER BY captured_at DESC, id DESC LIMIT 1",
+                (s.window, s.source, STATUS_LINE),
             ).fetchone()
             if (
                 last is not None
+                and last["source"] == s.source
                 and last["used_pct"] == s.used_pct
                 and last["resets_at"] == resets
                 and s.captured_at - datetime.fromisoformat(last["captured_at"]) < timedelta(seconds=dedupe_s)
@@ -245,18 +293,64 @@ def save_limit_snapshots(conn: sqlite3.Connection, snaps: list[LimitSnapshot], d
 
 
 def latest_limits(conn: sqlite3.Connection) -> dict[str, LimitSnapshot]:
-    """The newest snapshot of each window, whichever source it came from."""
-    rows = conn.execute(
-        "SELECT s.* FROM (SELECT DISTINCT window FROM limit_snapshot) AS w"
-        " JOIN limit_snapshot AS s ON s.id = ("
-        "SELECT id FROM limit_snapshot WHERE window = w.window ORDER BY captured_at DESC, id DESC LIMIT 1)"
-    )
-    return {
-        r["window"]: LimitSnapshot(
-            r["window"], r["used_pct"], _from_text(r["resets_at"]), _from_text(r["captured_at"]), r["source"]
+    """The current state of each window, whichever source it came from.
+
+    A session of Claude Code that nobody uses passes the limits it knew last each time it draws its status line, and
+    claude-usage saves those too. So the newest snapshot is not always the current one, see ``_is_older``.
+    """
+    windows = [r[0] for r in conn.execute("SELECT DISTINCT window FROM limit_snapshot")]
+    return {window: found for window in windows if (found := _latest_limit(conn, window)) is not None}
+
+
+def _latest_limit(conn: sqlite3.Connection, window: str) -> LimitSnapshot | None:
+    def first(where: str, order: str, *values: str) -> LimitSnapshot | None:
+        r = conn.execute(
+            f"SELECT * FROM limit_snapshot WHERE window = ? AND {where} ORDER BY {order}, id DESC LIMIT 1",
+            (window, *values),
+        ).fetchone()
+        if r is None:
+            return None
+        return LimitSnapshot(
+            window, r["used_pct"], _from_text(r["resets_at"]), _from_text(r["captured_at"]), r["source"]
         )
-        for r in rows
-    }
+
+    answer = first("source <> ?", "captured_at DESC", STATUS_LINE)
+    told = first("source = ?", "captured_at DESC", STATUS_LINE)
+    if told is None or (answer is not None and answer.captured_at >= told.captured_at):
+        return answer
+    since = told.captured_at - _LONGEST_WINDOW  # what is older says nothing about the window of now
+    if answer is not None:
+        since = max(since, answer.captured_at)
+    of_line = "source = ? AND captured_at > ?"
+    values = STATUS_LINE, _to_text(since)
+    # Of the window that ends last, the highest use; it only goes up until the window starts again.
+    best = first(f"{of_line} AND resets_at > captured_at", "resets_at DESC", *values)
+    if best is not None:
+        begin = _to_text(best.resets_at - _SAME_RESET)
+        best = first(f"{of_line} AND resets_at > captured_at AND resets_at >= ?", _HIGHEST, *values, begin)
+    undated = first(f"{of_line} AND resets_at IS NULL", "captured_at DESC", *values)
+    for snap in (best, undated):
+        if (
+            snap is not None
+            and not _is_older(snap, answer)
+            and (answer is None or snap.captured_at > answer.captured_at)
+        ):
+            answer = snap
+    return answer
+
+
+def _is_older(told: LimitSnapshot, known: LimitSnapshot | None) -> bool:
+    """Whether the status line tells of an earlier state than the one that is known: its window has ended, or ends
+    before the known one, or is the same one with less use.
+    """
+    if told.resets_at is not None and told.resets_at <= told.captured_at:
+        return True
+    if known is None or known.resets_at is None:
+        return False
+    if told.resets_at is None:
+        return known.resets_at > told.captured_at and told.used_pct < known.used_pct
+    later = told.resets_at - known.resets_at
+    return later < -_SAME_RESET or (later <= _SAME_RESET and told.used_pct < known.used_pct)
 
 
 def latest_capture(conn: sqlite3.Connection, source: str) -> datetime | None:
@@ -319,7 +413,7 @@ def upsert_backfill(conn: sqlite3.Connection, rows: dict[tuple[date, str], int])
 def usage_by_day(conn: sqlite3.Connection, start: date, end: date, tz: tzinfo | None = None) -> list[DayRows]:
     """One entry per local day from ``start`` to ``end`` inclusive, added up by what decides the price.
 
-    ``tz`` defaults to the system's local zone. Days with no messages fall back to backfill.
+    ``tz`` defaults to the zone the PC is in now. Days with no messages fall back to backfill.
     """
     from_backfill: dict[date, dict[str, int]] = {}
     for r in conn.execute(
@@ -330,7 +424,9 @@ def usage_by_day(conn: sqlite3.Connection, start: date, end: date, tz: tzinfo | 
 
     # Adding up in SQL between the UTC times of local midnights keeps this fast, and right in every time zone.
     days = [start + timedelta(days=i) for i in range((end - start).days + 1)]
-    midnights = [_to_text(_midnight(day, tz)) for day in (*days, end + timedelta(days=1))]
+    from winfo.win32.localtime import midnight  # the status line, which has to be fast, does without ctypes
+
+    midnights = [_to_text(midnight(day, tz)) for day in (*days, end + timedelta(days=1))]
     result = []
     for day, (lower, upper) in zip(days, pairwise(midnights), strict=True):
         rows = [
@@ -339,12 +435,6 @@ def usage_by_day(conn: sqlite3.Connection, start: date, end: date, tz: tzinfo | 
         ]
         result.append(DayRows(day, rows, {} if rows else from_backfill.get(day, {})))
     return result
-
-
-def _midnight(day: date, tz: tzinfo | None) -> datetime:
-    """When a local day starts, in UTC."""
-    # A naive datetime is taken as system local time by astimezone, which is what tz None means.
-    return datetime.combine(day, day_time(), tz).astimezone(UTC)
 
 
 def record_api_status(conn: sqlite3.Connection, at: datetime, error: str | None) -> None:

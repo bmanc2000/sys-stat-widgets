@@ -85,6 +85,8 @@ def test_history(page):
     assert "on this PC, never what you" in text()
     assert text(shared=True) == "Uses the history of claude-usage on this PC."
     assert "only read" in text(shared=True, newer=True)
+    assert "is damaged" in text(shared=True, damaged=True)
+    assert "damaged" not in text(damaged=True)  # winfo's own is made again
 
 
 @pytest.mark.parametrize(("width", "beside"), [(390, False), (560, True)])

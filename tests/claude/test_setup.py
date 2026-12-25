@@ -86,11 +86,45 @@ def test_settings_with_a_byte_order_mark(settings):
     assert read(settings) == {"model": "opus", "statusLine": OURS}
 
 
-def test_the_first_copy_is_kept(settings):
+def test_each_change_keeps_a_copy_and_the_first_one_stays(settings):
+    def copies():
+        return {p.read_text(encoding="utf-8") for p in settings.parent.glob("settings.json.bak-winfo-*")}
+
     backup(settings).write_text("original", encoding="utf-8")
-    put(settings)
+    put(settings, model="opus")
+    contents = set()
+    for change in (add_line, remove_line, add_line):
+        contents.add(settings.read_text(encoding="utf-8"))
+        change()
+        assert backup(settings).read_text(encoding="utf-8") == "original"
+        assert copies() == contents
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "1e999",  # not a number Python can hold
+        "NaN",
+        "0.12345678901234567890123",  # more digits than it keeps
+        '{"a": 1, "a": 2}',
+        f'"{chr(92)}ud800"',  # half a character
+    ],
+)
+def test_nothing_is_written_if_a_setting_would_change(settings, value, caplog):
+    before = f'{{"other": {value}}}'.encode()
+    settings.write_bytes(before)
+    assert add_line() is Line.FAILED
+    assert settings.read_bytes() == before
+    assert not list(settings.parent.glob("settings.json?*"))
+
+
+def test_unusual_settings_stay_as_they_are(settings):
+    settings.write_text(
+        '{"n": 12345678901234567890123, "f": 1.50, "e": 1e-7, "t": [true, null, "é"]}', encoding="utf-8"
+    )
     assert add_line() is Line.OURS
-    assert backup(settings).read_text(encoding="utf-8") == "original"
+    assert remove_line() is Line.NONE
+    assert read(settings) == {"n": 12345678901234567890123, "f": 1.5, "e": 1e-7, "t": [True, None, "é"]}
 
 
 def test_nothing_is_made_without_claude_code():
@@ -146,6 +180,10 @@ def test_command(settings, capsys):
     put(settings, statusLine=OTHERS)
     assert claude_setup.main(["--add"]) == 1
     assert "left alone" in capsys.readouterr().out
+    assert claude_setup.main(["--remove"]) == 0  # nothing of winfo's is left
+    settings.write_text("{ not json", encoding="utf-8")
+    assert claude_setup.main(["--remove"]) == 1
+    put(settings, statusLine=OTHERS)
     assert read(settings) == {"statusLine": OTHERS}
     with pytest.raises(SystemExit):
         claude_setup.main([])

@@ -19,10 +19,12 @@ from winfo.claude.store import (
     connect,
     get_api_status,
     get_ingest_state,
+    is_damage,
     latest_capture,
     latest_limits,
     record_api_status,
     save_limit_snapshots,
+    set_aside,
     set_ingest_state,
     upsert_backfill,
     upsert_messages,
@@ -176,9 +178,9 @@ def test_latest_capture(conn):
 
 def test_timestamps_stored_as_utc(conn):
     local = T0.astimezone(timezone(timedelta(hours=-8)))
-    save_limit_snapshots(conn, [snap(local, resets_at=local)])
+    save_limit_snapshots(conn, [snap(local, resets_at=local + timedelta(hours=1))])
     row = conn.execute("SELECT captured_at, resets_at FROM limit_snapshot").fetchone()
-    assert tuple(row) == (T0.isoformat(), T0.isoformat())
+    assert tuple(row) == (T0.isoformat(), (T0 + timedelta(hours=1)).isoformat())
 
 
 @pytest.mark.parametrize(
@@ -321,3 +323,92 @@ def test_writer_waits_for_lock_then_gives_up(tmp_path):
         assert not waiter.in_transaction
         holder.rollback()
         assert save_limit_snapshots(waiter, [snap()]) == 1
+
+
+# --- an idle session passes old limits --------------------------------------------------------
+
+RESET = T0 + timedelta(hours=2)
+
+
+def told(minutes, pct, resets_at=RESET, source="statusline"):
+    return snap(T0 + timedelta(minutes=minutes), pct, source=source, resets_at=resets_at)
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        told(5, 20.0),  # less use
+        told(5, 90.0, RESET - timedelta(hours=5)),  # an earlier window
+        told(5, 90.0, T0 + timedelta(minutes=5)),  # one that has ended
+        told(5, 20.0, None),
+    ],
+)
+@pytest.mark.parametrize("source", ["statusline", "api"])
+def test_what_an_idle_session_says_is_not_the_current_state(conn, old, source):
+    known = told(0, 40.0, source=source)
+    save_limit_snapshots(conn, [known])
+    assert save_limit_snapshots(conn, [old]) == 0
+    # claude-usage's status line does save it.
+    resets = old.resets_at and old.resets_at.isoformat()
+    conn.execute(
+        "INSERT INTO limit_snapshot (captured_at, source, window, used_pct, resets_at) VALUES (?, ?, ?, ?, ?)",
+        (old.captured_at.isoformat(), old.source, old.window, old.used_pct, resets),
+    )
+    assert latest_limits(conn) == {"five_hour": known}
+    more = told(6, 41.0, RESET + timedelta(seconds=0.4))  # from a session that is used
+    assert save_limit_snapshots(conn, [more]) == 1
+    assert latest_limits(conn) == {"five_hour": more}
+
+
+def test_limits_that_start_again_count_at_once(conn):
+    save_limit_snapshots(conn, [told(0, 80.0)])
+    again = told(125, 1.0, RESET + timedelta(hours=5))
+    save_limit_snapshots(conn, [again])
+    save_limit_snapshots(conn, [told(126, 80.0)])
+    assert latest_limits(conn) == {"five_hour": again}
+    early = told(130, 0.0, RESET + timedelta(hours=9))  # before the time that was known
+    save_limit_snapshots(conn, [early])
+    assert latest_limits(conn) == {"five_hour": early}
+
+
+def test_the_answer_of_the_endpoint_always_counts(conn):
+    answer = told(10, 5.0, source="api")
+    save_limit_snapshots(conn, [told(0, 80.0), answer])
+    assert latest_limits(conn) == {"five_hour": answer}
+    save_limit_snapshots(conn, [told(10.2, 80.0)])
+    same = told(10.5, 5.0, source="api")
+    save_limit_snapshots(conn, [same])  # not a repeat, as something else was said in between
+    assert latest_limits(conn) == {"five_hour": same}
+
+
+# --- the PC's time zone -----------------------------------------------------------------------
+
+
+def test_days_begin_where_the_pc_is_now(conn, monkeypatch):
+    """Python itself keeps the time zone it found at the start."""
+    from winfo.win32 import localtime
+
+    tokyo, to_utc = localtime.find_zone("Asia/Tokyo"), localtime.to_utc
+    monkeypatch.setattr(localtime, "to_utc", lambda at, zone=None: to_utc(at, zone or tokyo))
+    midnight = datetime(2026, 12, 23, 15, tzinfo=UTC)
+    upsert_messages(conn, [msg(ts=midnight - timedelta(minutes=1)), msg("m2", ts=midnight)])
+    days = usage_by_day(conn, date(2026, 12, 23), date(2026, 12, 24))
+    assert [len(d.messages) for d in days] == [1, 1]
+
+
+# --- a damaged file ---------------------------------------------------------------------------
+
+
+def test_a_damaged_database_is_put_aside_under_another_name(tmp_path):
+    path = tmp_path / "claude.db"
+    path.write_bytes(b"not a database at all" * 100)
+    with pytest.raises(sqlite3.DatabaseError) as error:
+        connect(path)
+    assert is_damage(error.value)
+    assert set_aside(path)
+    (kept,) = tmp_path.glob("claude.damaged-*.db")
+    assert kept.read_bytes().startswith(b"not a database")
+    assert not path.exists()
+    with closing(connect(path)):
+        assert set_aside(path)  # one that is in order stays
+    assert path.exists()
