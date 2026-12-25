@@ -1,6 +1,6 @@
 """The settings window: an ordinary window in Windows' own look. Every change applies at once and is saved."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import QRectF, QSignalBlocker, QSize, Qt, Signal
@@ -25,8 +25,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from winfo import placement
-from winfo.config import OPACITY_RANGE, Align, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
+from winfo import calendars, placement
+from winfo.calendars import Outlooks
+from winfo.config import OPACITY_RANGE, Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.ui.designs import get_design
 from winfo.ui.painting import painting
 from winfo.ui.toolbar import LAYER_NAMES
@@ -60,6 +61,12 @@ _ALIGN_NAMES = {
     True: {Align.START: "Top", Align.MIDDLE: "Middle", Align.END: "Bottom"},  # upright
     False: {Align.START: "Left", Align.MIDDLE: "Middle", Align.END: "Right"},
 }
+_CALENDAR_NAMES = {
+    CalendarApp.AUTOMATIC: "Automatic",
+    CalendarApp.GOOGLE: "Google Calendar",
+    CalendarApp.OUTLOOK: "Outlook app",
+    CalendarApp.OUTLOOK_WEB: "Outlook on the web",
+}
 _THEME_NAMES = {Theme.DARK: "Dark", Theme.LIGHT: "Light"}
 _NOTHING_TO_SHOW = {
     GadgetId.GPU: "GPU is hidden because Windows reports no graphics card.",
@@ -82,6 +89,8 @@ class Facts:
     empty: tuple[GadgetId, ...] = ()  # this PC has nothing to show in them
     blur_missing: bool = False
     starts_at_login: bool = False
+    outlooks: Outlooks = field(default_factory=Outlooks)
+    events_refused: bool = False
 
 
 class SettingsWindow(QWidget):
@@ -108,6 +117,7 @@ class SettingsWindow(QWidget):
             ("Layer", self._layer_section()),
             ("Glass", self._glass_section()),
             ("Gadgets", self._gadget_section()),
+            ("Calendar", self._calendar_section()),
             ("Readings", self._reading_section()),
         ):
             label = QLabel(title)
@@ -256,6 +266,24 @@ class SettingsWindow(QWidget):
         self.gadget_note = _note("")
         return _stacked(self.gadgets, row, self.gadget_note)
 
+    def _calendar_section(self) -> QWidget:
+        self.calendar = _ComboBox()
+        self.calendar.setAccessibleName("Open dates in")
+        for app, name in _CALENDAR_NAMES.items():
+            self.calendar.addItem(name, app)
+        self.calendar.activated.connect(
+            lambda _: self._change_config(calendar=CalendarApp(self.calendar.currentData()))
+        )
+        row = QWidget()
+        line = QHBoxLayout(row)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.addWidget(QLabel("Open dates in"))
+        line.addWidget(self.calendar, 1)
+        self.events = QCheckBox("Show events from Outlook")
+        self.events.toggled.connect(lambda on: self._change_config(outlook_events=on))
+        self.calendar_note = _note("")
+        return _stacked(row, self.events, self.calendar_note)
+
     def _reading_section(self) -> QWidget:
         section = QWidget()
         form = QFormLayout(section)
@@ -351,7 +379,7 @@ class SettingsWindow(QWidget):
         strip, facts = self._strip, self._facts
         inputs = (
             *(*self.designs.values(), self.transparency, self.blur, self.second_hand),
-            *(self.gadgets, self.display, self.gpu, self.network),
+            *(self.gadgets, self.display, self.gpu, self.network, self.calendar, self.events),
         )
         blockers = [QSignalBlocker(widget) for widget in inputs]
         self.designs[strip.design].setChecked(True)
@@ -377,6 +405,7 @@ class SettingsWindow(QWidget):
         _fill_names(self.gpu, "The busiest", facts.gpus, self._config.gpu)
         _fill_names(self.network, "All connected", facts.adapters, self._config.network)
         self._fill_drives()
+        self._fill_calendar()
         del blockers
 
     def _fill_displays(self) -> None:
@@ -408,6 +437,16 @@ class SettingsWindow(QWidget):
         self.gadget_note.setText("\n".join(notes))
         self.gadget_note.setVisible(bool(notes))
         self._sync_move_buttons()
+
+    def _fill_calendar(self) -> None:
+        app, outlooks = self._config.calendar, self._facts.outlooks
+        self.calendar.setCurrentIndex(list(_CALENDAR_NAMES).index(app))
+        possible = calendars.events_possible(calendars.opens(app, outlooks), outlooks)
+        self.events.setEnabled(possible)
+        self.events.setChecked(possible and self._config.outlook_events)
+        self.calendar_note.setText(
+            calendars.explain(app, outlooks, self._config.outlook_events, self._facts.events_refused)
+        )
 
     def _fill_drives(self) -> None:
         letters = sorted({*self._facts.drives, *self._config.drives})

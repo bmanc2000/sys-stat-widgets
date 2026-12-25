@@ -12,7 +12,8 @@ import zlib
 from pathlib import Path
 from typing import TYPE_CHECKING, override
 
-from PySide6.QtCore import QCoreApplication, QLockFile, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QLockFile, QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -151,7 +152,7 @@ class App(QObject):
         # Imported after the single-instance check, so a launch that only asks the first to show skips them.
         from winfo.sensors.sampler import Sampler
         from winfo.sensors.source import WindowsSource
-        from winfo.service import SamplerService, Settings
+        from winfo.service import CalendarService, SamplerService, Settings
         from winfo.ui.controller import StripController
         from winfo.ui.tray import Tray
         from winfo.win32 import zorder
@@ -170,10 +171,11 @@ class App(QObject):
         self._covered_timer.timeout.connect(self._look_for_full_screen)
         self.settings = Settings(parent=self)
         self.service = SamplerService(Sampler(WindowsSource()), parent=self)
+        self.calendar = CalendarService(lambda url: QDesktopServices.openUrl(QUrl(url)), parent=self)
         self.appbar = AppBar(paths.reserved_space_path())
         self.appbar.recover()
         atexit.register(self.appbar.release)  # in case the app ends without closing its windows
-        self.controller = StripController(appbar=self.appbar, parent=self)
+        self.controller = StripController(self.calendar, appbar=self.appbar, parent=self)
         self.shown = False
         self.settings_window: SettingsWindow | None = None  # made when it is first opened
         self.tray = Tray(self._visible_to_user, self._on_top, autostart.is_enabled)
@@ -182,6 +184,7 @@ class App(QObject):
         self.service.updated.connect(self.controller.show_view)
         self.service.updated.connect(lambda _view: self._inform_settings_window())
         self.service.updated.connect(lambda _view: self._look_for_full_screen())
+        self.calendar.changed.connect(self.controller.events_changed)
         self.controller.config_changed.connect(self.settings.change_strip)
         self.controller.settings_requested.connect(self.open_settings)
         self.controller.strip.desktop_event.connect(self._desktop_event)
@@ -207,6 +210,7 @@ class App(QObject):
 
     def _apply(self, config) -> None:
         self.service.set_config(config)
+        self.calendar.set_config(config)
         self.controller.set_config(config.strips[0])
         if self.settings_window is not None:
             self.settings_window.set_config(config)
@@ -315,6 +319,8 @@ class App(QObject):
                 empty=tuple(g for g, nothing in empty.items() if nothing),
                 blur_missing=strip.backing.missing,
                 starts_at_login=autostart.is_enabled(),
+                outlooks=self.calendar.outlooks,
+                events_refused=self.calendar.refused,
             )
         )
 
@@ -331,6 +337,7 @@ class App(QObject):
         self._covered_timer.stop()
         self.service.close()
         self.controller.close()
+        self.calendar.close()
         self.tray.hide()
         self.appbar.release()
         atexit.unregister(self.appbar.release)

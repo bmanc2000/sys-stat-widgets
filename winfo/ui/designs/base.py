@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from datetime import date, datetime
 
     from winfo.config import GadgetId, Theme
+    from winfo.events import Kind
     from winfo.month import Month
 
 HOT = 0.9  # a load above this turns red
@@ -118,6 +119,14 @@ class Span:
 
 
 @dataclass(frozen=True, slots=True)
+class OpenIn:
+    """The action that opens a day in the calendar its events are from."""
+
+    kind: Kind
+    day: date
+
+
+@dataclass(frozen=True, slots=True)
 class Spot:
     """A part of a drawing that can be clicked."""
 
@@ -125,7 +134,7 @@ class Spot:
     y: float
     width: float
     height: float
-    action: int | date | Span  # months to move, 0 for the current month; or a day to open
+    action: int | date | Span | OpenIn  # months to move, 0 for the current month; or a day to open
 
     def contains(self, x: float, y: float) -> bool:
         return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
@@ -136,7 +145,7 @@ class Drawing:
     width: float
     height: float
     shapes: tuple[Shape, ...]
-    spots: tuple[Spot, ...] = ()  # a gadget that has any answers clicks itself, so it needs no flyout
+    spots: tuple[Spot, ...] = ()  # a gadget that has any answers clicks and the wheel itself
 
 
 @dataclass(frozen=True, slots=True)
@@ -244,7 +253,7 @@ def _outline_or_fill(p: QPainter, color: str, opacity: float, line: float, theme
 
 
 def _paint_text(p: QPainter, s: Text, theme: Theme) -> None:
-    p.setFont(themes.font(s.size, s.weight, s.spacing))
+    p.setFont(themes.font_for(s.lead + s.text, s.size, s.weight, s.spacing))
     x = s.x
     if s.align != "left":
         x -= s.width / (2 if s.align == "center" else 1)

@@ -53,6 +53,7 @@ class Strip(GlassWindow):
     clicked = Signal(object)  # a GadgetId
     day_clicked = Signal(object)  # a date, in a calendar that is used in the strip itself
     wheel_turned = Signal(object, int)  # a GadgetId and the steps towards the user
+    month_turned = Signal(object)  # the Month now shown in the strip's own calendar, by the user
     drag_started = Signal()
     dropped = Signal(object)  # the StripConfig with the new place
     drag_cancelled = Signal()
@@ -135,7 +136,7 @@ class Strip(GlassWindow):
     # --- a calendar that is used in the strip itself ------------------------------------------
 
     def answers_clicks(self, gadget: GadgetId) -> bool:
-        """Whether the gadget is used in place, so that it needs no flyout."""
+        """Whether the gadget is used in place, by clicks and with the wheel."""
         drawing = self._drawings.get(gadget)
         return drawing is not None and bool(drawing.spots)
 
@@ -143,8 +144,19 @@ class Strip(GlassWindow):
         """Show an earlier or later month; 0 goes back to the current one."""
         if self._view is not None:
             today = Month.of(self._view.now.date())
-            month = (self.browsing.month or today).move(months) if months else today
+            self.show_month((self.browsing.month or today).move(months) if months else today)
+
+    def _turn_by_hand(self, months: int) -> None:
+        self.turn(months)
+        self.month_turned.emit(self.browsing.month or Month.of(self._view.now.date()))
+
+    def show_month(self, month: Month) -> None:
+        """In the calendars that are used in the strip itself."""
+        if self._view is not None:
+            today = Month.of(self._view.now.date())
             self._browse(replace(self.browsing, month=None if month == today else month))
+            if not self.browsing.hovered and self.browsing.month is not None:
+                self._browsed_timer.start()
 
     def _browse(self, browsing: Browsing) -> None:
         if browsing != self.browsing:
@@ -426,7 +438,7 @@ class Strip(GlassWindow):
                 if not self._second_click:  # a double-click opens one page; on an arrow it turns two months
                     self.day_clicked.emit(spot.action)
             else:
-                self.turn(spot.action)
+                self._turn_by_hand(spot.action)
                 self._point_at(e.position())  # there may be something else now
         elif not self._second_click:
             gadget = self.gadget_at(e.position())
@@ -439,7 +451,7 @@ class Strip(GlassWindow):
         gadget = self.gadget_at(e.position())
         if steps and gadget is not None:
             if self.answers_clicks(gadget):
-                self.turn(steps)
+                self._turn_by_hand(steps)
                 self._point_at(e.position())
             else:
                 self.wheel_turned.emit(gadget, steps)

@@ -4,7 +4,8 @@
 
 Writes PNG files to build/compare: the mockup on the left, the app in the middle, their difference on the right. Shows
 no window. Chrome draws a copy of mockups/index.html in which only the simulated readings, the time and the settings
-panel are changed. Blur is off in both, because Windows adds it on screen and it can't be drawn here.
+panel are changed, and of layout A in mockups/google-events.html. Blur is off in both, because Windows adds it on screen
+and it can't be drawn here.
 """
 
 import argparse
@@ -14,27 +15,34 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QImage, QPainter
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
+from winfo.calendars import Outlooks
 from winfo.config import Design, Edge, GadgetId, StripConfig, Theme
+from winfo.events import CalendarEvent, Column, Events, Kind, State
 from winfo.history import SECONDS as LONG
 from winfo.history import Trace
 from winfo.model import Core, CoreKind, Drive, Gpu, GpuAdapter, History, Memory, Network, Reading, Topology
+from winfo.month import Month
 from winfo.placement import Display, Rect
+from winfo.service import CalendarService
 from winfo.ui.controller import StripController
 from winfo.ui.designs.base import Browsing
+from winfo.ui.flyout import Flyout
 from winfo.ui.graphs import GADGETS as GRAPHS
+from winfo.ui.theme import FLYOUT_OPACITY
 from winfo.view import View
 
 CHROME = Path("C:/Program Files/Google/Chrome/Application/chrome.exe")
 ROOT = Path(__file__).parent.parent
 OUT = ROOT / "build" / "compare"
 WIDTH, HEIGHT = 1000, 800
+MARGIN = 40
 NOW = datetime(2026, 12, 24, 15, 7, 36)  # noqa: DTZ001 - local time, as on the clock
 GB, MB = 1024**3, 1024**2
 FLYOUT_NAMES = {GadgetId.CALENDAR: "cal", GadgetId.MEMORY: "mem", GadgetId.DRIVES: "disk", GadgetId.NETWORK: "net"}
@@ -86,6 +94,98 @@ def fixed_readings() -> dict:
                    for n, (s, f), (r, w) in zip("CDEF", used, speeds, strict=True)],
         "his": his,
     }  # fmt: skip
+
+
+# --- made-up events: those of mockups/google-events.html, by the same rules -------------------
+
+_EVENTS = {
+    Kind.GOOGLE: (
+        (None, "Family visiting", "Family"),
+        ((9, 0), "Farmers market", "Personal"),
+        ((12, 30), "Lunch with Sam", "Personal"),
+        ((16, 0), "Piano lesson", "Family"),
+        ((18, 30), "Dinner with the Riveras", "Family"),
+        ((20, 30), "Call Mom", "Personal"),
+    ),
+    Kind.OUTLOOK: (
+        ((9, 30), "Team standup", ""),
+        ((11, 0), "Budget review", ""),
+        ((14, 30), "Design review", ""),
+        ((16, 30), "One-on-one", ""),
+    ),
+}
+
+
+def made_up_events(kind: Kind, first: date, after: date) -> Events:
+    found = []
+    for step in range((after - first).days):
+        day = first + timedelta(days=step)
+        today = day == NOW.date()
+        n = day.day * 7 + (day.month - 1) * 5 + day.year
+        for i, (at, title, calendar) in enumerate(_EVENTS[kind]):
+            if today:
+                chosen = i != 1
+            elif kind is Kind.GOOGLE:
+                chosen = n % 4 != 0 and (n + i * 3) % 5 < 2
+            else:
+                chosen = day.weekday() < 5 and n >> i & 1
+            if chosen:
+                start = datetime(day.year, day.month, day.day, *(at or (0, 0)))  # noqa: DTZ001
+                length = timedelta(minutes=30) if at else timedelta(days=1)
+                found.append(CalendarEvent(title, start, start + length, at is None, calendar))
+    return Events(State.READY, first, after, tuple(found))
+
+
+def made_up_columns(connected: str) -> tuple[Column, ...]:
+    """``connected`` as in the mockup: both, google, outlook or late."""
+    kinds = {"both": list(Kind), "google": [Kind.GOOGLE], "outlook": [Kind.OUTLOOK], "late": list(Kind)}[connected]
+    late = {Kind.GOOGLE: "Offline, updated 2 hours ago"} if connected == "late" else {}
+    months = Month.of(NOW.date()).around()
+    return tuple(Column(kind, State.READY, made_up_events(kind, *months), late.get(kind, "")) for kind in kinds)
+
+
+def events_page(theme: Theme, connected: str, hidden: bool) -> str:
+    """Layout A of mockups/google-events.html by itself."""
+    page = (ROOT / "mockups" / "google-events.html").read_text(encoding="utf-8")
+    style = "#ctl,h2,.why,.note,section:not(:first-child){display:none!important}main{padding:0;margin:0}"
+    style += (
+        "*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}.scroll{padding:0;overflow:visible}"
+    )
+    style += (
+        f".fly{{position:absolute;left:{MARGIN}px;top:{MARGIN}px;box-shadow:inset 0 0 0 1px var(--edge)!important}}"
+    )
+    # The pop-ups' glass in the first mockup is 2% stronger; all of them keep to that.
+    style += f".glass{{background:color-mix(in srgb,var(--tint) {FLYOUT_OPACITY:.0%},transparent)}}"
+    style += ".fly{visibility:hidden}" if hidden else ""
+    for old, new in (
+        ("</style></head>", f"{style}</style></head>"),
+        ("<script>{", f"<script>{fixed_time()}</script><script>{{"),
+        ("who:'both',tone:'dark'", f"who:'{connected}',tone:'{theme}'"),
+    ):
+        if page.count(old) != 1:
+            raise SystemExit(f"The mockup has changed: {page.count(old)} times {old!r}")
+        page = page.replace(old, new)
+    return page
+
+
+def events_picture(background: QImage, theme: Theme, connected: str, scale: int) -> tuple[QImage, QRect]:
+    flyout = Flyout()
+    flyout.set_appearance(theme, FLYOUT_OPACITY, blurred=False)
+    flyout.show_months(Month.of(NOW.date()), NOW.date(), made_up_columns(connected))
+    flyout.move(MARGIN, MARGIN)
+    picture, used = drawn(background, [flyout], scale)
+    flyout.close()
+    return picture, used
+
+
+def fixed_time() -> str:
+    """Script that stops the page's clock."""
+    parts = "NOW.getFullYear(),NOW.getMonth(),NOW.getDate(),NOW.getHours(),NOW.getMinutes(),NOW.getSeconds()"
+    now = f"{NOW.year},{NOW.month - 1},{NOW.day},{NOW.hour},{NOW.minute},{NOW.second}"
+    clock = f"const Real=Date,NOW=new Real({now});window.setInterval=()=>0;"
+    return (
+        clock + f"window.Date=class extends Real{{constructor(...a){{if(a.length)super(...a);else super({parts})}}}};"
+    )
 
 
 def view_of(raw: dict) -> View:
@@ -143,12 +243,10 @@ def mockup_page(
             raise SystemExit(f"The mockup has changed: {page.count(old)} times {old!r}")
         page = page.replace(old, new)
 
-    parts = "NOW.getFullYear(),NOW.getMonth(),NOW.getDate(),NOW.getHours(),NOW.getMinutes(),NOW.getSeconds()"
-    now = f"{NOW.year},{NOW.month - 1},{NOW.day},{NOW.hour},{NOW.minute},{NOW.second}"
-    clock = f"const Real=Date,NOW=new Real({now});window.setInterval=()=>0;"
-    clock += f"window.Date=class extends Real{{constructor(...a){{if(a.length)super(...a);else super({parts})}}}};"
+    clock = fixed_time()
     style = f"#desk{{width:{WIDTH}px;height:{HEIGHT}px}}#win{{display:none!important}}"
     style += "*{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}"
+    style += "#evs{display:none}"  # the events have a mockup of their own by now
     if hidden:
         style += ".strip,#bar,#fly{visibility:hidden!important}"
     swap("</style></head>", f"{style}</style></head>")
@@ -164,8 +262,8 @@ def mockup_page(
     swap("tone:'dark'", f"tone:'{theme}'")
     swap("span:60,", f"span:{60 * minutes},")
     if flyout is GadgetId.CALENDAR and design is not Design.SLIVER:
-        swap("</style></head>", ".strip .nav{opacity:1!important}</style></head>")  # used in the strip itself
-    elif flyout:
+        swap("</style></head>", ".strip .nav{opacity:1!important}</style></head>")  # as under the pointer
+    if flyout:
         name = FLYOUT_NAMES.get(flyout, str(flyout))
         swap(
             "skin();build();\n}",
@@ -218,14 +316,15 @@ def app_picture(
     """The app's windows drawn over the background, the part of the picture they are in, and that of the pop-up."""
     whole = Rect(0, 0, WIDTH, HEIGHT)
     displays = (Display("mockup", whole, whole, True),)
-    controller = StripController(lambda: displays)
+    calendar = CalendarService(lambda _url: None, Outlooks)
+    controller = StripController(calendar, lambda: displays)
     controller.set_config(StripConfig(design=design, edge=side, theme=theme, blur=False, graph_minutes=minutes))
     controller.show_view(view)
     windows = [controller.strip]
     if flyout and controller.strip.answers_clicks(flyout):
         controller.strip.browsing = Browsing(hovered=True)
         controller.show_view(view)
-    elif flyout:
+    if flyout:
         # Placed as on hover, but never shown.
         for window in (controller.toolbar, controller.flyout):
             window.show = lambda: None
@@ -234,6 +333,15 @@ def app_picture(
         for window in (controller.toolbar, controller.flyout):
             window.shadow.follow(window.geometry(), window.opacity)
             windows += [window.shadow, window]
+    picture, used = drawn(background, windows, scale)
+    at = controller.flyout.geometry()
+    controller.close()
+    calendar.close()
+    return picture, used, QRect(at.topLeft() * scale, at.size() * scale)
+
+
+def drawn(background: QImage, windows: list[QWidget], scale: int) -> tuple[QImage, QRect]:
+    """The windows over the background, and the part of the picture they are in."""
     picture = background.copy()
     used = QRect()
     p = QPainter(picture)
@@ -245,9 +353,7 @@ def app_picture(
         p.drawImage(window.pos() * scale, _plain(layer))
         used |= QRect(window.pos() * scale, window.size() * scale)
     p.end()
-    at = controller.flyout.geometry()
-    controller.close()
-    return picture, used, QRect(at.topLeft() * scale, at.size() * scale)
+    return picture, used
 
 
 def _plain(image: QImage) -> QImage:
@@ -264,6 +370,22 @@ def difference(a: QImage, b: QImage) -> tuple[QImage, float]:
     p.end()
     data = bytes(result.constBits())
     return result, 100 * (sum(data[0::4]) + sum(data[1::4]) + sum(data[2::4])) / (255 * 3 * len(data) / 4)
+
+
+def save_beside(theirs: QImage, ours: QImage, name: str, scale: int) -> None:
+    """The mockup, the app and their difference, one after the other."""
+    diff, percent = difference(theirs, ours)
+    upright = ours.height() > ours.width()
+    step = QPoint(ours.width() + 20, 0) if upright else QPoint(0, ours.height() + 20)
+    sheet = QImage(ours.size() + QSize(step.x() * 2, step.y() * 2), QImage.Format.Format_RGB32)
+    sheet.fill(Qt.GlobalColor.white)
+    p = QPainter(sheet)
+    for i, image in enumerate((theirs, ours, diff)):
+        p.drawImage(step * i, image)
+    p.end()
+    name += "" if scale == 2 else f"-{scale}x"
+    sheet.save(str(OUT / f"{name}.png"))
+    print(f"{name}: average difference {percent:.2f}%")
 
 
 def main() -> int:
@@ -293,22 +415,14 @@ def main() -> int:
                 theirs = photograph(mockup_page(raw, design, side, theme, flyout, False, minutes), folder, scale)
                 ours, used, popup = app_picture(background, view, design, side, theme, flyout, scale, minutes)
                 part = (popup if options.popups else used).adjusted(-40, -40, 40, 40) & ours.rect()
-                theirs, ours = theirs.copy(part), ours.copy(part)
-                diff, percent = difference(theirs, ours)
-                upright = part.height() > part.width()
-                step = QPoint(part.width() + 20, 0) if upright else QPoint(0, part.height() + 20)
-                size = part.size() + QSize(step.x() * 2, step.y() * 2)
-                sheet = QImage(size, QImage.Format.Format_RGB32)
-                sheet.fill(Qt.GlobalColor.white)
-                p = QPainter(sheet)
-                for i, image in enumerate((theirs, ours, diff)):
-                    p.drawImage(step * i, image)
-                p.end()
-                name = "-".join(str(x) for x in (design, side, theme, flyout, minutes if minutes > 1 else 0) if x) + (
-                    "" if scale == 2 else f"-{scale}x"
-                )
-                sheet.save(str(OUT / f"{name}.png"))
-                print(f"{name}: average difference {percent:.2f}%")
+                name = "-".join(str(x) for x in (design, side, theme, flyout, minutes if minutes > 1 else 0) if x)
+                save_beside(theirs.copy(part), ours.copy(part), name, scale)
+        if Design.SLIVER in options.designs:
+            background = photograph(events_page(Theme.DARK, "both", hidden=True), folder, scale)
+            for theme, connected in [(t, c) for t in Theme for c in ("both", "google", "outlook", "late")]:
+                theirs = photograph(events_page(theme, connected, hidden=False), folder, scale)
+                ours, part = events_picture(background, theme, connected, scale)
+                save_beside(theirs.copy(part), ours.copy(part), f"events-{theme}-{connected}", scale)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     app.quit()

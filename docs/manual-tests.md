@@ -40,9 +40,32 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 ## Calendar
 
 - [ ] Arrows, wheel and touchpad change the month; clicking its name returns to today.
-- [ ] Clicking a day opens it in Google Calendar; in Sliver, clicking the compact month opens the month view.
-- [ ] In Dials and Panels all of that works in the strip; the arrows show only while the pointer is on the calendar.
+- [ ] Pointing at the calendar shows three months in every design, on every edge, without covering the strip.
+- [ ] In Dials and Panels the month in the strip works too and turns with the pop-up; its arrows show only while the pointer is
+      on it.
+- [ ] *Open dates in*, each choice: a clicked day opens there, at that day. Outlook, closed before, starts and comes to the front.
+- [ ] Pointing at a day lists its events. Checked against Outlook: a recurring one, one that lasts all day, one past midnight, a
+      private one (shows "Private"), a canceled one (is not there).
+- [ ] With Outlook closed the pop-up says so, and winfo does not start it. With a question open in Outlook, winfo goes on working.
 - [ ] Left on overnight, and after sleep, today is marked correctly.
+
+Links to a day in Outlook on the web are not documented by Microsoft, so they can stop working. They then open the calendar at
+today. The new Outlook has no way to be shown a day at all; winfo opens the web instead.
+
+## On a work PC
+
+With Office 365, before relying on it:
+
+- [ ] Settings, *Calendar* says which Outlook applies. With classic Outlook: "Events are read from classic Outlook". With only the
+      new one: "Events need classic Outlook on this PC".
+- [ ] With only the new Outlook: *Automatic* opens a day at outlook.office.com, signed in to the work account, and the pop-up
+      shows three months and no events. If it opens Google Calendar instead, choose *Outlook on the web*, and note the `ProgId` in
+      `HKCU\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\mailto\UserChoice`.
+- [ ] With classic Outlook open: events show within a few seconds, also with a full calendar, and Outlook asks nothing.
+- [ ] If Outlook does ask whether a program may have access, answer No: the pop-up says that Outlook does not let winfo read
+      events, and Outlook does not ask again until winfo restarts.
+- [ ] Only the default calendar of the profile is read, not those of further accounts or colleagues.
+- [ ] Outlook started as administrator: "Outlook can't be reached now".
 
 ## Layer and tray
 

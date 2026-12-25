@@ -1,12 +1,12 @@
 """Ties the strip to its toolbar and flyout: what appears when, and what the user's actions change."""
 
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
-from PySide6.QtCore import QObject, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
 
-from winfo import month, placement
+from winfo import placement
 from winfo.config import Edge, GadgetId, Layer, StripConfig
 from winfo.month import Month
 from winfo.placement import Rect
@@ -23,6 +23,7 @@ if TYPE_CHECKING:
 
     from PySide6.QtWidgets import QWidget
 
+    from winfo.events import Column, Kind
     from winfo.placement import Display
     from winfo.ui.designs.base import Drawing, Spot
     from winfo.view import View
@@ -34,8 +35,13 @@ TOOLBAR_LINGER_MS = 420
 _UNDOCK_GAP = 24
 
 
-def open_url(url: str) -> None:
-    QDesktopServices.openUrl(QUrl(url))
+class Calendar(Protocol):
+    """What the controller needs of ``service.CalendarService``."""
+
+    def open(self, day: date, whole_month: bool = False, kind: Kind | None = None) -> None: ...
+    def want(self, first: date, after: date, opened: bool = False) -> tuple[Column, ...]: ...
+    def rest(self) -> None: ...
+    def look(self) -> None: ...
 
 
 class StripController(QObject):
@@ -44,14 +50,14 @@ class StripController(QObject):
 
     def __init__(
         self,
+        calendar: Calendar,
         displays: Callable[[], tuple[Display, ...]] = current_displays,
-        open_url: Callable[[str], object] = open_url,
         appbar: AppBar | None = None,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._displays = displays
-        self._open_url = open_url
+        self._calendar = calendar
         self._config: StripConfig | None = None
         self._view: View | None = None
         self._gadget: GadgetId | None = None  # the one the flyout is about
@@ -65,6 +71,7 @@ class StripController(QObject):
         self.strip.left.connect(self._left)
         self.strip.clicked.connect(self._gadget_clicked)
         self.strip.day_clicked.connect(self._open_day)
+        self.strip.month_turned.connect(self._month_turned_in_strip)
         self.strip.wheel_turned.connect(self._wheel_turned)
         self.strip.drag_started.connect(self._drag_started)
         self.strip.dropped.connect(self._change)
@@ -79,6 +86,8 @@ class StripController(QObject):
         self.flyout.entered.connect(self._flyout_timer.stop)
         self.flyout.left.connect(self._left)
         self.flyout.day_clicked.connect(self._open_day)
+        self.flyout.event_clicked.connect(lambda e: self._calendar.open(e.day, kind=e.kind))
+        self.flyout.month_turned.connect(self._month_turned_in_flyout)
         self.flyout.minutes_chosen.connect(self._choose_minutes)
 
     def _timer(self, delay: int, action: Callable[[], None]) -> QTimer:
@@ -168,9 +177,7 @@ class StripController(QObject):
         if gadget is None:  # between two gadgets: leave the flyout as it is
             return
         self._flyout_timer.stop()
-        if self.strip.answers_clicks(gadget):
-            self.hide_flyout()
-        elif gadget is not self._gadget:
+        if gadget is not self._gadget:
             self.show_flyout(gadget)
 
     def show_toolbar(self) -> None:
@@ -192,7 +199,7 @@ class StripController(QObject):
         self.hide_flyout()
         self._gadget = gadget
         self.flyout.room = placement.flyout_room(_rect(self.strip), display.work, self.strip.vertical)
-        self._fill_flyout()
+        self._fill_flyout(opened=True)
         self._place_flyout()
         self.flyout.show()
 
@@ -211,14 +218,36 @@ class StripController(QObject):
         if (rect.x, rect.y) != self.flyout.pos().toTuple():
             _move(self.flyout, rect)
 
-    def _fill_flyout(self) -> None:
+    def _fill_flyout(self, opened: bool = False) -> None:
         if self._gadget is GadgetId.CALENDAR:
             today = self._view.now.date()
-            self.flyout.show_month(self.flyout.month or Month.of(today), today)
+            self._show_months(self.flyout.month or Month.of(today), opened)
         elif self._gadget in graphs.GADGETS:
             self.flyout.show_graphs(self._draw_graphs)
         else:
             self.flyout.show_details(details(self._gadget, self._view))
+
+    def _show_months(self, month: Month, opened: bool = False) -> None:
+        if opened:
+            self._calendar.look()
+        columns = self._calendar.want(*month.around(), opened)
+        self.flyout.show_months(month, self._view.now.date(), columns)
+
+    def events_changed(self) -> None:
+        if self.flyout.month is not None:
+            self._show_months(self.flyout.month)
+            self._place_flyout()
+
+    def _month_turned_in_flyout(self, month: Month) -> None:
+        self._show_months(month)
+        self._place_flyout()
+        if self.strip.answers_clicks(GadgetId.CALENDAR):
+            self.strip.show_month(month)
+
+    def _month_turned_in_strip(self, month: Month) -> None:
+        if self.flyout.month is not None:
+            self._show_months(month)
+            self._place_flyout()
 
     def _draw_graphs(self, under_pointer: Spot | None) -> Drawing:
         return graphs.draw_graphs(self._gadget, self._view, self._config.graph_minutes, self.flyout.room, under_pointer)
@@ -234,6 +263,7 @@ class StripController(QObject):
         self._gadget = None
         self.flyout.hide()
         self.flyout.clear()
+        self._calendar.rest()
 
     def hide_extras(self) -> None:
         self._toolbar_timer.stop()
@@ -276,12 +306,12 @@ class StripController(QObject):
             self.settings_requested.emit()
 
     def _open_day(self, day: date) -> None:
-        self._open_url(month.day_url(day))
+        self._calendar.open(day)
 
     def _gadget_clicked(self, gadget: GadgetId) -> None:
         if gadget is GadgetId.CALENDAR and self._view is not None:
             today: date = self._view.now.date()
-            self._open_url(month.month_url(today))
+            self._calendar.open(today, whole_month=True)
 
     def _wheel_turned(self, gadget: GadgetId, steps: int) -> None:
         if gadget is GadgetId.CALENDAR and self.flyout.isVisible():

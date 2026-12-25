@@ -51,8 +51,8 @@ With a uv older than 0.9, write `uv tool run uv@latest` in place of `uv` in the 
   edge into the corner to keep that direction. Anywhere else it floats.
 - **Toolbar:** appears beside the strip while the pointer is on it: move, layer, settings.
 - **Details:** point at a gadget. CPU, GPU and network show graphs of the last 1 or 5 minutes.
-- **Calendar:** arrows or the wheel change the month, clicking its name returns to today, clicking a day opens it in Google
-  Calendar.
+- **Calendar:** point at it for three months. Arrows or the wheel change the month, clicking its name returns to today, clicking
+  a day opens it in Google Calendar or Outlook. Events of the day come from classic Outlook, if it is open on this PC.
 - **Tray icon:** a click hides or shows the strip. Its menu has settings, start at login and quit.
 - The strip hides while an app is full screen on its display. A click on the tray icon shows it anyway.
 
@@ -74,6 +74,8 @@ winfo runs. The log `winfo.log` is in the same folder.
 | Gadgets | `order`, `hidden` | Which are shown, and in what order |
 | Second hand on clock | `second_hand` | Off by default |
 | (1 min, 5 min in a pop-up) | `graph_minutes` | How far back its graphs go: 1 or 5 |
+| Open dates in | `calendar` | `automatic` (follows the PC's mail app), `google`, `outlook` or `outlook_web` |
+| Show events from Outlook | `outlook_events` | On by default. Applies when dates open in Outlook and classic Outlook is installed |
 | GPU | `gpu` | Which graphics card; empty: the busiest |
 | Network | `network` | Which adapter; empty: all connected physical ones together |
 | Drives | `drives` | Which drives, at most six; empty: the first six |

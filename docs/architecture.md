@@ -38,7 +38,10 @@ winfo/
     sampler.py      one sample per tick -> Reading
   placement.py      pure geometry: edges, snapping, scaling, fallback display
   history.py        five minutes of every graph, in compact arrays
-  month.py          calendar arithmetic and Google Calendar links
+  month.py          calendar arithmetic
+  calendars.py      where a clicked day opens, and which Outlook this PC has
+  events.py         events by day, and the interface of whatever they come from
+  outlook.py        classic Outlook: read events, show a day
   view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
   win32/
     glass.py        blurred panes behind a window
@@ -47,6 +50,7 @@ winfo/
     appbar.py       reserve and release screen space
     zorder.py       on top, behind, full-screen detection
     monitors.py     which output a display is connected to
+    dispatch.py     automation of other programs (COM), used by the Outlook helper
   ui/
     glass.py        GlassWindow: base of strip, toolbar and flyout; keeps the glass beneath its window
     shadow.py       soft shadow of toolbar and flyout
@@ -55,14 +59,14 @@ winfo/
     controller.py   strip, toolbar and flyout together: hover, layer, links
     displays.py     Qt's screens as placement displays
     guide.py        where a dragged strip will land
-    graphs.py  tables.py  what the flyout shows: graphs, and words
+    graphs.py  tables.py  months.py  what the flyout shows: graphs, words, three months with events
     toolbar.py  flyout.py  settings.py  tray.py  theme.py
     designs/
       base.py       Design interface, shapes and their painting
       compact_month.py  the calendar of Dials and Panels, used in the strip itself
       sliver.py  dials.py  panels.py
-  service.py        timer that connects sampler to UI; settings that follow edits of the file
-  cli_tools/        launcher and app
+  service.py        timer that connects sampler to UI; events; settings that follow edits of the file
+  cli_tools/        launcher, app, and the helper that talks to Outlook
 ```
 
 Everything outside `ui/`, `service.py` and `cli_tools/` is Qt-free, so it can be tested without a window.
@@ -131,6 +135,27 @@ threads, 16 efficiency cores with one).
   that really passed, CPU load is unknown for that sample.
 - **Drives:** fixed and removable drives with readable space. Network and optical drives are left out.
 
+## Calendar events
+
+`EventSource.read(first, after)` gives the events of some days and says how it went. It may block: a `Feed` calls it on a
+thread of its own and keeps the last good answer in memory. `CalendarService` has one feed for each connected calendar and
+turns them into the columns of the pop-up. Another source, such as Microsoft Graph, needs only a class with `read` and
+`close`. Nothing is read while the pop-up is closed. While it is open Outlook is asked again after 5 minutes, or on opening
+if the last answer is older than a minute; after a failure from 15 seconds on, up to a minute apart. After a refusal it is
+not asked again until winfo restarts or the setting is turned off and on.
+
+**Outlook is read by a helper process** (`cli_tools/outlook_helper.py`) that lives for a moment and writes JSON to a pipe. COM
+calls into Outlook wait as long as Outlook is busy, for example while it shows a question. A thread stuck like that can't be
+ended, and a mistake in the hand-written COM calls would take the strip along; a process can simply be killed, which happens
+after 20 seconds. It costs a third of a second of start-up and no memory in between. It uses `GetActiveObject`, which finds
+a running Outlook and never starts one. The order matters: sort by start, include recurring events, then restrict to the
+visible months, so that a calendar with thousands of items is not walked through. At most 2000 events or 12 seconds; days
+after that say so. Titles never appear in `repr`, in the log or in error messages, and the helper's error output is thrown away.
+
+**The new Outlook** (`olk.exe`) offers other programs no automation, and Microsoft documents no link to a day in it or in
+Outlook on the web. Days open at `https://outlook.office.com/calendar/view/day/2026/12/24`, the address the web app itself
+shows. As the app for mail links the new Outlook is an `AppX...` name; its application id tells which app that is.
+
 ## Designs
 
 A design turns readings into a list of shapes and knows nothing about docking or painting:
@@ -147,7 +172,7 @@ how the strip knows what to repaint: a clock without a second hand once a minute
 positions without comparing pixels.
 
 A drawing can also have spots that answer clicks: the calendars of Dials and Panels. The strip then handles the pointer
-itself, and that gadget has no flyout. `Browsing` tells the design which month is shown and what is under the pointer.
+itself. `Browsing` tells the design which month is shown and what is under the pointer.
 
 Adding a design or gadget means adding one drawing function per design, with no change to the strip.
 
@@ -248,7 +273,8 @@ saved is kept in memory, joined with later edits by hand, and saved with the nex
 - Drawing: each design's shapes on each PC shape, and every combination painted offscreen.
 - Look: `scripts/compare_mockup.py` draws app and mockup from the same readings and shows the
   difference (needs Chrome): [Sliver](images/sliver-mockup-app-difference.png), [Panels](images/panels-mockup-app-difference.png)
-  and [Dials](images/dials-mockup-app-difference.png), mockup left, app right of it.
+  and [Dials](images/dials-mockup-app-difference.png), mockup left, app right of it. The pop-ups too:
+  [CPU](images/popup-cpu.png), [network](images/popup-network.png), [calendar](images/popup-calendar.png), with made-up events.
 - By hand on real hardware: blur, reserved space, mixed-scaling displays, unplugging a display, sleep. The checklist
   is [manual-tests.md](manual-tests.md).
 - Performance: `task perf` starts a winfo with scratch settings, measures it for a minute (`-- --seconds 300` for longer)

@@ -7,7 +7,8 @@ from PySide6.QtCore import QModelIndex, QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QScrollArea
 
-from winfo.config import Align, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
+from winfo.calendars import MailApp, Outlooks
+from winfo.config import Align, CalendarApp, Config, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.placement import Display, Rect
 from winfo.ui.settings import Facts, SettingsWindow
 
@@ -247,3 +248,22 @@ def test_no_more_than_six_drives(window):
     boxes["C"].click()
     boxes["I"].click()
     assert window.saved[-1].drives == tuple("DEFGHI")
+
+
+def test_calendar(window):
+    assert not window.events.isEnabled()  # no Outlook here
+    assert "Google Calendar" in window.calendar_note.text()
+    classic = Outlooks(classic=True, mail_app=MailApp.CLASSIC_OUTLOOK)
+    window.set_facts(replace(FACTS, outlooks=classic))
+    assert window.events.isChecked()
+    window.events.click()
+    assert window.saved[-1].outlook_events is False
+    choose(window.calendar, CalendarApp.GOOGLE)
+    assert window.saved[-1].calendar is CalendarApp.GOOGLE
+    assert not window.events.isEnabled()
+    window.set_facts(replace(FACTS, outlooks=Outlooks(new=True, mail_app=MailApp.NEW_OUTLOOK)))
+    choose(window.calendar, CalendarApp.AUTOMATIC)
+    assert "need classic Outlook" in window.calendar_note.text()
+    window.set_facts(replace(FACTS, outlooks=classic, events_refused=True))
+    window.events.click()
+    assert "does not let winfo" in window.calendar_note.text()

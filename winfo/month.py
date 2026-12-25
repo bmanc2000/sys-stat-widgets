@@ -1,10 +1,8 @@
-"""Calendar maths and Google Calendar links. Weeks start on Sunday, as in the mockup."""
+"""Calendar maths. Weeks start on Sunday, as in the mockup."""
 
 import calendar
 from dataclasses import dataclass
 from datetime import date
-
-_GOOGLE = "https://calendar.google.com/calendar/r"
 
 
 @dataclass(frozen=True, order=True, slots=True)
@@ -34,10 +32,8 @@ class Month:
         index = min(max(self.year * 12 + self.month - 1 + months, 12), 9999 * 12 + 11)
         return Month(index // 12, index % 12 + 1)
 
-
-def day_url(day: date) -> str:
-    return f"{_GOOGLE}/day/{day.year}/{day.month}/{day.day}"
-
-
-def month_url(day: date) -> str:
-    return f"{_GOOGLE}/month/{day.year}/{day.month}/{day.day}"
+    def around(self) -> tuple[date, date]:
+        """The month before this one, this one and the next: the first day, and the day after the last one."""
+        before, after = self.move(-1), self.move(2)
+        end = date.max if after == self.move(1) else date(after.year, after.month, 1)
+        return date(before.year, before.month, 1), end

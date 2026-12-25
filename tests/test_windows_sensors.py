@@ -36,7 +36,7 @@ def test_two_samples_give_rates():
     sampler = Sampler(WindowsSource())
     try:
         assert sampler.sample().cpu is None
-        time.sleep(0.3)
+        time.sleep(1)  # over a shorter time an idle thread's load is often unknown
         r = sampler.sample()
     finally:
         sampler.close()

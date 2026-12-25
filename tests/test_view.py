@@ -4,7 +4,7 @@ import pytest
 
 from tests import fake_pcs
 from tests.fake_pcs import GB
-from winfo import month, view
+from winfo import view
 from winfo.config import GadgetId
 from winfo.model import Drive, Gpu, History, Memory, Reading, Topology
 from winfo.month import Month
@@ -37,10 +37,10 @@ def test_moving_by_months_and_years():
     assert Month(9999, 12).days == 31
 
 
-def test_google_calendar_links():
-    day = date(2027, 1, 5)
-    assert month.day_url(day) == "https://calendar.google.com/calendar/r/day/2027/1/5"
-    assert month.month_url(day) == "https://calendar.google.com/calendar/r/month/2027/1/5"
+def test_months_around():
+    assert Month(2026, 12).around() == (date(2026, 11, 1), date(2027, 2, 1))
+    assert Month(9999, 12).around() == (date(9999, 11, 1), date.max)
+    assert Month(1, 1).around() == (date(1, 1, 1), date(1, 3, 1))
 
 
 # --- numbers ----------------------------------------------------------------------------------

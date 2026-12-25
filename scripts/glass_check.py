@@ -23,7 +23,7 @@ from winfo.config import Design, GadgetId, StripConfig, Theme
 from winfo.placement import Display, Rect
 from winfo.sensors.sampler import Sampler
 from winfo.sensors.source import WindowsSource
-from winfo.service import SamplerService
+from winfo.service import CalendarService, SamplerService
 from winfo.ui.controller import StripController
 from winfo.ui.designs.base import Text, paint
 from winfo.ui.glass import GlassWindow
@@ -226,7 +226,7 @@ def check_old_blur(app: QApplication) -> bool:
 def check_strip(app: QApplication, service: SamplerService, design: Design, theme: Theme, target: Path) -> bool:
     backdrop = show_backdrop(app, 460, 800)
     area = Rect(backdrop.x(), backdrop.y(), backdrop.width(), backdrop.height())
-    controller = StripController(lambda: (Display("backdrop", area, area, True),))
+    controller = StripController(CalendarService(lambda _url: None), lambda: (Display("backdrop", area, area, True),))
     controller.set_config(StripConfig(design=design, theme=theme))
     service.updated.connect(controller.show_view)
     strip = controller.strip

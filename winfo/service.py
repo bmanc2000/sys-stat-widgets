@@ -1,13 +1,20 @@
 """What runs in the background: taking a sample every second, and keeping the settings file and the app in step."""
 
+import contextlib
 import logging
+import math
+import threading
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QFileSystemWatcher, QObject, QTimer, Signal
+from PySide6.QtCore import QFileSystemWatcher, QObject, Qt, QTimer, Signal
 
-from winfo.config import Config, ConfigFile
+from winfo import calendars, outlook
+from winfo.calendars import Opens, Outlooks
+from winfo.config import CalendarApp, Config, ConfigFile
+from winfo.events import Column, Events, Kind, State, ago
 from winfo.history import Trace
 from winfo.model import History, Reading
 from winfo.view import View
@@ -15,9 +22,10 @@ from winfo.win32.localtime import local_now
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from datetime import datetime
+    from datetime import date
 
     from winfo.config import StripConfig
+    from winfo.events import EventSource
     from winfo.sensors.sampler import Sampler
     from winfo.sensors.topology import NetworkAdapter
 
@@ -105,6 +113,234 @@ class SamplerService(QObject):
 
 def _until_next_second(now: datetime) -> int:
     return 1000 - now.microsecond // 1000 + _AFTER_THE_SECOND_MS
+
+
+@dataclass(frozen=True, slots=True)
+class Pace:
+    """How often a source is asked, in seconds, while somebody looks."""
+
+    again: float
+    on_opening: float
+    after_failing: float  # doubled each time it fails again
+    at_most: float  # between tries
+
+
+OUTLOOK_PACE = Pace(again=300, on_opening=60, after_failing=15, at_most=60)
+_READ_AFTER_MS = 250
+_READABLE_YEARS = 1950, 4400  # Outlook's own calendar ends in 4500
+
+
+class Feed(QObject):
+    """The events of one source: asks it on a thread of its own, and keeps what it said last. In memory only."""
+
+    changed = Signal()
+    _read = Signal(object)  # Events, from the thread that read them
+
+    def __init__(self, kind: Kind, source: EventSource, pace: Pace, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.kind = kind
+        self._source: EventSource | None = source
+        self._pace = pace
+        self.state = State.READING
+        self.updated: datetime | None = None  # when ``_events`` were read
+        self._events: Events | None = None  # the last that were read well
+        self._wanted: tuple[date, date] | None = None
+        self._reading = False
+        self._failures = 0
+        self._asked_at = -math.inf
+        # A moment after the pop-up opens or turns, as the pointer may only pass by and the wheel turn on.
+        self._start_timer = QTimer(self)
+        self._start_timer.setSingleShot(True)
+        self._start_timer.setInterval(_READ_AFTER_MS)
+        self._start_timer.timeout.connect(self._start)
+        self._read.connect(self._finished, Qt.ConnectionType.QueuedConnection)
+
+    def want(self, first: date, after: date, opened: bool) -> None:
+        self._wanted = first, after
+        if self._due(opened) and not self._reading and not self._start_timer.isActive():
+            self._start_timer.start()
+
+    def _due(self, opened: bool) -> bool:
+        if self.state.final:
+            return False
+        since = time.monotonic() - self._asked_at
+        if self._failures:
+            return since > min(self._pace.after_failing * 2 ** (self._failures - 1), self._pace.at_most)
+        if self._events is None or (self._events.first, self._events.after) != self._wanted:
+            return True
+        return since > (self._pace.on_opening if opened else self._pace.again)
+
+    def ask_again(self) -> None:
+        """What is known is out of date, such as after other calendars were chosen."""
+        self._asked_at, self._failures = -math.inf, 0
+        self._events = None
+        self.state = State.READING
+        self.changed.emit()
+
+    def rest(self) -> None:
+        """Nobody looks any more."""
+        self._start_timer.stop()
+
+    def column(self, now: datetime) -> Column:
+        late = ""
+        if self.state is State.SIGN_IN:
+            late = "Sign in again"
+        elif self._failures and self._events is not None and self.updated is not None:
+            late = f"Offline, updated {ago(self.updated, now)}"
+        return Column(self.kind, self.state, self._events, late)
+
+    def _start(self) -> None:
+        if self._source is None or self._wanted is None or self._reading:
+            return
+        self._reading = True
+        source, wanted = self._source, self._wanted
+
+        def read() -> None:
+            try:
+                events = source.read(*wanted)
+            except Exception as e:
+                log.warning("Reading events failed (%s)", type(e).__name__)  # not its text, which could quote one
+                events = Events(State.FAILED, *wanted)
+            with contextlib.suppress(RuntimeError):  # winfo has ended meanwhile
+                self._read.emit(events)
+
+        threading.Thread(target=read, name="events", daemon=True).start()
+
+    def _finished(self, events: Events) -> None:
+        if self._source is None:
+            return
+        self._reading, self._asked_at = False, time.monotonic()
+        self.state = events.state
+        if events.state is State.READY:
+            self._failures = 0
+            self._events, self.updated = events, datetime.now()  # noqa: DTZ005 - local time, as in the strip
+        else:
+            self._failures = min(self._failures + 1, 20)
+            if events.state.final:
+                self._events = None
+        self.changed.emit()  # whoever looks at other months by now asks for those
+
+    def close(self) -> None:
+        self._start_timer.stop()
+        if self._source is not None:
+            self._source.close()
+        self._source = self._events = None
+
+
+class CalendarService(QObject):
+    """Opens days in the user's calendar, and has the events of the months that are looked at."""
+
+    changed = Signal()  # there are other events than before
+    _not_opened = Signal(object, bool)
+
+    def __init__(
+        self,
+        open_url: Callable[[str], object],
+        find_outlooks: Callable[[], Outlooks] = calendars.find_outlooks,
+        make_source: Callable[[], EventSource] = outlook.OutlookEvents,
+        open_day: Callable[[date], bool] = outlook.open_day,
+        parent: QObject | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._open_url = open_url
+        self._find_outlooks = find_outlooks
+        self._make_source = make_source
+        self._open_day = open_day
+        self._setting: tuple[CalendarApp, bool] | None = None
+        self.outlooks = Outlooks()
+        self.opens = Opens.GOOGLE
+        self.feeds: dict[Kind, Feed] = {}  # of the calendars that are connected
+        self._opening: threading.Thread | None = None
+        self._not_opened.connect(self._open_in_browser, Qt.ConnectionType.QueuedConnection)
+
+    def set_config(self, config: Config) -> None:
+        setting = config.calendar, config.outlook_events
+        if setting != self._setting:
+            self._setting = setting
+            self.look()
+
+    @property
+    def refused(self) -> bool:
+        """Whether Outlook does not let winfo read events."""
+        feed = self.feeds.get(Kind.OUTLOOK)
+        return feed is not None and feed.state is State.REFUSED
+
+    def look(self) -> None:
+        """Find out again what there is on this PC, as the mail app can be changed at any time."""
+        setting, wanted = self._setting or (CalendarApp.AUTOMATIC, True)
+        self.outlooks = self._find_outlooks()
+        self.opens = calendars.opens(setting, self.outlooks)
+        possible = wanted and calendars.events_possible(self.opens, self.outlooks)
+        if possible and Kind.OUTLOOK not in self.feeds:
+            self.connect_source(Kind.OUTLOOK, self._make_source(), OUTLOOK_PACE)
+        elif not possible:
+            self.disconnect_source(Kind.OUTLOOK)
+
+    # --- events ---------------------------------------------------------------------------------
+
+    def connect_source(self, kind: Kind, source: EventSource, pace: Pace) -> None:
+        self.disconnect_source(kind)
+        feed = self.feeds[kind] = Feed(kind, source, pace, self)
+        feed.changed.connect(self.changed)
+        self.changed.emit()
+
+    def disconnect_source(self, kind: Kind) -> None:
+        """Also forgets its events."""
+        if feed := self.feeds.pop(kind, None):
+            feed.close()
+            feed.deleteLater()
+            self.changed.emit()
+
+    def want(self, first: date, after: date, opened: bool = False) -> tuple[Column, ...]:
+        """The events of these days as far as they are known now. ``changed`` follows when there are more.
+
+        Called again and again while the months are looked at. ``opened``: they have just been opened.
+        """
+        feeds = [self.feeds[kind] for kind in Kind if kind in self.feeds]
+        if not _READABLE_YEARS[0] <= first.year < _READABLE_YEARS[1]:
+            return tuple(Column(feed.kind, State.READY, Events(State.READY, first, after)) for feed in feeds)
+        for feed in feeds:
+            feed.want(first, after, opened)
+        now = datetime.now()  # noqa: DTZ005 - local time, as in the strip
+        return tuple(feed.column(now) for feed in feeds)
+
+    def rest(self) -> None:
+        """Nobody looks at the months any more."""
+        for feed in self.feeds.values():
+            feed.rest()
+
+    # --- opening --------------------------------------------------------------------------------
+
+    def open(self, day: date, whole_month: bool = False, kind: Kind | None = None) -> None:
+        """In the calendar chosen in the settings, or in the one of ``kind``."""
+        self.look()
+        where = self.opens
+        if kind is Kind.GOOGLE:
+            where = Opens.GOOGLE
+        elif kind is Kind.OUTLOOK and where is Opens.GOOGLE:
+            where = Opens.CLASSIC_OUTLOOK
+        if where is not Opens.CLASSIC_OUTLOOK:
+            self._open_url(calendars.url(where, day, whole_month))
+            return
+        if self._opening is not None and self._opening.is_alive():
+            return  # Outlook is still starting for the last click
+        outlook.let_come_forward()
+
+        def show() -> None:
+            if not self._open_day(day):
+                with contextlib.suppress(RuntimeError):
+                    self._not_opened.emit(day, whole_month)
+
+        self._opening = threading.Thread(target=show, name="open day", daemon=True)
+        self._opening.start()
+
+    def _open_in_browser(self, day: date, whole_month: bool) -> None:
+        log.warning("Outlook could not show its calendar; opening it on the web")
+        self._open_url(calendars.url(Opens.OUTLOOK_WEB, day, whole_month))
+
+    def close(self) -> None:
+        for kind in tuple(self.feeds):
+            self.disconnect_source(kind)
 
 
 class Settings(QObject):

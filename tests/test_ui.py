@@ -10,15 +10,19 @@ from PySide6.QtWidgets import QApplication
 
 from tests import fake_pcs
 from tests.test_sliver import NOW, make_view
+from winfo.calendars import MailApp, Outlooks
 from winfo.config import Align, Design, Edge, GadgetId, Layer, StripConfig, Theme
 from winfo.month import Month
 from winfo.placement import Display, Rect
+from winfo.service import CalendarService
 from winfo.ui import toolbar
 from winfo.ui.controller import StripController
 from winfo.ui.designs.base import Browsing
 from winfo.ui.displays import current_displays
 from winfo.win32.messages import Event
 
+NO_OUTLOOK = Outlooks()
+CLASSIC = Outlooks(classic=True, mail_app=MailApp.CLASSIC_OUTLOOK)
 MAIN = Display("main", Rect(0, 0, 1600, 900), Rect(0, 0, 1600, 860), primary=True)
 SECOND = Display("second", Rect(1600, 0, 1200, 800), Rect(1600, 0, 1200, 800))
 
@@ -33,11 +37,17 @@ def hover(widget, position, held=Qt.MouseButton.NoButton):
 class Desk:
     """A controller with displays and a browser of its own."""
 
-    def __init__(self, appbar=None):
+    def __init__(self, appbar=None, outlooks=NO_OUTLOOK, source=None):
         self.displays = [MAIN, SECOND]
         self.opened = []
         self.saved = []
-        self.controller = StripController(lambda: tuple(self.displays), self.opened.append, appbar)
+        self.days = []  # opened in classic Outlook
+        self.calendar = CalendarService(
+            self.opened.append, lambda: self.outlooks, lambda: source, lambda day: self.days.append(day) or True
+        )
+        self.outlooks = outlooks
+        self.controller = StripController(self.calendar, lambda: tuple(self.displays), appbar)
+        self.calendar.changed.connect(self.controller.events_changed)
         self.controller.config_changed.connect(self.saved.append)
         self.strip = self.controller.strip
 
@@ -484,7 +494,7 @@ def click(qtbot, flyout, action):
 
 
 def test_browsing_months(desk, qtbot, month):
-    assert (month.width(), month.height()) == (238, 230)
+    assert (month.width(), month.height()) == (702, 230)
     for action, expected in ((1, (2027, 1)), (12, (2028, 1)), (-1, (2027, 12)), (-12, (2026, 12)), (-12, (2025, 12))):
         click(qtbot, month, action)
         assert month.month == Month(*expected)
@@ -581,12 +591,18 @@ def shown_title(strip):
     return next(s.text for s in strip._drawings[GadgetId.CALENDAR].shapes if getattr(s, "text", "")[3:6] == " 20")
 
 
-def test_calendar_in_the_strip_has_no_flyout(desk, in_place):
-    hover(in_place, desk.middle(GadgetId.CPU))
-    assert desk.controller.flyout.isVisible()
+def test_calendar_in_the_strip_and_its_flyout_turn_together(desk, in_place, qtbot):
     hover(in_place, spot_at(in_place, 1))
-    assert not desk.controller.flyout.isVisible()
-    assert desk.controller.toolbar.isVisible()
+    flyout = desk.controller.flyout
+    assert flyout.isVisible()
+    assert flyout.month == Month(2026, 12)
+    qtbot.mouseClick(in_place, Qt.MouseButton.LeftButton, pos=spot_at(in_place, 1))
+    assert flyout.month == Month(2027, 1)
+    click(qtbot, flyout, 12)
+    assert flyout.month == Month(2028, 1)
+    assert shown_title(in_place) == "Jan 2028"
+    click(qtbot, flyout, 0)
+    assert shown_title(in_place) == "Dec 2026"
 
 
 def test_calendar_in_the_strip_is_browsed_and_clicked_there(desk, in_place, qtbot):

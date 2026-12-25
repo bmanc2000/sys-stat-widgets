@@ -29,3 +29,21 @@ def root_logger():
     for h in set(root.handlers) - set(before):
         root.removeHandler(h)
         h.close()
+
+
+@pytest.fixture(autouse=True)
+def no_real_outlook(monkeypatch):
+    """No test may start a helper that talks to the Outlook of this PC, or depend on which mail app it has."""
+    from winfo import calendars, service
+
+    monkeypatch.setattr(
+        service.CalendarService.__init__, "__defaults__", (calendars.Outlooks, _no_source, _no_day, None)
+    )
+
+
+def _no_source():
+    raise AssertionError("a test must bring its own events")
+
+
+def _no_day(_day):
+    raise AssertionError("a test must not open Outlook")

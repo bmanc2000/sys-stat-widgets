@@ -31,6 +31,11 @@ _PALETTES = {
         "hot": "#ff6a5c",
         "mark": "#ffd27a",
         "on_mark": "#1c1503",
+        "google": "#74d69a",
+        "on_google": "#06200f",
+        "outlook": "#5db2ff",
+        "on_outlook": "#04182b",
+        "late": "#ffb36b",
     },
     Theme.LIGHT: {
         "tint": "#f4f8f9",
@@ -44,6 +49,11 @@ _PALETTES = {
         "hot": "#c4281b",
         "mark": "#0d1f29",
         "on_mark": "#ffffff",
+        "google": "#17713d",
+        "on_google": "#ffffff",
+        "outlook": "#0b62b8",
+        "on_outlook": "#ffffff",
+        "late": "#9a4300",
     },
 }
 
@@ -79,7 +89,7 @@ def text_colors(theme: Theme, name: str) -> tuple[QColor, ...]:
 
 
 @lru_cache(maxsize=32)
-def font(size: int, weight: int = 400, spacing: float = 0) -> QFont:
+def font(size: int, weight: int = 400, spacing: float = 0, any_script: bool = False) -> QFont:
     """Treat the result as read-only: it is shared."""
     result = QFont()
     # A family that is missing, as on Windows 10, would also make Qt open every font on the PC.
@@ -88,19 +98,29 @@ def font(size: int, weight: int = 400, spacing: float = 0) -> QFont:
     result.setWeight(QFont.Weight(weight))
     result.setFeature(QFont.Tag("tnum"), 1)  # digits of equal width, so numbers don't jump
     # Text lies on see-through glass, where coloured subpixels would show as fringes.
-    # Without NoFontMerging Qt opens every font on the PC to find stand-ins for characters these fonts lack, which none
-    # here are: 0.3 s and 50 MB.
-    result.setStyleStrategy(
-        QFont.StyleStrategy.PreferAntialias
-        | QFont.StyleStrategy.NoSubpixelAntialias
-        | QFont.StyleStrategy.NoFontMerging
-    )
+    strategy = QFont.StyleStrategy.PreferAntialias | QFont.StyleStrategy.NoSubpixelAntialias
+    # Without NoFontMerging Qt opens every font on the PC to find stand-ins for characters these fonts lack: 0.3 s and
+    # 50 MB. Only the title of an event can need that.
+    result.setStyleStrategy(strategy if any_script else strategy | QFont.StyleStrategy.NoFontMerging)
     result.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     if spacing:
         result.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)
     return result
 
 
+def font_for(text: str, size: int, weight: int = 400, spacing: float = 0) -> QFont:
+    usual = font(size, weight, spacing)
+    if text.isascii() or _has_all(text, size, weight):
+        return usual
+    return font(size, weight, spacing, any_script=True)
+
+
+@lru_cache(maxsize=64)
+def _has_all(text: str, size: int, weight: int) -> bool:
+    metrics = QFontMetricsF(font(size, weight))
+    return all(metrics.inFontUcs4(ord(c)) for c in text)
+
+
 @lru_cache(maxsize=512)
 def text_width(text: str, size: int, weight: int = 400, spacing: float = 0) -> float:
-    return QFontMetricsF(font(size, weight, spacing)).horizontalAdvance(text)
+    return QFontMetricsF(font_for(text, size, weight, spacing)).horizontalAdvance(text)

@@ -21,7 +21,8 @@ calendar in as little screen width as possible, looks good, and costs almost not
 
 - Attaching the strip to other apps' windows.
 - Running existing `.gadget` files.
-- Showing calendar events. The calendar only opens Google Calendar.
+- Changing calendar events. winfo only reads them.
+- Events from the new Outlook, from other Outlook calendars than the default one, or from shared calendars in Outlook.
 - Temperatures and fan speeds, which generally need a driver or admin rights.
 - Syncing settings between PCs.
 - A history of readings longer than five minutes, or one that survives a restart.
@@ -33,16 +34,30 @@ Each can be turned on or off. Order can be changed in settings.
 | Gadget | Shows | On hover |
 |---|---|---|
 | Clock | Round analog face; second hand optional, off by default | Time and full date |
-| Calendar | Current month, today highlighted | Sliver: the full month |
+| Calendar | Current month, today highlighted | Three months, and the events of a day |
 | CPU | Total, and load for every thread | Graph of the total and of every core, performance and efficiency cores labelled |
 | Memory | Used, and a graph where the design has room | Used and free |
 | GPU | Usage and video memory (including main memory, for a GPU that shares it) | Graphs of usage and video memory, and GB used |
 | Drives | Space used per drive, and read/write speed | Free, used, read and write per drive |
 | Network | Download and upload speed, last-minute graph | Graph of both directions, current and peak speeds |
 
-**Calendar:** arrows or the scroll wheel move by month, and Sliver's pop-out also moves by year. Clicking the month name returns to today.
-Clicking a day opens that day in Google Calendar in the default browser. In Sliver, clicking the compact month opens
-Google Calendar's month view. The highlight moves at midnight and after sleep.
+**Calendar:** the pop-up shows the month before, the current and the next one. Arrows move by month or year, the scroll wheel by
+month; clicking a month's name returns to today. The next time it opens at today again. In Dials and Panels the month in the
+strip can be used the same way, and turns together with the pop-up. The highlight moves at midnight and after sleep.
+
+**Opening a day:** a click opens it in the calendar chosen in settings. *Automatic* follows the PC's app for mail links:
+Outlook if that is classic Outlook, Outlook on the web if it is the new Outlook, anything else Google Calendar. *Outlook app*
+means classic Outlook; where only the new one is installed, the web opens, as the new one can't be told to show a day.
+In Sliver, clicking the compact month opens the current month.
+
+**Events:** below the months there is a column for each connected calendar, by name and with a badge: Google Calendar a green
+circle, Outlook a blue square. The same marks show which days have events. The list is for the day last pointed at, today at
+first, with up to four events of each calendar; clicking one opens its day in that calendar. With no calendar connected there
+is no such part. A calendar that can't be read keeps what was read last and says how old that is.
+
+**Events from Outlook** come from classic Outlook on the same PC while it is open: title, start, end and whether it lasts all
+day, of the default calendar. winfo never starts Outlook to read them. Private events show as "Private"; canceled and
+declined ones are left out. This is on when dates open in Outlook, and can be turned off.
 
 **Graphs in the pop-ups** show the last minute or the last five; the choice is remembered. They move while the pop-up is open.
 Time asleep, locked or hidden is a gap, never a line. With many cores the columns get longer, then the graphs smaller, and in
@@ -101,7 +116,10 @@ Measured in a release install on the current PC (32 threads), Sliver, updating o
 
 ## Privacy
 
-No network requests and no telemetry. Clicking the calendar opens a browser link that contains only the date.
+No telemetry. Clicking a day opens a link, or Outlook, with nothing but the date.
+
+Events are kept in memory only, never in a file or the log. From Outlook, winfo reads only what is listed under "Events from
+Outlook", on this PC; nothing of it goes anywhere.
 
 ## Must never happen
 

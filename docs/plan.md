@@ -64,12 +64,15 @@ Look: the updated mockup. Work happens in a worktree on `feature/corners-and-pop
 - [x] 27. Mockup: corner docking, three-month calendar, graphs for CPU, GPU and network
 - [x] 28. Docking to the start, middle or end of any edge; the way into a corner decides the direction
 - [x] 29. Five minutes of history in memory; graphs per core, GPU and network, for 1 or 5 minutes
-- [ ] 30. Three-month calendar pop-up in every design
-- [ ] 31. Open dates in Google Calendar or Outlook, chosen from the PC's mail app or in settings
-- [ ] 32. Events of the day from Outlook on this PC, read only, without sign-in
+- [x] 30. Three-month calendar pop-up in every design
+- [x] 31. Open dates in Google Calendar or Outlook, chosen from the PC's mail app or in settings
+- [x] 32. Events of the day from Outlook on this PC, read only, without sign-in. Look: layout A of
+  [google-events.html](../mockups/google-events.html), a column for each connected calendar, chosen by the user
+- [ ] 36. A docked strip slides along its edge to any position; start, middle and end only attract it when close
 - [ ] 34. Settings window of frosted glass, always, whatever the strip's transparency and blur are
+- [ ] 33. Events from Google Calendar, clearly marked as such: read-only sign-in in the browser, with a client the user makes
+  in their own Google account (approved by the user; signing in for real is theirs to do)
 - [ ] Review 6
-- [ ] 33. Events from Google Calendar: waits for the user, since it needs a sign-in set up in their Google account
 - [ ] 35. Events with the new Outlook: waits for the user and their IT department (Microsoft sign-in needs approval)
 
 ## Decisions
