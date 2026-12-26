@@ -6,11 +6,13 @@ them. Two lists can be compared, so the strip knows exactly which gadgets look d
 
 import math
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import TYPE_CHECKING, Protocol
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt
-from PySide6.QtGui import QPainter, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
 
+from sys_stat_widgets.colors import Pair
 from sys_stat_widgets.ui import theme as themes
 from sys_stat_widgets.view import SECONDS, Series, View
 from sys_stat_widgets.win32.glass import Shape as Pane
@@ -19,8 +21,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
     from datetime import date, datetime
 
+    from sys_stat_widgets.colors import Paint
     from sys_stat_widgets.config import GadgetId, Theme
     from sys_stat_widgets.events import Kind
+    from sys_stat_widgets.model import Memory
     from sys_stat_widgets.month import Month
 
 HOT = 0.9  # a load above this turns red
@@ -75,11 +79,21 @@ class Line:
 
 
 @dataclass(frozen=True, slots=True)
+class Ramp:
+    """Colors from the one of nothing, at the height ``low``, to that of everything, at ``high``."""
+
+    pair: Pair
+    low: float
+    high: float
+
+
+@dataclass(frozen=True, slots=True)
 class Path:
     points: tuple[tuple[float, float], ...]
     color: str
     opacity: float = 1
     line: float = 0  # thickness; 0 fills the outline
+    ramp: Ramp | None = None  # instead of the color
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +103,7 @@ class Graph:
     points: tuple[tuple[float, float], ...]
     base: float
     color: str
+    ramp: Ramp | None = None  # instead of the color
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,17 +253,17 @@ def paint(p: QPainter, shapes: Sequence[Shape], theme: Theme) -> None:
                 # Qt counts sixteenths of a degree, anticlockwise from the right.
                 p.drawArc(box, round((90 - s.start) * 16), round((s.start - s.end) * 16))
             case Circle():
-                _outline_or_fill(p, s.color, 1, s.line, theme)
+                _outline_or_fill(p, themes.color(theme, s.color), s.line)
                 p.drawEllipse(QPointF(s.x, s.y), s.radius, s.radius)
             case Graph():
                 points = [QPointF(x, y) for x, y in s.points]
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(themes.color(theme, s.color, _GRAPH_FILLING))
+                p.setBrush(_color_of(s, _GRAPH_FILLING, theme))
                 p.drawPolygon([QPointF(points[0].x(), s.base), *points, QPointF(points[-1].x(), s.base)])
-                _outline_or_fill(p, s.color, 1, _GRAPH_LINE, theme)
+                _outline_or_fill(p, _color_of(s, 1, theme), _GRAPH_LINE)
                 p.drawPolyline(points)
             case Path():
-                _outline_or_fill(p, s.color, s.opacity, s.line, theme)
+                _outline_or_fill(p, _color_of(s, s.opacity, theme), s.line)
                 points = QPolygonF([QPointF(x, y) for x, y in s.points])
                 if s.line:
                     p.drawPolyline(points)
@@ -268,8 +283,20 @@ def paint_pane(p: QPainter, pane: Pane, theme: Theme, opacity: float) -> None:
     p.drawRoundedRect(QRectF(pane.x + 0.5, pane.y + 0.5, pane.width - 1, pane.height - 1), radius, radius)
 
 
-def _outline_or_fill(p: QPainter, color: str, opacity: float, line: float, theme: Theme) -> None:
-    c = themes.color(theme, color, opacity)
+def _color_of(s: Graph | Path, opacity: float, theme: Theme) -> QColor | QBrush:
+    return themes.color(theme, s.color, opacity) if s.ramp is None else _gradient(s.ramp, opacity, theme)
+
+
+@lru_cache(maxsize=128)
+def _gradient(ramp: Ramp, opacity: float, theme: Theme) -> QBrush:
+    """Treat the result as read-only: it is shared."""
+    gradient = QLinearGradient(0, ramp.low, 0, ramp.high)
+    for at, name in ramp.pair.stops():
+        gradient.setColorAt(at, themes.color(theme, name, opacity))
+    return QBrush(gradient)
+
+
+def _outline_or_fill(p: QPainter, c: QColor | QBrush, line: float) -> None:
     if line:
         flat, joined = Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.RoundJoin
         p.setPen(QPen(c, line, Qt.PenStyle.SolidLine, flat, joined))
@@ -355,20 +382,44 @@ def clock_face(now: datetime, x: float, y: float, radius: float, second_hand: bo
     return [*shapes, Circle(x, y, radius * 0.06, "mark")]
 
 
-def load_color(load: float) -> str:
+def load_color(load: float, pair: Pair | None = None) -> str:
+    if pair is not None:
+        return pair.at(load)
     return "hot" if load > HOT else "load"
 
 
-def bar(x: float, y: float, width: float, height: float, load: float | None) -> list[Shape]:
+def bar(x: float, y: float, width: float, height: float, load: float | None, pair: Pair | None = None) -> list[Shape]:
     track = Box(x, y, width, height, "track", 1, height / 2)
     if load is None:
         return [track]
     filled = round(max(height, width * load), 1)
-    return [track, Box(x, y, filled, height, load_color(load), 1, height / 2)]
+    return [track, Box(x, y, filled, height, load_color(load, pair), 1, height / 2)]
 
 
-def area(values: Series, x: float, y: float, width: float, height: float, top: float, color: str) -> list[Shape]:
+def memory_bar(
+    x: float, y: float, width: float, height: float, memory: Memory | None, pair: Pair | None
+) -> list[Shape]:
+    """What is in use, and after it what only serves as a cache, if that is known."""
+    load = memory.used / memory.total if memory else None
+    if memory is None or memory.free is None:
+        return bar(x, y, width, height, load, pair)
+    used = round(width * load, 1)
+    cached = max(round(width * (1 - load - memory.free / memory.total), 1) - 1, 0)
+    return [
+        *bar(x, y, width, height, None),
+        Box(x, y, used, height, load_color(load, pair), 1, height / 2),
+        Box(x + used + 1, y, cached, height, *(("ink", 0.38) if pair else ("in", 1))),
+    ]
+
+
+def _painted(paint: Paint, base: float, full: float) -> tuple[str, Ramp | None]:
+    """The color of a graph, or its gradient from ``base`` to where its scale is ``full``."""
+    return (paint.low, Ramp(paint, base, round(full, 2))) if isinstance(paint, Pair) else (paint, None)
+
+
+def area(values: Series, x: float, y: float, width: float, height: float, top: float, paint: Paint) -> list[Shape]:
     """A graph standing on the line at ``y``, or hanging from it if ``height`` is negative. Unknown values are gaps."""
+    color, ramp = _painted(paint, y, y - height)
     shapes: list[Shape] = []
     run: list[tuple[float, float]] = []
     for i, value in enumerate((*values, None)):
@@ -378,15 +429,19 @@ def area(values: Series, x: float, y: float, width: float, height: float, top: f
             continue
         if len(run) > 1:
             outline = ((run[0][0], y), *run, (run[-1][0], y))
-            shapes += [Path(outline, color, 0.28), Path(tuple(run), color, 1, 1.5)]
+            shapes += [Path(outline, color, 0.28, 0, ramp), Path(tuple(run), color, 1, 1.5, ramp)]
         run = []
     return shapes
 
 
 def runs(
-    values: Iterable[float], x: float, base: float, step: float, tall: float, top: float, color: str
+    values: Iterable[float], x: float, base: float, step: float, tall: float, top: float, paint: Paint, full: float = 0
 ) -> list[Graph]:
-    """A graph, a point every ``step``, on ``base``: standing if ``tall`` is negative, or else hanging. NaN is a gap."""
+    """A graph, a point every ``step``, on ``base``: standing if ``tall`` is negative, or else hanging. NaN is a gap.
+
+    ``full`` is the value with the high color, if that is not ``top``: two graphs on one scale can differ in height.
+    """
+    color, ramp = _painted(paint, base, base + tall * (full or top) / top)
     shapes: list[Graph] = []
     run: list[tuple[float, float]] = []
     for i, value in enumerate(values):
@@ -394,10 +449,10 @@ def runs(
             run.append((round(x + i * step, 1), round(base + min(value, top) * tall / top, 1)))
         elif run:
             if len(run) > 1:
-                shapes.append(Graph(tuple(run), base, color))
+                shapes.append(Graph(tuple(run), base, color, ramp))
             run = []
     if len(run) > 1:
-        shapes.append(Graph(tuple(run), base, color))
+        shapes.append(Graph(tuple(run), base, color, ramp))
     return shapes
 
 
@@ -416,10 +471,39 @@ def shortened(text: str, room: float, size: int, weight: int = 400) -> str:
     return text[:low].rstrip() + "…"
 
 
-def flow(incoming: Series, outgoing: Series, x: float, y: float, width: float, height: float) -> list[Shape]:
+def flow_top(incoming: Series, outgoing: Series) -> float:
+    return max((20, *(v for v in (*incoming, *outgoing) if v is not None)))
+
+
+def flow(
+    incoming: Series,
+    outgoing: Series,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    paints: tuple[Paint, Paint] = ("in", "out"),
+) -> list[Shape]:
     """Two graphs back to back on one scale: incoming above the line at ``y``, outgoing below."""
-    top = max((20, *(v for v in (*incoming, *outgoing) if v is not None)))
+    top = flow_top(incoming, outgoing)
     return [
-        *area(incoming, x, y - 0.5, width, height, top, "in"),
-        *area(outgoing, x, y + 0.5, width, -height, top, "out"),
+        *area(incoming, x, y - 0.5, width, height, top, paints[0]),
+        *area(outgoing, x, y + 0.5, width, -height, top, paints[1]),
     ]
+
+
+GUTTER = 10  # left of a graph of the network, for these letters
+
+
+def letters(x: float, y: float, above: float, below: float) -> list[Shape]:
+    """Which half of a graph of the network is download and which is upload. The halves meet at ``y``."""
+    return [
+        Text(x, y - max(2, above / 2 - 3), "D", "dim", 9),
+        Text(x, y + max(8, below / 2 + 4), "U", "dim", 9),
+    ]
+
+
+def arrow_colors(view: View, down: float, up: float) -> tuple[str, str]:
+    """Of the two directions, whose speeds are these parts of the scale."""
+    first, second = view.directions
+    return tuple(paint.at(part) if isinstance(paint, Pair) else paint for paint, part in ((first, down), (second, up)))

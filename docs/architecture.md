@@ -53,7 +53,9 @@ sys_stat_widgets/
     pdh.py          ctypes wrapper for Windows performance counters
     topology.py     cores and their types, drives, adapters, memory
     processes.py    all processes: number, start, processor time, memory, name
-    system.py       number of processes, committed memory, time since Windows started
+    system.py       number of processes, committed memory, memory of the kernel, time since Windows started
+    gpu.py          temperature, clocks, power and fan of a graphics card
+    firmware.py     type and speed of the memory modules
     source.py       everything the sampler asks Windows for, behind one interface tests can replace
     sampler.py      one sample per tick -> Reading
   groups.py         make, fill, name, delete and arrange groups
@@ -68,6 +70,7 @@ sys_stat_widgets/
   calendar_link.py  a published calendar: its link, requests, and the source of its events
   ics.py            reads the iCalendar format: time zones, recurring events
   vault.py          files that only this Windows user can read
+  colors.py         pairs of colors, those between them, and which gadgets have them
   view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
   claude/           limits, logs, prices, database, status line and what is said about them; ported from claude-usage
   win32/
@@ -75,7 +78,7 @@ sys_stat_widgets/
     messages.py     lock, sleep, display, taskbar and settings messages; whether anybody can see the desktop
     localtime.py    the PC's local time
     appbar.py       reserve and release screen space
-    zorder.py       on top, behind, full-screen detection
+    zorder.py       on top, behind, brought to the front by a click; full-screen detection
     monitors.py     which output a display is connected to
     dispatch.py     automation of other programs (COM), used by the Outlook helper
     protect.py      encryption for this Windows user only (DPAPI)
@@ -89,7 +92,7 @@ sys_stat_widgets/
     displays.py     Qt's screens as placement displays
     guide.py        where a dragged strip will land
     graphs.py  tables.py  months.py  what the flyout shows: graphs, words, three months with events
-    settings.py     the settings window; groups_page.py, group_map.py, performance_page.py, claude_page.py and form.py are parts
+    settings.py     the settings window; groups_page.py, group_map.py, performance_page.py, color_settings.py, claude_page.py and form.py are parts
                     of it, frosted.py is its glass and controls
     program_lists.py  the list of processes at the foot of the CPU and memory pop-ups
     claude_tables.py  the pop-ups about Claude
@@ -149,6 +152,11 @@ any Windows language.
 | Memory | `GlobalMemoryStatusEx` |
 | Clock speed | `\Processor Information(_Total)\Actual Frequency` |
 | Memory that is free and empty | `\Memory\Free & Zero Page List Bytes`; "cached" is what is neither in use nor empty |
+| Memory waiting to be saved | `\Memory\Modified Page List Bytes` |
+| Paging | `\Memory\Pages/sec` times the size of a page |
+| Memory of the Windows kernel | `K32GetPerformanceInfo`, `KernelTotal` |
+| Type and speed of memory modules | SMBIOS tables of type 17 through `GetSystemFirmwareTable`, once at the start |
+| Temperature, clocks, power, fan of a GPU | `D3DKMTQueryAdapterInfo` in gdi32, the adapter opened by its LUID and closed again |
 | Drive busy | `\LogicalDisk(*)\% Idle Time` |
 | GPU engines | the same counter as GPU usage, busiest engine of each kind |
 | Kind, link speed and totals of adapters | `GetIfTable2`. Its rows also hold the adapter's description, which is only used to match counters |
@@ -156,7 +164,7 @@ any Windows language.
 | Processes | `NtQuerySystemInformation`, one call for all |
 | Core types | `GetLogicalProcessorInformationEx`, efficiency class per core |
 
-Checked on the current PC without admin rights: every row above, including the core types (8 performance cores with two
+Checked on the current PC without admin rights: every row above (the GPU's with one NVIDIA card only), including the core types (8 performance cores with two
 threads, 16 efficiency cores with one).
 
 - **Newly started apps:** a wildcard counter is matched again on every collection. A process that began using the GPU
@@ -175,6 +183,22 @@ threads, 16 efficiency cores with one).
 - **Integrated graphics (decided 2026-12-24):** a GPU with less than 1 GiB of its own memory works mostly in main memory.
   For those, used and total are dedicated plus shared. Other GPUs show only their own memory. When loads are equal, the
   GPU with its own memory is shown.
+- **What a graphics card says about itself:** `KMTQAITYPE_ADAPTERPERFDATA` (62), its caps (63) and `NODEPERFDATA` (61, of engine 0,
+  which draws). No maker's library is needed. Structures are as in the documentation of d3dkmthk.h. Windows takes only its own
+  size of them: build 26300 wants 56 bytes for the engine's, without the documented last field, so both sizes are tried and the one
+  that works is remembered. Zero means "not given", except for the fan of a card that reports a highest speed. The measured cost
+  is 0.006 ms for a reading.
+  - It is read every other second while a `StripController` says that Wide or Panels show the GPU (`gpu_wanted`). Nothing says
+    whether asking keeps a card awake that Windows has turned off to save power. So in a PC with two
+    or more GPUs, one that is not known to share the main memory is asked only while its counters show work and for 10 seconds
+    after. No such PC was available.
+  - `GpuFigures` tells "not given" (`None`, left out) from "not known now" (NaN, a dash). A figure once given stays, so that a
+    failed reading does not change the height of a group. `Gpu.figures` is `None` until the card was asked. A figure that only
+    another card has given is NaN too, and `view.most_figures` gives the most any card has: Wide and Panels take their size from it.
+  - `Gpu.shared` works the same way, and `Reading.memory_gives` names the figures of the memory this PC has ever given. Paging is
+    given up after two failed tries at the start.
+- **Memory modules:** firmware is often incomplete. Empty slots are skipped, a type is given only if all modules agree, and
+  the speed is the lowest one set, never the one a module could reach. What makes no sense is left out.
 - **Clock corrections:** processor counters are stamped with the time of day, somewhere while they are collected, which can take
   long the first time. If the stamps differ by more than 20% from every time that can really have passed, CPU load is unknown
   for that sample.
@@ -305,7 +329,7 @@ class Design(Protocol):
     def arrange(self, drawings: Sequence[tuple[GadgetId, Drawing]], vertical: bool) -> Layout: ...  # places, glass panes
 ```
 
-A `Drawing` is a size and boxes, lines, circles, paths and texts with colour names. Two drawings can be compared, which is
+A `Drawing` is a size and boxes, lines, circles, paths and texts with names of colors, or colors as "#rrggbb". Two drawings can be compared, which is
 how the strip knows what to repaint: a clock without a second hand once a minute, for example. It also lets tests check
 positions without comparing pixels.
 
@@ -316,12 +340,20 @@ A drawing can have `zones` too: parts with a pop-up of their own (a day, a colum
 the pointer and the controller fills the pop-up for it. A drawing with `panes` has glass for each part instead of one: the limits
 in Panels and Dials, which are one gadget however many there are.
 
+**Colors by load.** `View.colors` is `None` while they are off, and then designs draw exactly what they did before there were any;
+a test compares that with codes kept from then (`tests/plain_drawings.py`). `View.pair` gives the pair for a gadget that has color.
+`Pair.at` mixes in OKLab, rounded to a hundredth and cached, so a drawing changes no more often than its figures. Graphs of totals
+have a `Ramp`: the pair and the heights of its two ends. The painter makes a gradient of five colors from it, also cached. Two graphs
+of the network share one scale, so equal speeds have equal colors in both. In the light theme `ui/theme.py` passes such colors
+through `colors.on_light`, which scales their linear RGB down to a luminance of at most 0.185: the hue stays, and only what is
+painted changes, not the drawing or the settings.
+
 Adding a design or gadget means adding one drawing function per design, with no change to the strip.
 
 ## Window and glass
 
 The strip is one frameless Qt tool window. The toolbar and flyout are separate windows, so they never change its size. None
-takes the focus.
+takes the focus, except a strip in the layers *Normal window* and *Behind windows* when it is clicked.
 
 **Choice (plan step 2): a second window with composition blur beneath each of them.** `win32/glass.py` makes a window that
 never gets the focus or a click, directly beneath the content window. In it Windows.UI.Composition draws one host backdrop
@@ -344,7 +376,7 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py` tak
 - **Making it again.** After unlock, resume or a display change the glass is closed and made anew. When a Windows setting
   changes, it is checked again whether transparency effects are on.
 - **Old blur.** Windows keeps the blurred picture until something it takes for a change, and misses some: a window that
-  slides away left part of its colour in about 6 of 10 tries, and a window that appears just as the strip shows was
+  slides away left part of its color in about 6 of 10 tries, and a window that appears just as the strip shows was
   missed in 11 of 14. Every second, and 0.4 s after the glass is made or restacked, the opacity of the glass window changes
   between 255 and 254 of 255, which makes Windows look again. That corrected all 21 such cases on this PC. Changing an
   opacity, offset, size, clip or brush inside the composition did not. Cost, from a test with 20 a second instead of one:
@@ -353,6 +385,31 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py` tak
   clicks through. Painted in the content window it would catch them, because its pixels are not fully transparent.
 - **Without blur** (Windows 10, transparency effects off, or a failure) the tint is made stronger, so text stays readable.
 
+## Layers
+
+`Backing.on_top` is `True` (On top, Reserve space), `False` (behind) or `None` (like any other window: Normal window, and a group
+behind that was clicked). The toolbar and the flyout are always on top.
+
+- **Raising.** `Strip.come_forward` puts the window among the topmost ones and takes it out again, which leaves it above all
+  normal windows; the glass follows, as after every new stacking order. Then `zorder.Front` makes it the active window with
+  `SetForegroundWindow`. Windows allows that to the program that got the last input, which is the click. It is done on pressing the
+  button, so a drag can follow. The release after it only shows the pop-up.
+- **Why active.** If the strip did not become active, the window from before would stay so, and a click on it would change
+  nothing that Windows reports.
+- **Shown again.** A hidden window keeps its place in the stack, but showing it raises a normal one. So `GlassWindow.setVisible`
+  looks which window is above it (`zorder.window_above`) and puts a *Normal window* group beneath that one again after showing it.
+  `Backing.follow` raises only for a new choice of layer, and `App` only for Show from the tray.
+- **Going back.** While a group kept behind is in front, and only then, `Front.left` looks ten times a second which window is
+  active. Another program's, also the desktop or the taskbar, sends it back; one of this app's own does not, so toolbar,
+  pop-up, menus and settings can be used. Looking at how things are needs no callback from Windows and can't miss an event
+  or trip over a window that is active in passing. It waits while the strip is dragged. Lock, sleep and display off send the group back at once and end the looking.
+- **If Windows refuses** to make the strip active, the window that stayed so does not count by itself. A mouse button pressed outside
+  this app's windows (`GetAsyncKeyState`, `WindowFromPoint`) counts instead. Known limit: Windows does not report clicks
+  on a program that runs as administrator that way, so then the group goes back only with the next change of the active window.
+- **Another group** that comes forward is this app's own window, so `App` sends the others back itself.
+- **Alt+F4** reaches an active strip. `GlassWindow` swallows it (`WM_SYSCOMMAND`), as the group would be gone until a restart.
+- Not tested live yet: see [manual-tests.md](manual-tests.md), *Layer and tray*.
+
 ## Groups
 
 A group is a `StripConfig`. `App` has one `StripController` for each; they share the sampler, the calendar, the tray and one
@@ -360,11 +417,12 @@ A group is a `StripConfig`. `App` has one `StripController` for each; they share
   The controller of a group that is gone destroys its windows and glass (`discard`).
 
 - **Placing.** Only `Places.refit` moves strips. It gives all of a display to `placement.arrange`, a function of the settings and
-  sizes alone: nothing is remembered, so a neighbour that gave way goes back by itself. Along an edge `spread` finds the places
+  sizes alone: nothing is remembered, so a neighbor that gave way goes back by itself. Along an edge `spread` finds the places
   that differ least from the wanted ones (least squares, order kept). `land` tries the plain place and both sides of every
-  neighbour, and takes the one that moves the others least. The outline and the map in settings use the same functions.
+  neighbor, and takes the one that moves the others least. The outline and the map in settings use the same functions.
 - **First start.** Claude's gadgets have their size only once there is something to show, so the groups are spread after Claude's first
-  view, or after 10 seconds without one.
+  view, or after 10 seconds without one. Within these 10 seconds they also wait for the first
+  figures of the shown graphics card, which decide how high its gadget is. A card that sleeps may give none until then.
 - **Reserved space.** `AppBars` has one `AppBar` for each edge of a display. One strip's window holds it for all, and another
   takes over only when that one is hidden, moved or closed. `reserved-space.txt` lists all these windows, for after a crash.
 - **Full screen** is looked for once per display with groups. A covered strip keeps its place and space.
@@ -382,8 +440,11 @@ A group is a `StripConfig`. `App` has one `StripController` for each; they share
   `settle` turns the place it is dropped at into `start`, `middle`, `end` or `free` with a part from 0 to 1 of the free
   length, and `dock` turns that into a rectangle; the outline uses both, so it can't differ from the result. A strip that
   fills its edge has nowhere to slide and keeps the place it had.
-- **Contrast themes.** The settings window asks Windows for the colours, as Qt's palette can follow later, and looks again after
-  each message about settings, colours or theme.
+- **Upright or flat.** `StripConfig.upright` is the only place that decides it: by the edge, or while floating by `flat`. A strip
+  that is pulled off its edge keeps its direction until it is dropped; the outline shows the place if it turns. The toolbar turns
+  only once the pointer has left it, so that its button stays under the pointer.
+- **Contrast themes.** The settings window asks Windows for the colors, as Qt's palette can follow later, and looks again after
+  each message about settings, colors or theme.
 - With *Reserve space* the band still takes the whole edge, since Windows knows no shorter one.
 - Displays are identified by manufacturer, model and serial number. Without a serial number the output is added: the
   monitor's device path from `EnumDisplayDevicesW`, because `QScreen.name()` is the same for two displays that are alike.
@@ -432,8 +493,11 @@ mention are added at the end, as 0.1.0 did. In every other file a gadget that is
 glass and controls: a `GlassWindow` that is an ordinary window to Windows, styled by a style sheet, with the parts painted that
 a style sheet can't do. The glass is a separate window that Windows would leave behind when the user goes to another virtual
 desktop, and Windows sends no message about that, so while it is open the window looks five times a second whether it is
-hidden that way. The app
-applies it at once and saves it 0.4 s after the last one, because the transparency slider changes many times a second.
+hidden that way. The colors of the user's own are chosen in Qt's color dialog, which works with the keyboard. It has no parent widget, as that window's style would
+make it unreadable, but it belongs to the window for Windows, and is on top so that groups which are can't cover it. A color
+that is being tried goes only to `Service.try_colors`, which puts it on the views; the settings and the file get it on OK.
+
+The app applies a change at once and saves it 0.4 s after the last one, because the transparency slider changes many times a second.
 
 No setting the user wrote is lost on a save. The file is read again first, and once more just before it is replaced:
 settings edited by hand since then are kept, unless the app changes the same one. If any setting in the file was not used as

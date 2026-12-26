@@ -11,6 +11,8 @@ class SystemState:
     committed: int  # bytes
     commit_limit: int
     up_time: float  # seconds since Windows started, sleep included
+    kernel: int | None = None  # bytes in the pools of Windows' own core and the drivers
+    page_size: int = 4096
 
 
 class _PerformanceInfo(ctypes.Structure):
@@ -48,4 +50,6 @@ def read_system() -> SystemState | None:
         committed=info.CommitTotal * info.PageSize,
         commit_limit=info.CommitLimit * info.PageSize,
         up_time=_kernel32.GetTickCount64() / 1000,
+        kernel=info.KernelTotal * info.PageSize,
+        page_size=info.PageSize,
     )

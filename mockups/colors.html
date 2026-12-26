@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>sys-stat-widgets color and figures mockup</title><style>
+:root{color-scheme:dark;--tint:#0c1c26;--ink:#fff;--dim:#ffffffb8;--trk:#ffffff2b;--edge:#ffffff2e;--mark:#ffd27a;--pane:#1a3b48;--solid:#142b35;--hot:#ff6a5c;--in:#5db2ff;--out:#ffa251}
+.light{color-scheme:light;--ink:#0d1f29;--dim:#0d1f29c4;--trk:#0d1f2926;--edge:#ffffff80;--pane:#d3e0e3;--solid:#e6eef0;--hot:#c4281b;--in:#0b62b8;--out:#b34700}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100vh;background:#2f7480;font:14px/1.45 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
+main{display:flex;flex-wrap:wrap;gap:32px;padding:28px;align-items:flex-start;color:var(--ink)}
+#set{width:360px;padding:20px;border-radius:10px;background:var(--solid);box-shadow:inset 0 0 0 1px var(--edge)}
+h1{font-size:20px;line-height:1.2;margin:0 0 16px}h2{font-size:14px;margin:18px 0 6px}
+.seg{display:flex;gap:4px}.seg button,#pairs button{border:0;box-shadow:inset 0 0 0 1px var(--trk);border-radius:6px;background:none;min-height:32px;cursor:pointer}
+.seg button{flex:1}.seg button:hover,#pairs button:hover{background:var(--trk)}
+.seg [aria-pressed=true]{background:var(--ink)!important;color:var(--solid)}
+#pairs{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+#pairs button{padding:8px;text-align:left}#pairs i{display:block;height:10px;border-radius:5px;margin-bottom:5px}
+#pairs [aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--mark)}
+.own{display:flex;gap:20px}.own label{display:flex;align-items:center;gap:8px}
+input[type=color]{width:44px;height:32px;padding:2px;border:0;border-radius:6px;background:var(--trk);cursor:pointer}
+.off{opacity:.4;pointer-events:none}
+#shows{flex:1 1 600px;display:grid;gap:26px}
+.row{display:flex;flex-wrap:wrap;gap:26px;align-items:flex-start}
+figure{margin:0}figcaption{color:#fff;margin-bottom:8px}
+.glass{background:var(--pane);box-shadow:inset 0 0 0 1px var(--edge);border-radius:10px;padding:12px;width:max-content;max-width:100%}
+.glass.round{border-radius:50%;padding:6px}
+svg{display:block;max-width:100%;height:auto;overflow:visible}text{fill:var(--ink);font-size:11px}.d{fill:var(--dim)}.b{font-weight:600}
+.s{font-size:10px}.v{font-size:13px;font-weight:700}
+#shows{display:block}.cols{display:flex;flex-wrap:wrap;gap:26px;align-items:flex-start}.stack{display:flex;flex-direction:column;gap:6px;align-items:flex-start}.flat .cols{flex-direction:column}.flat .stack{flex-direction:row;flex-wrap:wrap}
+.which{display:flex;flex-wrap:wrap;gap:4px 14px}.which label{display:flex;gap:6px;align-items:center;min-height:26px}input[type=checkbox]{accent-color:var(--mark)}
+.glass{padding:12px}#set .seg+.seg{margin-top:4px}
+</style></head><body><main id="root">
+<section id="set" aria-label="Settings"><h1>Colors and new figures</h1>
+<h2 style="margin-top:0">Color</h2><div class="seg" data-k="mode"><button data-v="plain">Plain</button><button data-v="color">By load</button></div>
+<div id="opts"><h2>Color pair, from low to high</h2><div id="pairs"></div>
+<h2>Your own</h2><div class="own"><label><input type="color" id="lo">Low</label><label><input type="color" id="hi">High</label></div>
+<h2>Use color for</h2><div class="which" id="which"></div>
+<h2>Network colors</h2><div class="seg" data-k="net"><button data-v="speed">By speed</button><button data-v="each">One per direction</button></div></div>
+<h2>Only in this mockup</h2><div class="seg" data-k="more"><button data-v="today">Figures today</button><button data-v="new">New figures</button></div>
+<div class="seg" data-k="lie"><button data-v="up">Upright</button><button data-v="flat">Lying flat</button></div>
+<div class="seg" data-k="load"><button data-v="0.12">Idle</button><button data-v="0.38">Typical</button><button data-v="0.8">Busy</button></div>
+<div class="seg" data-k="tone"><button data-v="dark">Dark</button><button data-v="light">Light</button></div>
+</section>
+<section id="shows"><div class="cols"><figure><figcaption>Wide</figcaption><div class="stack" id="wide"></div></figure><figure><figcaption>Panels</figcaption><div class="stack" id="panels"></div></figure><figure class="small"><figcaption>Dials</figcaption><div class="stack" id="dials"></div></figure><figure class="small"><figcaption>Sliver</figcaption><div class="glass" id="sliver"></div></figure></div></section>
+</main><script>{
+const $=i=>document.getElementById(i),cl=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const PAIRS=[['Blue to red','#4fb3ff','#ff5a4f'],['Green to red','#3ddc84','#ff5a4f'],['Teal to amber','#2dd4bf','#ffb020'],['Blue to pink','#5d9bff','#ff5fa2'],['Violet to yellow','#8b7cff','#ffd84d'],['Mint to blue','#8df0c8','#2f7bff']];
+const NAMES={cpu:'CPU',mem:'Memory',gpu:'GPU',drv:'Drives',net:'Network'};
+const st={mode:'color',net:'speed',more:'new',lie:'up',load:'0.38',tone:'dark',lo:PAIRS[0][1],hi:PAIRS[0][2]},use={cpu:1,mem:1,gpu:1,drv:1,net:1};
+/* OKLab, so that the middle of a pair does not turn gray */
+const lin=c=>c<=.04045?c/12.92:((c+.055)/1.055)**2.4,gam=c=>c<=.0031308?12.92*c:1.055*c**(1/2.4)-.055;
+const lab=h=>{const [r,g,b]=[1,3,5].map(i=>lin(parseInt(h.slice(i,i+2),16)/255)),l=Math.cbrt(.4122214708*r+.5363325363*g+.0514459929*b),m=Math.cbrt(.2119034982*r+.6806995451*g+.1073969566*b),s=Math.cbrt(.0883024619*r+.2817188376*g+.6299787005*b);return[.2104542553*l+.793617785*m-.0040720468*s,1.9779984951*l-2.428592205*m+.4505937099*s,.0259040371*l+.7827717662*m-.808675766*s]};
+const hex=([L,a,b])=>{const l=(L+.3963377774*a+.2158037573*b)**3,m=(L-.1055613458*a-.0638541728*b)**3,s=(L-.0894841775*a-1.291485548*b)**3;return'#'+[4.0767416621*l-3.3077115913*m+.2309699292*s,-1.2684380046*l+2.6097574011*m-.3413193965*s,-.0041960863*l-.7034186147*m+1.707614701*s].map(c=>Math.round(cl(gam(cl(c)))*255).toString(16).padStart(2,'0')).join('')};
+const mix=(p,lo=st.lo,hi=st.hi)=>{const a=lab(lo),b=lab(hi);return hex(a.map((v,i)=>v+(b[i]-v)*cl(p)))};
+const stops=(lo,hi)=>[0,.25,.5,.75,1].map(p=>[p,mix(p,lo,hi)]);
+
+let G='cpu';const on=()=>st.mode=='color'&&use[G],col=v=>on()?mix(v):v>.9?'var(--hot)':'var(--ink)';
+/* readings: samples */
+const N=60,core=Array(32).fill(.2),bias=core.map((_,i)=>i%16==3?2.4:i<16?1.15:.55),H={cpu:[],mem:[],gpu:[],dn:[],up:[]};
+const walk=(v,s,m)=>cl(v+(Math.random()-.5)*s+(m-v)*.2,.01,.98),DR=[['C','661 GB',.34],['D','1.7 TB',.12],['E','466 GB',.52],['F','61 GB',.94]].map(d=>({n:d[0],free:d[1],used:d[2],r:0,w:0}));
+let mem=.42,gpu=.25,dn=.4,up=.3;
+const unit=i=>i<8?(core[i*2]+core[i*2+1])/2:core[i+8],units=()=>Array.from({length:24},(_,i)=>unit(i)),last=k=>H[k][H[k].length-1];
+function step(){const L=+st.load;core.forEach((v,i)=>core[i]=walk(v,.24,cl(L*bias[i],0,.96)));mem=walk(mem,.012,.3+L*.6);gpu=walk(gpu,.2,L*1.1);dn=walk(dn,.4,.25+L*.7);up=walk(up,.3,.15+L*.5);
+ DR.forEach((d,i)=>{const b=Math.random()<[.8,.2,.1,.4][i];d.r=b?Math.random()**3*400*L:0;d.w=b?Math.random()**3*200*L:0});
+ for(const [k,v] of [['cpu',core.reduce((a,b)=>a+b)/32],['mem',mem],['gpu',gpu],['dn',10**(dn*2.6)-1],['up',10**(up*2.2)-1]]){H[k].push(v);if(H[k].length>N)H[k].shift()}}
+/* drawing */
+let id=0;const pc=v=>Math.round(v*100)+'%',n1=v=>v<9.95&&v>=.05?v.toFixed(1):String(Math.round(v));
+const T=(x,y,s,c='',a='',f='')=>'<text x="'+x+'" y="'+y+'" class="'+c+'"'+(a?' text-anchor="'+a+'"':'')+(f?' style="fill:'+f+'"':'')+'>'+s+'</text>',E='end',M='middle';
+const R=(x,y,w,h,f,o=1,r=1)=>'<rect x="'+x+'" y="'+y+'" width="'+Math.max(0,w)+'" height="'+Math.max(0,h)+'" rx="'+r+'" fill="'+f+'" opacity="'+o+'"/>';
+const B=(x,y,w,h,p,c)=>R(x,y,w,h,'var(--trk)',1,h/2)+R(x,y,Math.max(h,w*p),h,c||col(p),1,h/2);
+function graph(a,x,y,w,h,c,max=1){let d='';if(!c){if(on()){const k='g'+id++;c='url(#'+k+')';d='<linearGradient id="'+k+'" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="'+y+'" y2="'+(y-h)+'">'+stops(st.lo,st.hi).map(s=>'<stop offset="'+s[0]+'" stop-color="'+s[1]+'"/>').join('')+'</linearGradient>'}else c='var(--ink)'}
+ const p=a.map((v,i)=>(x+i*w/(N-1)).toFixed(1)+' '+(y-cl(v/max)*h).toFixed(1)).join('L');return d+'<path d="M'+x+' '+y+'L'+p+'L'+(x+w)+' '+y+'z" fill="'+c+'" opacity=".3"/><path d="M'+p+'" fill="none" stroke="'+c+'" stroke-width="1.500" stroke-linejoin="round"/>'}
+const flowMax=()=>Math.max(20,...H.dn,...H.up),dir=k=>{const each=k=='dn'?st.lo:st.hi;return !on()?(k=='dn'?'var(--in)':'var(--out)'):st.net=='each'?each:null},dirNow=k=>dir(k)||mix(last(k)/flowMax());
+const flow=(x,y,w,h1,h2)=>{const m=flowMax(),t='<tspan style="font-size:9px">';y=+y;const l=T(x,y-Math.max(2,h1/2-3),t+'D</tspan>','d')+T(x,y+Math.max(8,h2/2+4),t+'U</tspan>','d');x+=10;w-=10;return l+graph(H.dn,x,y-.5,w,h1,dir('dn'),m)+graph(H.up,x,y+.5,w,-h2,dir('up'),m)};
+const rw=k=>on()?'var(--dim)':k=='r'?'var(--in)':'var(--out)';
+function meters(vals,split,x,y,w,h,gap){const p=(w-gap)/vals.length,b=p-Math.min(p*.288,3);return vals.map((v,i)=>{const X=x+i*p+(i>=split?gap:0),t=Math.max(1,h*v);return R(X,y,b,h,'var(--trk)')+R(X,y+h-t,b,t,col(v))}).join('')}
+const svg=(w,h,s,z=1.35)=>'<svg width="'+w*z+'" viewBox="0 0 '+w+' '+h+'">'+s+'</svg>',pane=s=>'<div class="glass">'+s+'</div>';
+const head=(w,l,v,d='')=>T(0,13,l,'d')+T(w,13,v,'v',E)+(d?T(w-v.length*7-8,13,d,'d',E):'');
+const pair=(x,w,y,l,v,c='s')=>T(x,y,l,'d '+c)+T(x+w,y,v,c,E);
+const grid=(rows,x,y)=>rows.map((r,i)=>pair(x+(i%2)*150,134,y+(i>>1)*15,r[0],r[1])).join('');
+const stacked=(w,y,h)=>{const u=w*mem,c=w*Math.min(.31,.97-mem);return R(0,y,w,h,'var(--trk)',1,h/2)+R(0,y,u,h,col(mem),1,h/2)+R(u+1,y,c-1,h,on()?'var(--ink)':'var(--in)',on()?.38:1)};
+/* figures that Windows gives without admin rights */
+const gb=v=>(v*64).toFixed(1),heat=()=>Math.round(34+last('gpu')*42),clk=()=>(.21+Math.min(1,last('gpu')*1.8)*2.5).toFixed(2),fan=()=>last('gpu')<.15?'Off':Math.round(700+last('gpu')*1500)+' rpm',pw=()=>pc(.05+last('gpu')*.8);
+const BIG=[['chrome',3.1],['Teams',2.4],['blender',2.2]];
+const big=(x,y)=>T(x,y,'Largest programs','d')+BIG.map((b,i)=>T(x,y+17+i*16,b[0])+B(x+110,y+11+i*16,110,5,b[1]/6,on()?mix(b[1]/16):'var(--ink)')+T(x+284,y+17+i*16,b[1]+' GB','d',E)).join('');
+const W={
+cpu:()=>[284,104,head(284,'CPU',pc(last('cpu')),'4.9 GHz')+graph(H.cpu,0,55,284,32)+meters(units(),8,0,61,284,28,5)+T(0,102,'8 performance, 16 efficiency cores','d s')+T(284,102,'312 processes','d s',E)],
+mem:f=>{if(st.more=='today')return[284,46,head(284,'Memory',gb(mem)+' of 64 GB','31.2 GB committed')+stacked(284,24,5)+T(0,43,'In use '+pc(mem),'d s')+T(284,43,'Cached '+pc(Math.min(.31,.97-mem))+'  Free '+pc(1-mem-Math.min(.31,.97-mem)),'d s',E)];
+ const s=head(284,'Memory',gb(mem)+' of 64 GB','DDR5, 4800 MT/s')+graph(H.mem,0,52,284,30)+stacked(284,58,5)+T(0,77,'In use '+pc(mem),'d s')+T(284,77,'Cached '+pc(Math.min(.31,.97-mem))+'  Free '+pc(1-mem-Math.min(.31,.97-mem)),'d s',E)+grid([['Committed','31.2 of 67.7 GB'],['Paging','0.9 MB/s'],['Waiting to be saved','1.2 GB'],['Windows kernel','2.2 GB']],0,97);
+ return f?[584,120,s+big(300,13)]:[284,182,s+big(0,132)]},
+gpu:f=>{const t=last('gpu'),v=.31,now=st.more=='today',eng=[['3D',t],['Copy',t*.2],['Decode',.04],['Encode',0]];
+ let s=head(284,'GPU',pc(t),'RTX 4070 Ti')+graph(H.gpu,0,52,284,30)+B(0,58,284,5,v)+T(0,77,'Video memory 3.7 of 12 GB','d s');
+ if(now)return[284,80,s+T(284,77,'3D '+pc(t)+'  Decode 4%','d s',E)];
+ s+=T(284,77,pc(v),'d s',E);
+ s+=eng.map((e,i)=>{const x=i*72.7;return T(x,96,e[0],'d s')+T(x+66,96,pc(e[1]),'s',E)+(e[1]?B(x,101,66,4,e[1]):R(x,101,66,4,'var(--trk)',1,2))}).join('');
+ const rows=[['Temperature',heat()+' of 90 °C'],['Fan',fan()],['Clock',clk()+' GHz'],['Memory clock','10.5 GHz'],['Power',pw()+' of limit'],['Shared memory','0.4 GB']];
+ return f?[584,120,s+grid(rows,300,32)]:[284,154,s+grid(rows,0,122)]},
+drv:()=>[284,116,T(0,11,'Drives','d')+DR.map((d,i)=>{const y=30+i*25;return T(0,y,d.n,'b')+T(12,y,d.free+' free','d')+T(174,y,'R','','',rw('r'))+T(212,y,n1(d.r),'',E)+T(222,y,'W','','',rw('w'))+T(256,y,n1(d.w),'',E)+T(284,y,'MB/s','d s',E)+B(0,y+5,284,5,d.used)}).join('')],
+net:()=>[284,120,head(284,'Network','Ethernet','1 Gbps')+flow(0,52,284,28,15)+T(0,84,'Mbps','d')+T(148,84,'Now','d',E)+T(206,84,'Peak','d',E)+T(284,84,'Since start','d',E)+[['dn','↓','Download','14.2 GB'],['up','↑','Upload','1.1 GB']].map((r,i)=>T(0,101+i*16,r[1],'','',dirNow(r[0]))+T(11,101+i*16,r[2])+T(148,101+i*16,n1(last(r[0])),'b',E)+T(206,101+i*16,n1(Math.max(...H[r[0]])),'',E)+T(284,101+i*16,r[3],'',E)).join('')]};
+const ph=(l,v)=>T(0,10,l,'d')+T(120,10,v,'b',E);
+const P={
+cpu:()=>[120,92,ph('CPU',pc(last('cpu')))+meters(core,16,0,17,120,38,3.2)+graph(H.cpu,0,91,120,30)],
+mem:f=>{const s=ph('Memory',gb(mem)+' of 64 GB');if(st.more=='today')return[120,f?92:46,s+graph(H.mem,0,f?92:46,120,f?74:30)];return[120,92,s+graph(H.mem,0,46,120,29)+stacked(120,51,4)+pair(0,120,68,'Cached','19.8 GB')+pair(0,120,80,'Committed','31.2 GB')+pair(0,120,92,'Paging','0.9 MB/s')]},
+gpu:f=>{const t=last('gpu'),s=ph('GPU',pc(t));if(st.more=='today')return[120,f?92:58,s+graph(H.gpu,0,f?77:43,120,f?60:26)+T(0,f?92:58,'VRAM','d s')+B(34,f?86:52,86,4,.31)];
+ return[120,92,s+graph(H.gpu,0,46,120,29)+T(0,60,'VRAM','d s')+B(34,55,42,4,.31)+T(120,60,'3.7 GB','s',E)+[[heat()+' °C','Temp'],[clk()+' GHz','Clock'],[pw(),'Power'],[fan(),'Fan']].map((r,i)=>i<2?T(i*66,76,r[0],'s'):T((i-2)*66,91,(i==2?'<tspan class="d s">Power </tspan>':r[0]=='Off'?'<tspan class="d s">Fan </tspan>':'')+r[0],'s')).join('')]},
+drv:()=>[120,96,DR.map((d,i)=>{const y=i*25;return T(0,y+10,d.n,'b')+B(14,y+4,64,5,d.used)+T(120,y+10,d.free,'d s',E)+T(14,y+21,'R','s','',rw('r'))+T(24,y+21,n1(d.r),'s')+T(64,y+21,'W','s','',rw('w'))+T(76,y+21,n1(d.w),'s')}).join('')],
+net:f=>[120,f?92:64,T(0,10,'↓','','',dirNow('dn'))+T(11,10,n1(last('dn')),'b')+T(46,10,'↑','','',dirNow('up'))+T(57,10,n1(last('up')),'b')+T(120,10,'Mbps','d',E)+flow(0,f?60:44,120,f?42:26,f?30:18)]};
+const pol=(r,a)=>{a=(a-90)*Math.PI/180;return(48+r*Math.cos(a)).toFixed(2)+' '+(48+r*Math.sin(a)).toFixed(2)};
+const arc=(r,a,b,c,w)=>b-a<.5?'':'<path d="M'+pol(r,a)+'A'+r+' '+r+' 0 '+(b-a>180?1:0)+' 1 '+pol(r,Math.min(b,a+359.9))+'" fill="none" stroke="'+c+'" stroke-width="'+w+'" stroke-linecap="round"/>';
+const ring=(r,p,w)=>arc(r,0,359.9,'var(--trk)',w)+arc(r,0,360*p,col(p),w),mid=(a,b)=>'<text x="48" y="50" text-anchor="middle" style="font-size:16px;font-weight:600">'+a+'</text>'+T(48,64,b,'d',M);
+const D={
+cpu:()=>core.map((v,i)=>{const a=(i+.5)*11.25;return'<path d="M'+pol(31,a)+'L'+pol(43,a)+'" stroke="var(--trk)" stroke-width="4"/><path d="M'+pol(31,a)+'L'+pol(31+Math.max(.8,v*12),a)+'" stroke="'+col(v)+'" stroke-width="4"/>'}).join('')+mid(pc(last('cpu')),'CPU'),
+mem:()=>ring(42,mem,5)+mid(pc(mem),'Memory'),gpu:()=>ring(42,last('gpu'),5)+ring(34,.31,3)+mid(pc(last('gpu')),'GPU'),
+drv:()=>DR.map((d,i)=>arc(42,i*90+8,i*90+82,'var(--trk)',5)+arc(42,i*90+8,i*90+8+74*d.used,col(d.used),5)+T(...pol(28,i*90+45).split(' ').map((v,j)=>+v+j*4),d.n,'d',M)).join('')+T(48,46,'R '+n1(DR.reduce((a,d)=>a+d.r,0)),'s',M)+T(48,59,'W '+n1(DR.reduce((a,d)=>a+d.w,0)),'s',M),
+net:()=>{const m=flowMax(),q=k=>cl(Math.log10(1+last(k))/3);return arc(42,184,356,'var(--trk)',5)+arc(42,184,184+172*q('dn'),dir('dn')||mix(q('dn')),5)+arc(42,4,176,'var(--trk)',5)+arc(42,176-172*q('up'),176,dir('up')||mix(q('up')),5)+T(48,42,'↓ '+n1(last('dn')),'b',M)+T(48,56,'↑ '+n1(last('up')),'b',M)+T(48,69,'Mbps','d s',M)}};
+function sliver(){let s='';const h=(y,l,v)=>T(0,y,l,'d')+T(52,y,v,'b',E);G='cpu';s+=h(10,'CPU',pc(last('cpu')));core.forEach((v,i)=>{const p=i<16,r=i>>2,x=(i%4)*13.5,y=p?18+r*14:77+(r-4)*9;s+=R(x,y,11.5,p?12:7,'var(--trk)',1,1.5)+R(x,y,11.5,p?12:7,col(v),on()?.35+.65*v:v>.9?1:v,1.5)});
+ G='mem';s+=h(134,'Mem',pc(mem))+B(0,140,52,5,mem);G='gpu';s+=h(168,'GPU',pc(last('gpu')))+B(0,174,52,5,last('gpu'))+B(0,182,52,3,.31);
+ G='drv';s+=h(210,'Disk',n1(DR.reduce((a,d)=>a+d.r+d.w,0)));DR.forEach((d,i)=>{const x=i*14;s+=R(x,217,9,30,'var(--trk)')+R(x,247-30*d.used,9,30*d.used,col(d.used))+T(x+4.5,258,d.n,'d s',M)});
+ G='net';s+=T(0,282,'Mbps','d')+flow(0,306,52,18,9)+T(0,332,'↓','','',dirNow('dn'))+T(10,332,n1(last('dn')))+T(0,346,'↑','','',dirNow('up'))+T(10,346,n1(last('up')));return svg(52,350,s)}
+function draw(){id=0;const f=st.lie=='flat',all=(o,wrap)=>Object.keys(NAMES).map(k=>{G=k;return wrap(o[k](f))}).join('');
+ $('wide').innerHTML=all(W,a=>pane(svg(...a)));$('panels').innerHTML=all(P,a=>pane(svg(...a)));
+ if(!f){$('dials').innerHTML=all(D,s=>'<div class="glass round">'+svg(96,96,s)+'</div>');$('sliver').innerHTML=sliver()}}
+function sync(){$('root').className=st.tone+' '+st.lie;document.querySelectorAll('.small').forEach(e=>e.hidden=st.lie=='flat');document.querySelectorAll('.seg').forEach(g=>g.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',st[g.dataset.k]==b.dataset.v)));
+ const c=st.mode=='color';$('opts').className=c?'':'off';$('opts').inert=!c;$('lo').value=st.lo;$('hi').value=st.hi;
+ document.querySelectorAll('#pairs button').forEach((b,i)=>b.setAttribute('aria-pressed',st.lo==PAIRS[i][1]&&st.hi==PAIRS[i][2]));draw()}
+$('pairs').innerHTML=PAIRS.map(p=>'<button><i style="background:linear-gradient(90deg,'+stops(p[1],p[2]).map(s=>s[1]).join()+')"></i>'+p[0]+'</button>').join('');
+document.querySelectorAll('#pairs button').forEach((b,i)=>b.onclick=()=>{[,st.lo,st.hi]=PAIRS[i];sync()});
+$('which').innerHTML=Object.entries(NAMES).map(([k,n])=>'<label><input type="checkbox" checked data-g="'+k+'">'+n+'</label>').join('');$('which').onchange=e=>{use[e.target.dataset.g]=e.target.checked;draw()};
+document.querySelectorAll('.seg').forEach(g=>g.onclick=e=>{const b=e.target.closest('button');if(!b)return;st[g.dataset.k]=b.dataset.v;if(g.dataset.k=='load')for(let i=0;i<N;i++)step();sync()});
+$('lo').oninput=$('hi').oninput=()=>{st.lo=$('lo').value;st.hi=$('hi').value;sync()};
+new URLSearchParams(location.search).forEach((v,k)=>{if(k in st)st[k]=v});
+for(let i=0;i<N;i++)step();sync();setInterval(()=>{step();draw()},1000);
+}</script></body></html>

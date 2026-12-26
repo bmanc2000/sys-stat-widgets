@@ -15,6 +15,7 @@ _WINDOW_POS_CHANGED = 0x0047
 _SETTING_CHANGE = 0x001A
 _SYSTEM_COLORS_CHANGE, _THEME_CHANGED = 0x0015, 0x031A  # these can come after the news of another contrast theme
 _DISPLAY_CHANGE = 0x007E
+_SYSTEM_COMMAND, _CLOSE = 0x0112, 0xF060
 _CAPTURE_CHANGED = 0x0215
 _POWER_BROADCAST = 0x0218
 _SESSION_CHANGE = 0x02B1
@@ -35,6 +36,7 @@ class Event(Enum):
     RENEW = auto()  # what the compositor held may be gone: display change
     TASKBAR = auto()  # Explorer started again and knows nothing of reserved space
     MOUSE_LOST = auto()  # the window no longer gets the mouse, also when a button was released
+    CLOSE = auto()  # Alt+F4, while the window is the active one
     LOCKED = auto()  # or another user or a remote connection took over
     UNLOCKED = auto()
     SLEEP = auto()
@@ -109,6 +111,8 @@ def read_event(message: int) -> Event | None:
             if msg.wParam in _CONNECTED:
                 return Event.UNLOCKED
             return Event.LOCKED if msg.wParam in _DISCONNECTED else None
+        case n if n == _SYSTEM_COMMAND:
+            return Event.CLOSE if msg.wParam & 0xFFF0 == _CLOSE else None
         case n if n == _CAPTURE_CHANGED:
             return Event.MOUSE_LOST
         case n if n == _taskbar_created():

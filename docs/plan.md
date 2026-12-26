@@ -128,6 +128,47 @@ bmanc2000/claude-usage (MIT), cloned to the git-ignored `build/ref/claude-usage`
     its line in Claude Code's settings. No data is lost, and *Connect* on the Claude page replaces the line
 - [x] Release 1.0.1
 
+## Milestone 8: layers, floating, colors and more figures
+
+Asked for by the user on 2026-12-25. Look: [colors.html](../mockups/colors.html), approved. Work happens on
+`feature/colors-and-layers`, one part after the other, as they share files. All text is in US English.
+
+- [x] 45. Mockup: colors for five gadgets, new figures for GPU and memory, D and U on the network graphs
+- [x] 46. **Behind windows:** pointing at a group that is behind does nothing. A click brings the whole group to the front and does
+  nothing else; from then on pointing and clicking work as usual. When another window is activated, it goes behind again
+  - Differs: a click makes the strip the active window, so typing focus leaves the other app; that is how going back is noticed.
+    Not tried on a live desktop yet
+- [x] 47. **Normal window:** a new layer, for floating groups only. A click brings the group forward, other windows can cover it, and
+  it is not sent to the back when another window is activated. Docked, it counts as On top. On top itself does not change
+- [x] 48. **Floating upright or flat:** a toolbar button and a setting, only while floating; each group remembers its choice
+- [x] 49. **Colors:** off by default. One pair for the whole app (six presets, or two colors of the user's own; blue to red at
+  first), mixed in OKLab, with a switch for each of CPU, memory, GPU, drives and network. Core meters have one color each, by load;
+  graphs of totals have the gradient from bottom to top; small graphs have the color of the value now. In color mode the high
+  color takes the place of the red above 90%, and cached memory is gray
+- [x] 50. **Network colors:** one per direction (low is download, high is upload; the default) or by speed. D and U beside the
+  halves of every network graph, in color or not
+- [x] 51. **New figures** in Wide and Panels, as in the mockup, for GPU (temperature, clocks, power, fan, shared memory, engines) and
+  memory (graph, type and speed, paging, waiting to be saved, kernel, largest programs). What Windows does not give is left out
+- [ ] 53. **Claude by model** (asked for by the user on 2026-12-25; built after the fixes of review 9): the pop-ups of Claude usage and
+  Claude days list every model by its exact name, such as Opus 5.6, also if there is only one: tokens and estimated cost, each
+  with its share, the most expensive first. The pop-up of a plan limit lists the same for the time since that limit's window
+  began, and says that it only knows of Claude Code on this PC. Tokens without a known price have a dash as their cost
+- [ ] 54. **Daily bars by model** (asked for by the user on 2026-12-25; built with step 53): a switch in Wide's chart, and a setting on
+  the Claude page for all designs, colors the parts of each bar by type of token (as now, the default) or by model. It works with
+  both cost and tokens. Each model keeps its color whatever the days shown; beyond the four largest the rest is "Other". Wide has a
+  legend; in the other designs the pop-up shows the colors beside the models' names. Tokens without a type or price stay visible
+- [x] 52. Performance still within the spec; spec, architecture, README, pictures, manual tests and release notes up to date
+- [x] Review 9 (two reviews of steps 45 to 51; 9 findings, all real and all fixed, each with a test)
+  1. A group in Normal window came to the front whenever it was shown again, as after a full-screen app
+  2. With two graphics cards the GPU gadget changed its size with the busiest card
+  3. One failed sample of the counters took rows out of the memory gadget for a second
+  4. The first start could judge whether the groups fit before a card that may sleep had been asked
+  5. Dragging a Normal window group by its toolbar left it beneath other windows
+  6. Quitting with the color dialog open kept the color that was only being tried
+  7. A raised group behind windows stayed raised through lock, sleep and display off
+  8. Two graphics cards of which neither shares memory: the discrete one was asked all the time, which may keep it awake
+  9. Paging showed a dash forever where Windows does not count it
+
 On hold: the Google Calendar setup steps. The user and the orchestrator go through them together.
 
 ### Agreed between the parts

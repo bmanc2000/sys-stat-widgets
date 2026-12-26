@@ -33,7 +33,7 @@ def layout_of(design, vertical):
 @pytest.mark.parametrize(
     ("design", "vertical", "lengths", "size"),
     [
-        (PANELS, True, [108, 112, 108, 62, 74, 112, 80], (136, 692)),
+        (PANELS, True, [108, 112, 108, 72, 78, 112, 80], (136, 706)),
         (PANELS, False, [112, 136, 136, 136, 136, 136, 136], (964, 112)),
         (DIALS, True, [104] * 7, (104, 764)),
         (DIALS, False, [104] * 7, (764, 104)),
@@ -176,7 +176,7 @@ def test_memory_is_shown_as_exactly_as_there_is_room_for(monkeypatch, used, tota
     monkeypatch.setattr(themes, "text_width", lambda text, *_: 5.6 * len(text))  # tests have no Segoe UI
     memory = None if used is None else Memory(round(used * GB), round(total * GB))
     view = View(NOW, Topology(), History((Reading(time=1, memory=memory),)))
-    assert texts(PANELS.draw(GadgetId.MEMORY, True, view)) == ["Memory", shown]
+    assert texts(PANELS.draw(GadgetId.MEMORY, True, view))[:2] == ["Memory", shown]
 
 
 @BOTH

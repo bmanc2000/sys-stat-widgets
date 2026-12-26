@@ -11,6 +11,7 @@ import json
 import logging
 import math
 import os
+import re
 import reprlib
 import time
 import tomllib
@@ -54,8 +55,9 @@ class Align(StrEnum):
 
 class Layer(StrEnum):
     TOP = "top"
+    NORMAL = "normal"  # like any other window; only while floating
     BEHIND = "behind"
-    RESERVE = "reserve"
+    RESERVE = "reserve"  # only at an edge
 
 
 class Theme(StrEnum):
@@ -70,6 +72,13 @@ class CalendarApp(StrEnum):
     GOOGLE = "google"
     OUTLOOK = "outlook"
     OUTLOOK_WEB = "outlook_web"
+
+
+class NetworkColors(StrEnum):
+    """While the network's graph is in color."""
+
+    DIRECTION = "direction"  # the low color is for downloads, the high one for uploads
+    SPEED = "speed"
 
 
 class ClaudeMeasure(StrEnum):
@@ -103,6 +112,8 @@ USUAL_GADGETS = (
     GadgetId.NETWORK,
 )
 CLAUDE_GADGETS = (GadgetId.CLAUDE_LIMITS, GadgetId.CLAUDE_USAGE, GadgetId.CLAUDE_DAYS)
+COLOR_GADGETS = (GadgetId.CPU, GadgetId.MEMORY, GadgetId.GPU, GadgetId.DRIVES, GadgetId.NETWORK)
+_COLOR = re.compile(r"#[0-9a-f]{6}")
 OPACITY_RANGE = (0.05, 0.9)  # the mockup's transparency slider, 10 to 95%
 _RANGES = {
     "opacity": OPACITY_RANGE,
@@ -139,6 +150,7 @@ class StripConfig:
     along: float = 0.5  # with Align.FREE: the part of the edge's free length that lies before the strip
     x: int = 0  # floating position from the display's top left corner
     y: int = 0
+    flat: bool = False  # while it floats; at an edge that decides
     layer: Layer = Layer.TOP
     theme: Theme = Theme.DARK
     opacity: float = 0.62  # of the glass tint; text is always solid
@@ -153,9 +165,23 @@ class StripConfig:
         return tuple(g for g in self.order if g not in self.hidden)
 
     @property
+    def upright(self) -> bool:
+        return not self.flat if self.edge is Edge.FLOAT else self.edge in (Edge.LEFT, Edge.RIGHT)
+
+    @property
+    def layers(self) -> tuple[Layer, ...]:
+        """Those it can have: reserving space needs an edge, and being like any other window is for one that floats."""
+        without = Layer.RESERVE if self.edge is Edge.FLOAT else Layer.NORMAL
+        return tuple(layer for layer in Layer if layer is not without)
+
+    @property
     def effective_layer(self) -> Layer:
-        """Reserving space needs an edge to reserve it at, so a floating strip is on top instead."""
-        return Layer.TOP if self.edge is Edge.FLOAT and self.layer is Layer.RESERVE else self.layer
+        """The chosen one is remembered while it does not apply; the strip is on top meanwhile."""
+        return self.layer if self.layer in self.layers else Layer.TOP
+
+    @property
+    def stays_on_top(self) -> bool:
+        return self.effective_layer in (Layer.TOP, Layer.RESERVE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,6 +193,11 @@ class Config:
     outlook_events: bool = True  # only where dates open in Outlook, and classic Outlook is installed
     top_processes: int = 5
     pinned_processes: tuple[str, ...] = ()  # names of programs, without .exe
+    color_by_load: bool = False
+    color_low: str = "#4fb3ff"
+    color_high: str = "#ff5a4f"
+    color_gadgets: tuple[GadgetId, ...] = COLOR_GADGETS
+    network_colors: NetworkColors = NetworkColors.DIRECTION
     claude_measure: ClaudeMeasure = ClaudeMeasure.COST
     claude_days: int = 30
     claude_warn: float = 60.0  # percent
@@ -185,6 +216,11 @@ _HELP = {
     "visible": "Whether this group is shown; the tray menu turns it on and off",
     "top_processes": "How many of the busiest programs to list: 0, 5 or 10",
     "pinned_processes": f'Programs that are always listed, such as ["chrome"]. At most {MAX_PINNED}',
+    "color_by_load": "Color graphs and meters by how high their values are",
+    "color_low": 'The color of low values, such as "#4fb3ff"',
+    "color_high": "The color of high values",
+    "color_gadgets": "Which gadgets have these colors, of cpu, memory, gpu, drives and network",
+    "network_colors": "direction (downloads have the low color, uploads the high one) or speed",
     "claude_measure": "What the chart of Claude's days shows: cost or tokens",
     "claude_days": "Days in that chart: 7, 30 or 90",
     "claude_warn": "Claude's limits turn amber at this percentage (0 to 100, at most claude_critical)",
@@ -196,7 +232,8 @@ _HELP = {
     "align": "Where along the edge: start (top or left), middle, end (bottom or right) or free",
     "along": 'Used with align = "free": from 0 (top or left) to 1 (bottom or right)',
     "x": "Position when floating, from the display's top left corner",
-    "layer": "top, behind or reserve (maximized windows stop beside the strip)",
+    "flat": "When floating: lie flat instead of upright",
+    "layer": "top, normal (like any other window; only floating), behind or reserve (maximized windows stop beside it)",
     "theme": "dark or light",
     "opacity": f"Glass tint, from {OPACITY_RANGE[0]} (clearest) to {OPACITY_RANGE[1]}",
     "blur": "Blur what is behind the glass",
@@ -389,7 +426,8 @@ def parse_config(data: bytes) -> tuple[Config, list[str]]:
 def _is_from_0_1(raw: dict[str, object], strips: tuple[StripConfig, ...], tables: list[dict[str, object]]) -> bool:
     """Whether this is a file of version 0.1.0: nothing in it came later. The app itself always writes every setting."""
     later = {"name", "visible"} & tables[0].keys() or any(
-        name.startswith("claude_") or name in ("top_processes", "pinned_processes") for name in raw
+        name.startswith(("claude_", "color_", "network_")) or name in ("top_processes", "pinned_processes")
+        for name in raw
     )
     strip = strips[0]
     return len(tables) == 1 and not later and strip.design is not Design.WIDE and not {*strip.order} & {*CLAUDE_GADGETS}
@@ -508,6 +546,15 @@ def _convert(name: str, default: object, value: object) -> object:
         if not all(len(v) == 1 and "A" <= v <= "Z" for v in letters):
             raise ValueError(value)
         return letters
+    if name == "color_gadgets":
+        gadgets = tuple(dict.fromkeys(GadgetId(v) for v in _strings(value)))
+        if not {*gadgets} <= {*COLOR_GADGETS}:
+            raise ValueError(value)
+        return gadgets
+    if name in ("color_low", "color_high"):
+        if not isinstance(value, str) or not _COLOR.fullmatch(value.lower()):
+            raise ValueError(value)
+        return value.lower()
     if name == "pinned_processes":
         return _programs(_strings(value))[:MAX_PINNED]
     if isinstance(default, StrEnum):

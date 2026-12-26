@@ -28,7 +28,18 @@ from sys_stat_widgets.calendars import GoogleStatus, Link, LinkState, LinkStatus
 from sys_stat_widgets.claude.models import DayUsage, Split, Usage
 from sys_stat_widgets.claude.setup import ClaudeStatus, Line
 from sys_stat_widgets.claude.view import ClaudeView, LimitRow, format_reset, window_label
-from sys_stat_widgets.config import CLAUDE_GADGETS, Align, Config, Design, Edge, GadgetId, StripConfig, Theme
+from sys_stat_widgets.colors import Colors
+from sys_stat_widgets.config import (
+    CLAUDE_GADGETS,
+    COLOR_GADGETS,
+    Align,
+    Config,
+    Design,
+    Edge,
+    GadgetId,
+    StripConfig,
+    Theme,
+)
 from sys_stat_widgets.google import Calendar
 from sys_stat_widgets.groups import PERFORMANCE, TIME
 from sys_stat_widgets.placement import Display, Rect
@@ -139,9 +150,9 @@ def compose(parts: list[tuple[QWidget, QPoint]]) -> QImage:
     return whole
 
 
-def side_by_side(*configs: StripConfig) -> QImage:
+def side_by_side(*configs: StripConfig, colors: Colors | None = None) -> QImage:
     """Strips next to each other, their tops in line: designs to compare, or the groups of one desktop."""
-    view = sample_view(any(c.design is Design.WIDE for c in configs))
+    view = replace(sample_view(any(c.design is Design.WIDE for c in configs)), colors=colors)
     strips, parts, x = [], [], 0
     for config in configs:
         strip = Strip(Places(lambda: (_DISPLAY,)))
@@ -220,6 +231,8 @@ def pictures() -> dict[str, Callable[[], QImage]]:
     found: dict[str, Callable[[], QImage]] = {"groups": partial(side_by_side, *GROUPS)}
     found |= {f"strip-{design}": partial(side_by_side, StripConfig(design=design)) for design in Design}
     found["strip-light"] = partial(side_by_side, *(StripConfig(design=d, theme=Theme.LIGHT) for d in Design))
+    colored = (StripConfig(design=d, order=COLOR_GADGETS) for d in Design)
+    found["colors"] = partial(side_by_side, *colored, colors=Colors.chosen(Config(color_by_load=True)))
     found["claude"] = partial(side_by_side, *(StripConfig(design=d, order=CLAUDE_GADGETS) for d in Design))
     sliver = StripConfig(design=Design.SLIVER, edge=Edge.RIGHT)
     for gadget in (GadgetId.CALENDAR, GadgetId.CPU, GadgetId.NETWORK):

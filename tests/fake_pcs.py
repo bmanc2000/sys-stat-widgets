@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from sys_stat_widgets.model import GpuAdapter, Memory
+from sys_stat_widgets.model import GpuAdapter, GpuFigures, Memory, MemoryModules
 from sys_stat_widgets.sensors.source import COUNTERS, Counters
 from sys_stat_widgets.sensors.topology import NetworkAdapter, parse_cores
 
@@ -47,6 +47,9 @@ class FakePc:
     network: list[NetworkAdapter] = field(default_factory=lambda: [NetworkAdapter("Ethernet", True)])
     samples: list[Counters | None] = field(default_factory=list)
     system_now: SystemState | None = None
+    modules: MemoryModules = field(default_factory=MemoryModules)
+    figures: dict[int, GpuFigures] = field(default_factory=dict)
+    figure_reads: list[int] = field(default_factory=list)
     gpu_reads: int = 0
     space_reads: int = 0
     network_reads: int = 0
@@ -62,8 +65,15 @@ class FakePc:
         self.gpu_reads += 1
         return tuple(self.gpu_list)
 
+    def gpu_figures(self, luid):
+        self.figure_reads.append(luid)
+        return self.figures.get(luid, GpuFigures())
+
     def memory(self):
         return self.memory_now
+
+    def memory_modules(self):
+        return self.modules
 
     def system(self):
         return self.system_now

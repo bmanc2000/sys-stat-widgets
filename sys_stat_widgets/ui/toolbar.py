@@ -1,6 +1,6 @@
-"""The small toolbar that appears beside the strip: the group's name, move, design, layer, refresh, settings.
+"""The small toolbar that appears beside the strip: the group's name, move, design, turn, layer, refresh, settings.
 
-Refresh is only there where it does something: with Claude's gadgets.
+Two are only there where they do something: turn for a strip that floats, refresh with Claude's gadgets.
 """
 
 import math
@@ -23,9 +23,10 @@ if TYPE_CHECKING:
 _BUTTON, _PADDING, _RADIUS = 26, 3, 8
 _ICON_INSET = 5
 _NAME_SIZE, _NAME_LONGEST, _NAME_MARGIN = 12, 110, 7
-GRIP, DESIGN, LAYER, REFRESH, SETTINGS = "grip", "design", "layer", "refresh", "settings"
+GRIP, DESIGN, TURN, LAYER, REFRESH, SETTINGS = "grip", "design", "turn", "layer", "refresh", "settings"
 LAYER_NAMES = {
     Layer.TOP: "On top of windows",
+    Layer.NORMAL: "Normal window",
     Layer.BEHIND: "Behind windows",
     Layer.RESERVE: "Reserve screen space",
 }
@@ -48,7 +49,7 @@ class Toolbar(GlassWindow):
         self._buttons = (GRIP, DESIGN, LAYER, SETTINGS)
         self._under_pointer = ""
         self._pressed = self._pressed_right = ""
-        self._tips = {GRIP: "Drag to move", DESIGN: "", LAYER: "", REFRESH: "Read Claude's numbers now"}
+        self._tips = {GRIP: "Drag to move", DESIGN: "", TURN: "", LAYER: "", REFRESH: "Read Claude's numbers now"}
         self._tips[SETTINGS] = "Settings"
         self.name = ""
         self._name_length = 0  # along the toolbar, with the space around it
@@ -73,7 +74,18 @@ class Toolbar(GlassWindow):
         self.set_panes((Shape(0, 0, width, height, _RADIUS),))
 
     def set_refresh(self, offered: bool) -> None:
-        buttons = (GRIP, DESIGN, LAYER, *((REFRESH,) if offered else ()), SETTINGS)
+        self._offer(REFRESH, offered)
+
+    def set_turn(self, offered: bool, upright: bool) -> None:
+        """Whether the strip can be turned, and how it is now."""
+        now, then = ("upright", "flat") if upright else ("flat", "upright")
+        self._tips[TURN] = f"Direction: {now}. Click for {then}"
+        self._offer(TURN, offered)
+        self._point_at(self._under_pointer)
+
+    def _offer(self, button: str, offered: bool) -> None:
+        there = {*self._buttons} - {button} | ({button} if offered else set())
+        buttons = tuple(b for b in (GRIP, DESIGN, TURN, LAYER, REFRESH, SETTINGS) if b in there)
         if buttons != self._buttons:
             self._buttons = buttons
             self.set_vertical(self._vertical)
@@ -201,6 +213,11 @@ def _paint_icon(p: QPainter, button: str, theme: Theme) -> None:
     if button == DESIGN:  # a narrow strip and a wide one
         p.drawRoundedRect(QRectF(2, 2.5, 3, 11), 1, 1)
         p.drawRoundedRect(QRectF(8, 2.5, 6, 11), 1, 1)
+    elif button == TURN:  # an upright strip and a flat one
+        p.drawRoundedRect(QRectF(2, 2.5, 3, 11), 1, 1)
+        p.drawRoundedRect(QRectF(8, 10.5, 6, 3), 1, 1)
+        p.drawArc(QRectF(4.5, 3.5, 7, 7), 0, 90 * 16)
+        p.drawPolyline(QPolygonF([QPointF(9.5, 6), QPointF(11.5, 8), QPointF(13.5, 6)]))
     elif button == LAYER:
         p.drawPolygon(QPolygonF([QPointF(8, 2), QPointF(2, 5.5), QPointF(8, 9), QPointF(14, 5.5)]))
         p.drawPolyline(QPolygonF([QPointF(2, 9.5), QPointF(8, 13), QPointF(14, 9.5)]))

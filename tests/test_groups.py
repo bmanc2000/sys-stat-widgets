@@ -112,7 +112,7 @@ def test_claude_has_a_group_where_it_is_used():
 
 def test_arranging_keeps_the_look_and_what_was_turned_off():
     look = {"design": Design.DIALS, "theme": Theme.LIGHT, "opacity": 0.3, "blur": False, "display": "LG"}
-    look |= {"second_hand": True, "graph_minutes": 5, "layer": Layer.RESERVE}
+    look |= {"second_hand": True, "graph_minutes": 5, "layer": Layer.RESERVE, "flat": True}
     old = StripConfig(edge=Edge.FLOAT, x=5, hidden=(GPU, CLOCK), visible=False, **look)
     performance, time = groups.arranged((old,), claude=False)
     for strip in (performance, time):

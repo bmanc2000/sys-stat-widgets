@@ -13,6 +13,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from sys_stat_widgets import calendars, groups, outlook, paths
 from sys_stat_widgets.calendars import GoogleStatus, Link, LinkState, LinkStatus, Opens, Outlooks
+from sys_stat_widgets.colors import Colors
 from sys_stat_widgets.config import CalendarApp, Config, ConfigFile, retry
 from sys_stat_widgets.events import Column, Events, Kind, State, ago
 from sys_stat_widgets.history import Trace
@@ -63,6 +64,9 @@ class SamplerService(QObject):
         self._trace = Trace()
         self._processes = processes or ProcessWatch()
         self._watchers: set[object] = set()  # those who show processes now
+        self._gpu_watchers: set[object] = set()  # and those who show the temperature and so on of the graphics card
+        self._colors: Colors | None = None
+        self._tried: dict[str, str] = {}  # colors the user is only trying
         self._failed = False
         self._view: View | None = None  # the last that was sent
         self._claude: ClaudeView | None = None
@@ -81,8 +85,15 @@ class SamplerService(QObject):
         self._config = config
         self._sampler.pinned_gpu = config.gpu
         self._sampler.pinned_network = config.network
-        if self._processes.choose(config.top_processes, config.pinned_processes) and self.running:
+        colors, self._colors = self._colors, Colors.chosen(replace(config, **self._tried))
+        other_programs = self._processes.choose(config.top_processes, config.pinned_processes)
+        if (other_programs or colors != self._colors) and self.running:
             self._send()  # at once, as an answer to a click
+
+    def try_colors(self, values: dict[str, str]) -> None:
+        """Show these settings of colors instead of the saved ones, until this is called with none."""
+        self._tried = values
+        self.set_config(self._config)
 
     def watch_processes(self, who: object, on: bool) -> None:
         """Processes are read only while somebody shows them."""
@@ -91,6 +102,25 @@ class SamplerService(QObject):
             self._processes.sample()  # the first loads are known at the second one
         else:
             self._watchers.discard(who)
+
+    def watch_gpu(self, who: object, on: bool) -> None:
+        """What a graphics card says about itself is asked only while somebody shows it."""
+        if on:
+            self._gpu_watchers.add(who)
+        else:
+            self._gpu_watchers.discard(who)
+        before, self._sampler.gpu_figures = self._sampler.gpu_figures, bool(self._gpu_watchers)
+        if self._sampler.gpu_figures and not before and self.running:
+            # Soon rather than with the next sample, as they make the gadget higher.
+            QTimer.singleShot(0, self, self._add_gpu_figures)
+
+    def _add_gpu_figures(self) -> None:
+        latest = self._history.latest
+        if not self.running or latest is None or latest.gpu is None or latest.gpu.figures is not None:
+            return
+        reading = self._sampler.with_gpu_figures(latest)
+        self._history = replace(self._history, readings=(*self._history.readings[:-1], reading))
+        self._send()
 
     @property
     def network_adapters(self) -> tuple[NetworkAdapter, ...]:
@@ -130,6 +160,7 @@ class SamplerService(QObject):
             trace=self._trace,
             programs=self._processes.programs(),
             claude=self._claude,
+            colors=self._colors,
         )
         self.updated.emit(self._view)
 
@@ -140,10 +171,16 @@ class SamplerService(QObject):
             if not self._failed:
                 log.exception("Taking a sample failed")
             self._failed = True
-            # Everything unknown, rather than the last values. The drives stay listed, so that the strip keeps its size.
-            before = self._history.latest
-            drives = tuple(replace(d, read=None, write=None) for d in before.drives) if before else ()
-            return Reading(time=time.monotonic(), drives=drives)
+            # Everything unknown, rather than the last values. The drives stay listed, and it is still said what figures
+            # there are, so that the strip keeps its size.
+            before = self._history.latest or Reading(time=0)
+            return Reading(
+                time=time.monotonic(),
+                drives=tuple(replace(d, read=None, write=None) for d in before.drives),
+                gpu=before.gpu and before.gpu.unknown(),
+                gpus=tuple(g.unknown() for g in before.gpus),
+                memory_gives=before.memory_gives,
+            )
         self._failed = False
         return reading
 

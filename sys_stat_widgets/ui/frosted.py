@@ -116,6 +116,7 @@ def _style_sheet(look: Look) -> str:
         QPushButton:checked, QPushButton[main="true"] {{ color: {on_chosen}; background: {chosen}; }}
         QPushButton[tab="true"] {{ border: 0; text-align: left; }}
         QPushButton:disabled {{ color: {faint}; background: transparent; }}
+        QPushButton:checked:disabled {{ background: {track}; }}
         QLineEdit {{ color: {ink}; background: transparent; border: 1px solid {edge}; border-radius: 6px;
             min-height: 30px; padding: 0 10px; placeholder-text-color: {dim};
             selection-color: {on_chosen}; selection-background-color: {chosen}; }}

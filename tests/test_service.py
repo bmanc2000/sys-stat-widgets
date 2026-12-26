@@ -1,4 +1,5 @@
 import dataclasses
+import math
 from datetime import datetime
 from pathlib import Path
 
@@ -7,17 +8,19 @@ from PySide6.QtCore import QFileSystemWatcher
 
 from sys_stat_widgets import paths
 from sys_stat_widgets.config import Config, Edge, StripConfig, retry
+from sys_stat_widgets.model import GpuFigures
 from sys_stat_widgets.processes import ProcessWatch
 from sys_stat_widgets.sensors.processes import Process
 from sys_stat_widgets.sensors.sampler import Sampler
+from sys_stat_widgets.sensors.system import SystemState
 from sys_stat_widgets.service import SamplerService, Settings, _until_next_second
 from sys_stat_widgets.win32.localtime import local_now
 from tests import fake_pcs
 
 
 @pytest.fixture
-def service(qtbot):
-    pc = fake_pcs.two_gpus()
+def service(qtbot, request):
+    pc = getattr(request, "param", fake_pcs.two_gpus)()
     s = SamplerService(Sampler(pc))
     s.pc = pc
     yield s
@@ -70,6 +73,88 @@ def test_settings_reach_the_sampler(service):
     service.start()
     assert views[0].reading.gpu.adapter.name == "Integrated"
     assert views[0].drive_letters == ("D",)
+
+
+def one_gpu():
+    pc = fake_pcs.two_gpus()
+    pc.gpu_list = [fake_pcs.DEDICATED]
+    pc.figures = {fake_pcs.DEDICATED.luid: GpuFigures(temperature=50)}
+    return pc
+
+
+@pytest.mark.parametrize("service", [one_gpu], indirect=True)
+def test_figures_of_the_graphics_card_are_read_while_somebody_shows_them(service, qtbot):
+    views = []
+    service.updated.connect(views.append)
+    service.start()
+    assert views[-1].reading.gpu.figures is None
+    service.watch_gpu("a", True)
+    service.watch_gpu("b", True)
+    qtbot.waitUntil(lambda: len(views) == 2, timeout=500)  # sooner than the next sample
+    assert views[-1].reading.gpu.figures == GpuFigures(temperature=50)
+    assert views[-1].reading.time == views[0].reading.time
+    service.watch_gpu("a", False)
+    assert service._sampler.gpu_figures
+    service.watch_gpu("b", False)
+    assert not service._sampler.gpu_figures
+
+
+@pytest.mark.parametrize("service", [one_gpu], indirect=True)
+def test_a_failed_sample_keeps_the_places_of_the_figures(service, monkeypatch):
+    service.watch_gpu("a", True)
+    views = []
+    service.updated.connect(views.append)
+    service.start()
+    monkeypatch.setattr(service._sampler, "sample", lambda: 1 / 0)
+    service._tick()
+    gpu = views[-1].reading.gpu
+    assert gpu.usage is None
+    assert math.isnan(gpu.figures.temperature)
+    assert gpu.figures.clock is None
+
+
+@pytest.mark.parametrize("service", [fake_pcs.two_gpus], indirect=True)
+def test_a_failed_sample_keeps_what_the_pc_gives(service, monkeypatch):
+    views = []
+    service.updated.connect(views.append)
+    service.pc.system_now = SystemState(1, 38 * fake_pcs.GB, 70 * fake_pcs.GB, 9.0)
+    service.start()
+    before = views[-1].reading
+    assert before.memory_gives == {"committed"}
+    monkeypatch.setattr(service._sampler, "sample", lambda: 1 / 0)
+    service._tick()
+    now = views[-1].reading
+    assert now.memory_gives == before.memory_gives
+    assert [g.adapter for g in now.gpus] == [g.adapter for g in before.gpus]
+    assert now.gpus[0].shared is None
+    assert math.isnan(now.gpus[1].shared)
+
+
+def test_colors_that_are_only_tried(service):
+    views = []
+    service.updated.connect(views.append)
+    service.set_config(Config(color_by_load=True))
+    service.start()
+    service.try_colors({"color_high": "#00ff00"})
+    service.set_config(Config(color_by_load=True, gpu="Integrated"))  # another change meanwhile
+    assert views[-1].colors.pair == ("#4fb3ff", "#00ff00")
+    service.try_colors({})
+    assert views[-1].colors.pair == ("#4fb3ff", "#ff5a4f")
+
+
+def test_colors_apply_at_once(service):
+    views = []
+    service.updated.connect(views.append)
+    service.set_config(Config(color_by_load=True))
+    assert views == []  # it does not run yet
+    service.start()
+    assert views[-1].colors.pair == ("#4fb3ff", "#ff5a4f")
+    service.set_config(Config(color_by_load=True, color_low="#000000"))
+    assert [v.colors.pair.low for v in views] == ["#4fb3ff", "#000000"]
+    service.set_config(Config(color_by_load=True, color_low="#000000", gpu="Integrated"))
+    assert len(views) == 2
+    service.set_config(Config())
+    assert views[-1].colors is None
 
 
 @pytest.mark.parametrize(("ms", "wait"), [(0, 1060), (60, 1000), (999, 61)])

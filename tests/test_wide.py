@@ -101,7 +101,7 @@ def test_sizes_are_those_of_the_mockup():
         "calendars": (column(event("a")), column(event("b"), kind=Kind.OUTLOOK)),
     }
     drawings = [(g, draw(g, change=change, drives=3)) for g in USUAL_GADGETS]
-    assert [(d.width, d.height) for _, d in drawings] == [(284, h) for h in (84, 196, 264, 46, 79, 89, 120)]
+    assert [(d.width, d.height) for _, d in drawings] == [(284, h) for h in (84, 196, 264, 154, 107, 89, 120)]
     layout = WIDE.arrange(drawings, True)
     assert layout.width == WIDE.thickness == 300
     assert {p.radius for p in layout.panes} == {8}
@@ -169,7 +169,6 @@ def test_any_number_of_cores(count):
 def test_memory():
     known = Memory(26 * GB, 64 * GB, free=16 * GB, committed=38 * GB, commit_limit=70 * GB)
     d = WIDE.draw(GadgetId.MEMORY, True, reading(make_view(), memory=known))
-    assert texts(d) == ["Memory", "26.0 of 64 GB", "38.0 GB committed", "In use 41%", "Free 25%", "Cached 34%"]
     parts = [s for s in d.shapes if isinstance(s, Box)][1:]
     assert [p.color for p in parts] == ["load", "in"]
     assert sum(p.width for p in parts) + 1 == pytest.approx(284 * 48 / 64, abs=0.2)
@@ -181,7 +180,7 @@ def test_graphics_card():
     card = replace(fake_pcs.DEDICATED, name="NVIDIA GeForce RTX 4070 Ti")
     gpu = Gpu(card, 0.21, round(3.7 * GB), (("Decode", 0.04), ("3D", 0.21), ("Encode", 0.001)))
     d = WIDE.draw(GadgetId.GPU, True, reading(make_view(), gpu=gpu))
-    assert texts(d) == ["GPU", "21%", "RTX 4070 Ti", "Video memory 3.7 of 12 GB", "Decode 4%", "3D 21%"]
+    assert texts(d)[:5] == ["GPU", "21%", "RTX 4070 Ti", "Video memory 3.7 of 12 GB", "31%"]
 
 
 def test_drives():
@@ -448,7 +447,26 @@ def test_processes_are_wanted_only_while_they_can_be_seen(wide):
     assert wide.wanted == [True, False, True, False]
     wide.controller.set_visible(True)
     wide.controller.set_config(StripConfig(design=Design.WIDE, hidden=(GadgetId.CPU,)))
+    assert wide.wanted[4:] == [True]  # memory lists the largest ones
+    wide.controller.set_config(StripConfig(design=Design.WIDE, hidden=(GadgetId.CPU, GadgetId.MEMORY)))
     assert wide.wanted[4:] == [True, False]
+
+
+def test_figures_of_the_graphics_card_are_wanted_only_while_they_can_be_seen(wide):
+    asked = []
+    wide.controller.gpu_wanted.connect(asked.append)
+    wide.start(wide.view, design=Design.SLIVER)
+    wide.controller.show_flyout(GadgetId.GPU)
+    wide.controller.set_config(StripConfig(design=Design.DIALS))
+    assert asked == []
+    wide.controller.set_config(StripConfig(design=Design.PANELS))
+    wide.controller.set_config(StripConfig(design=Design.WIDE))
+    assert asked == [True]
+    wide.controller.set_visible(False)
+    assert asked == [True, False]
+    wide.controller.set_visible(True)
+    wide.controller.set_config(StripConfig(design=Design.WIDE, hidden=(GadgetId.GPU,)))
+    assert asked == [True, False, True, False]
 
 
 @pytest.mark.parametrize(

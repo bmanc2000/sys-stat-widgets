@@ -39,7 +39,7 @@ _SHOW, _QUIT = b"show", b"quit"
 _CONNECT_MS = 500
 _NOTIFY_WAIT_S = 3.0  # how long a later launch keeps trying while the first is still starting
 _RETRY_S = 0.1
-_CLAUDE_FIRST_S = 10  # how long new groups wait at most for Claude's numbers, which decide how high they are
+_FIRST_READINGS_S = 10  # how long new groups wait at most for readings that decide how high they are
 _COVERED_MS = 1000  # how often to look whether a full-screen app is still there
 LOCK_NAME = "sys-stat-widgets.lock"
 QUIT_OPTION = "--quit"  # ends a running sys-stat-widgets in an orderly way; used by the install script
@@ -227,7 +227,7 @@ class App(QObject):
         self.settings_window: SettingsWindow | None = None  # made when it is first opened
         self.tray = Tray(self._visible_to_user, self._on_top, autostart.is_enabled, groups=self._groups_for_tray)
         self._just_made: tuple[StripConfig, ...] = ()  # groups that may not fit one below another
-        self._waits_until: float | None = None  # for Claude, before that is found out
+        self._waits_until: float | None = None  # for the first readings, before that is found out
 
         self.settings.changed.connect(self._apply)
         self.service.updated.connect(self._show_view)
@@ -277,8 +277,11 @@ class App(QObject):
         controller.switched.connect(lambda values: self.settings.change(replace(self.settings.config, **values)))
         controller.refresh_requested.connect(self.claude.refresh)
         controller.processes_wanted.connect(lambda on: self.service.watch_processes(controller, on))
+        controller.gpu_wanted.connect(lambda on: self.service.watch_gpu(controller, on))
         controller.strip.desktop_event.connect(self._desktop_event)
         controller.strip.pointed_at.connect(lambda _gadget: self._pointed_at(controller))
+        controller.strip.passed_over.connect(self._user_seen)
+        controller.strip.came_forward.connect(lambda: self._came_forward(controller))
         controller.watch_displays()
         if self._view is not None:
             controller.show_view(self._view)
@@ -303,10 +306,13 @@ class App(QObject):
         strips = [c.strip for c in self.controllers]
         if not self._just_made or not self._view:
             return
-        if self._view.claude is None and self.claude.available and any(c.shows_claude for c in self.controllers):
-            # How high its gadgets are is known in a moment. This is called again with every view.
+        gpu = self._view.reading.gpu
+        if (self._view.claude is None and self.claude.available and any(c.shows_claude for c in self.controllers)) or (
+            gpu is not None and gpu.figures is None and any(c.shows_gpu_figures for c in self.controllers)
+        ):
+            # How high these gadgets are is known in a moment. This is called again with every view.
             if self._waits_until is None:
-                self._waits_until = time.monotonic() + _CLAUDE_FIRST_S
+                self._waits_until = time.monotonic() + _FIRST_READINGS_S
             if time.monotonic() < self._waits_until:
                 return
         untouched, self._just_made = self._just_made == self.settings.config.strips, ()
@@ -336,6 +342,7 @@ class App(QObject):
         if show:
             self._overrule(self._cover_of(self.controllers[number]))
             self.set_shown(True, overrule=False)
+            self._raise(self.controllers[number])
         self.tray.sync()
 
     # --- the tray menu --------------------------------------------------------------------------
@@ -352,14 +359,13 @@ class App(QObject):
         return any(self._seen(c) for c in self.controllers)
 
     def _on_top(self) -> bool:
-        return all(s.effective_layer is not Layer.BEHIND for s in self.settings.config.strips)
+        return all(s.stays_on_top for s in self.settings.config.strips)
 
     def _set_on_top(self, on_top: bool) -> None:
+        """On: every group that is behind or a normal window. Off: all go behind, as all were on top."""
         config = self.settings.config
         strips = tuple(
-            replace(s, layer=Layer.TOP if on_top else Layer.BEHIND)
-            if on_top == (s.effective_layer is Layer.BEHIND)
-            else s
+            replace(s, layer=Layer.TOP if on_top else Layer.BEHIND) if on_top != s.stays_on_top else s
             for s in config.strips
         )
         self.settings.save(replace(config, strips=strips))
@@ -400,7 +406,15 @@ class App(QObject):
                     self._overrule(cover)
         self.shown = shown
         self._update()
+        if shown and overrule:
+            self._raise(*self.controllers)
         self.tray.sync()
+
+    def _raise(self, *controllers: StripController) -> None:
+        """Only as the user asks. A group that comes back by itself, as after a full-screen app, keeps its place."""
+        for controller in controllers:
+            if self._seen(controller):
+                controller.strip.rise()
 
     @staticmethod
     def _overrule(cover: _Cover) -> None:
@@ -475,6 +489,7 @@ class App(QObject):
                 self.service.stop()
                 self.claude.stop()
                 for controller in self.controllers:
+                    controller.strip.go_back()
                     controller.hide_extras()
             # Not at once: Windows waits for an answer to its message.
             QTimer.singleShot(0, self, self._update)
@@ -484,6 +499,12 @@ class App(QObject):
             if other is not controller and (other.toolbar.isVisible() or other.flyout.isVisible()):
                 other.hide_extras()
         self._user_seen()
+
+    def _came_forward(self, controller: StripController) -> None:
+        """To a group that was in front, another one is another window."""
+        for other in self.controllers:
+            if other is not controller:
+                other.strip.go_back()
 
     def _user_seen(self) -> None:
         if self.presence.away:
@@ -499,6 +520,7 @@ class App(QObject):
             window = self.settings_window = SettingsWindow(self._float_place, self._drop_in_map)
             window.setWindowIcon(make_icon())
             window.changed.connect(self.settings.change)
+            window.colors_tried.connect(self.service.try_colors)  # not saved, so quitting now changes nothing
             window.file_requested.connect(self.open_settings_file)
             window.start_at_login_toggled.connect(self._set_start_at_login)
             window.arrange_requested.connect(self._arrange_groups)

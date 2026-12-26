@@ -42,7 +42,9 @@ def test_two_samples_give_rates():
         sampler.close()
     assert 0 <= r.cpu <= 1
     assert all(0 <= load <= 1 for load in r.threads)
-    assert r.memory is not None
+    assert r.memory.modified > 0
+    assert r.memory.kernel > 0
+    assert r.memory.paging >= 0
     assert "C" in [d.letter for d in r.drives]
 
 

@@ -1,20 +1,21 @@
 """One sample of every reading. Turns raw counter values into a ``Reading``; asks Windows only through a ``Source``."""
 
 import logging
+import math
 import re
 import time
 from collections import defaultdict
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from sys_stat_widgets.model import Drive, Gpu, Network, Reading, ThreadKey, Topology, mean
+from sys_stat_widgets.model import Drive, Gpu, GpuFigures, Network, Reading, ThreadKey, Topology, mean
 from sys_stat_widgets.sensors.source import Counters
 from sys_stat_widgets.sensors.topology import make_luid
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-    from sys_stat_widgets.model import GpuAdapter
+    from sys_stat_widgets.model import GpuAdapter, Memory
     from sys_stat_widgets.sensors.source import Source, Values
     from sys_stat_widgets.sensors.topology import NetworkAdapter
 
@@ -26,9 +27,14 @@ GPU_RETRY_S = (5, 300)  # first and longest wait before listing the graphics car
 NETWORK_ADAPTERS_S = 5
 # After a longer pause (strip hidden, PC asleep) a rate would be the average over the pause, not the current speed.
 MAX_GAP_S = 5
+GPU_FIGURES_S = 1.9  # every other sample: they change slowly, and Windows wants no more than one question a second
+IN_USE_S = 10  # how long after its last work a graphics card that can sleep is still asked
+_PAGING_TRIES = 2  # samples with speeds after which it is clear that Windows does not count paging
+_MEMORY_FIGURES = ("free", "committed", "modified", "paging", "kernel")
 _BUSIEST_SMOOTHING = 0.8  # so that a short burst does not switch the gadget to another graphics card
 
-_ENGINES = (("Decode", "Decode"), ("Encode", "Encode"), ("Codec", "Video"), ("3D", "3D"))  # part of the name: shown as
+_ENGINES = (("Decode", "Decode"), ("Encode", "Encode"), ("Codec", "Video"), ("3D", "3D"), ("Copy", "Copy"))
+# (part of the name, shown as)
 
 _THREAD = re.compile(r"(\d+),(\d+)")  # leaves out "_Total" and "0,_Total"
 _LUID = re.compile(r"luid_0x([0-9a-f]+)_0x([0-9a-f]+)", re.IGNORECASE)
@@ -40,11 +46,20 @@ class Sampler:
     def __init__(self, source: Source, clock: Callable[[], float] = time.monotonic) -> None:
         self.pinned_gpu = ""  # adapter name; empty shows the busiest
         self.pinned_network = ""  # adapter name; empty adds up all connected physical adapters
+        self.gpu_figures = False  # whether somebody looks at the temperature and so on
         self._source = source
         self._clock = clock
         self._last: float | None = None
         self._failing: set[str] = set()  # readings whose failure is in the log already
         self._cores = source.cores()
+        self._modules = source.memory_modules()
+        self._figures: dict[int, GpuFigures] = {}  # of each graphics card, as last told
+        self._figures_due: dict[int, float] = {}
+        self._gpu_used: dict[int, float] = {}  # when it last did something
+        self._shares: set[int] = set()  # cards for which Windows counts the main memory they use
+        self._memory_gives: frozenset[str] = frozenset()  # figures of the memory that were known at least once
+        self._paging_tries = 0
+        self._codecs: set[int] = set()  # cards with one engine for both directions of video
         self._gpu_luids: frozenset[int] | None = None  # those with counters
         self._gpu_retry_s = GPU_RETRY_S[0]
         self._gpus_due = 0.0
@@ -83,23 +98,27 @@ class Sampler:
         gpus = self._try(
             "graphics cards",
             lambda: self._gpus(now, counters.gpu_engines if rates else None, counters),
-            tuple(Gpu(a, None, None) for a in self._topology.gpus),
+            tuple(Gpu(a, None, None, shared=self._shared(a, None)) for a in self._topology.gpus),
         )
         read, write = (counters.disk_read, counters.disk_write) if rates else (None, None)
         received, sent = (counters.net_received, counters.net_sent) if rates else (None, None)
         system = self._try("system", self._source.system, None)
         memory = self._try("memory", self._source.memory, None)
         if memory is not None:
-            free = _single(counters.memory_free)
+            free, modified = _single(counters.memory_free), _single(counters.memory_modified)
+            pages = _single(counters.memory_pages) if rates else None
             memory = replace(
                 memory,
                 # The two are read one after the other, so that one can be slightly ahead.
                 free=None if free is None else min(int(free), memory.total - memory.used),
                 committed=system.committed if system else None,
                 commit_limit=system.commit_limit if system else None,
+                modified=None if modified is None else int(modified),
+                paging=max(pages, 0.0) * system.page_size if system and pages is not None else None,
+                kernel=system.kernel if system else None,
             )
         mhz = _single(counters.cpu_mhz) if rates else None
-        return Reading(
+        reading = Reading(
             time=now,
             cpu=mean(threads),
             threads=threads,
@@ -115,7 +134,32 @@ class Sampler:
             clock=mhz * 1e6 if mhz else None,
             processes=system.processes if system else None,
             up_time=system.up_time if system else None,
+            memory_gives=self._given(memory, rates and collected is not None),
         )
+        return self.with_gpu_figures(reading) if self.gpu_figures else reading
+
+    def with_gpu_figures(self, reading: Reading) -> Reading:
+        """With what the shown graphics card says about itself, and which figures the others have given."""
+        if reading.gpu is None:
+            return reading
+        shown = replace(reading.gpu, figures=self._figures_of(reading.time, reading.gpu))
+
+        def known(gpu: Gpu) -> Gpu:
+            if gpu.adapter.luid == shown.adapter.luid:
+                return shown
+            before = self._figures.get(gpu.adapter.luid)
+            return gpu if before is None else replace(gpu, figures=GpuFigures().after(before))
+
+        return replace(reading, gpu=shown, gpus=tuple(known(g) for g in reading.gpus))
+
+    def _given(self, memory: Memory | None, speeds: bool) -> frozenset[str]:
+        """Which figures of the memory there are on this PC, whether or not they are known in this sample."""
+        if memory is not None:
+            self._memory_gives |= {name for name in _MEMORY_FIGURES if getattr(memory, name) is not None}
+        self._paging_tries += speeds
+        # A speed takes two samples. Until then it is expected if Windows counts its like.
+        expected = self._paging_tries < _PAGING_TRIES and "modified" in self._memory_gives
+        return self._memory_gives | {"paging"} if expected else self._memory_gives
 
     def _try[T](self, name: str, read: Callable[[], T], otherwise: T) -> T:
         try:
@@ -134,7 +178,11 @@ class Sampler:
     def _list_gpus(self) -> None:
         listed = self._source.gpus()
         self._listed_gpus = {g.luid for g in listed}
-        self._topology = Topology(self._cores, tuple(g for g in listed if not g.software))
+        self._topology = Topology(self._cores, tuple(g for g in listed if not g.software), self._modules)
+        self._shares &= self._listed_gpus
+        for kept in (self._figures, self._figures_due, self._gpu_used):
+            for luid in kept.keys() - self._listed_gpus:
+                del kept[luid]
 
     def _check_gpu_list(self, now: float, luids: frozenset[int]) -> None:
         """List the graphics cards again after a change, and for as long as a counter belongs to an unlisted one.
@@ -158,19 +206,38 @@ class Sampler:
             self._check_gpu_list(now, frozenset(dedicated))
         usage, kinds = _gpu_usage(engines), _engine_loads(engines)
 
+        for luid, loads in (kinds or {}).items():
+            if "Video" in loads:
+                self._codecs.add(luid)
+        for luid, load in (usage or {}).items():
+            if load > 0:
+                self._gpu_used[luid] = now
+
         def gpu(adapter: GpuAdapter) -> Gpu:
             memory_used = dedicated.get(adapter.luid)
+            in_main_memory = shared.get(adapter.luid)
             if adapter.shares_memory and memory_used is not None:
-                in_main_memory = shared.get(adapter.luid)
                 memory_used = None if in_main_memory is None else memory_used + in_main_memory
+            # Only engines at work have a counter. This one is kept, as it decides which engines are shown.
+            codec = {"Video": 0.0} if adapter.luid in self._codecs else {}
             return Gpu(
                 adapter,
                 usage=None if usage is None else usage.get(adapter.luid, 0.0),
                 memory_used=None if memory_used is None else int(memory_used),
-                engines=() if kinds is None else tuple(kinds.get(adapter.luid, {}).items()),
+                engines=() if kinds is None else tuple((codec | kinds.get(adapter.luid, {})).items()),
+                shared=self._shared(adapter, in_main_memory),
             )
 
         return tuple(gpu(a) for a in self._topology.gpus)
+
+    def _shared(self, adapter: GpuAdapter, in_main_memory: float | None) -> float | None:
+        """What a card with memory of its own uses of the main memory. NaN if only this sample lacks it."""
+        if adapter.shares_memory:
+            return None
+        if in_main_memory is None:
+            return math.nan if adapter.luid in self._shares else None
+        self._shares.add(adapter.luid)
+        return int(in_main_memory)
 
     def _shown_gpu(self, gpus: tuple[Gpu, ...]) -> Gpu | None:
         self._gpu_activity = {
@@ -188,6 +255,30 @@ class Sampler:
             ),
             default=None,
         )
+
+    def _figures_of(self, now: float, gpu: Gpu) -> GpuFigures | None:
+        """What the shown card says about itself. ``None`` if it could not be asked yet.
+
+        In a laptop with two graphics cards, Windows turns the faster one off while nothing uses it. Asking it for its
+        temperature could wake it or keep it awake, and it is not documented that it does not. So such a card is only
+        asked while it works and shortly after. The counters, which say whether it does, are kept by Windows itself.
+        Which card is the faster one is not always known, so this goes for any with memory of its own beside another.
+        """
+        luid = gpu.adapter.luid
+        before = self._figures.get(luid)
+        can_sleep = not gpu.adapter.shares_memory and len(self._topology.gpus) > 1
+        if can_sleep and not 0 <= now - self._gpu_used.get(luid, -math.inf) <= IN_USE_S:
+            self._figures_due.pop(luid, None)
+            if before is None:
+                return None
+            figures = GpuFigures()
+        elif before is not None and now < self._figures_due.get(luid, now):
+            return before
+        else:
+            self._figures_due[luid] = now + GPU_FIGURES_S
+            figures = self._try("graphics card's figures", lambda: self._source.gpu_figures(luid), GpuFigures())
+        self._figures[luid] = figures.after(before)
+        return self._figures[luid]
 
     def _drives(self, now: float, read: Values | None, write: Values | None, idle: Values | None) -> tuple[Drive, ...]:
         letters = self._source.drive_letters()

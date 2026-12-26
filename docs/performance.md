@@ -24,6 +24,10 @@ gadgets (`sidebar.exe`: clock, calendar, CPU, drives and network) were measured 
 - sys-stat-widgets 1.0.0 as a whole, from the source folder: Performance, Time and Claude, all in Wide, with five processes, a pinned one
   and 100,000 made-up messages of Claude Code, 60 seconds: 0.043% of the PC, 1.38% of one core, 93 MB in use. That was in a remote
   session. `task perf -- --groups --design wide --claude --pin explorer` measures it again.
+- 1.0.2-dev0 with colors, layers and more figures, the same groups, 60 seconds on 2026-12-25: 0.151% of the PC, 4.84% of one core,
+  110 MB in use. The last commit before these changes gave 0.101%, 3.23% and 110 MB right after, so part of the
+  difference from the line above is the PC that day. One group alone, 40 seconds: Sliver 0.033% and 85 MB, Panels 0.026% and
+  86 MB, Wide 0.045% and 90 MB.
 - Installed size: 215 MB, nearly all Python packages for Qt.
 
 ## What Rust would change

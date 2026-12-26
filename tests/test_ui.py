@@ -540,10 +540,13 @@ def test_flyout_follows_the_readings_and_does_not_get_narrower(desk):
     assert fly.width() == width
 
 
-def test_layer_button_of_a_floating_strip_switches_between_on_top_and_behind(desk):
+def test_layer_button_of_a_floating_strip_goes_round(desk):
     desk.start(edge=Edge.FLOAT, x=50, y=50)
     desk.controller.show_toolbar()
     bar = desk.controller.toolbar
+    bar.clicked.emit(toolbar.LAYER)
+    assert desk.saved[-1].layer is Layer.NORMAL
+    assert "Normal window" in bar._tips[toolbar.LAYER]
     bar.clicked.emit(toolbar.LAYER)
     assert desk.saved[-1].layer is Layer.BEHIND
     assert not desk.strip.backing.on_top

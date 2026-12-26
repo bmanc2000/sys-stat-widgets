@@ -17,6 +17,7 @@ from sys_stat_widgets.month import Month
 from sys_stat_widgets.ui import theme as themes
 from sys_stat_widgets.ui.designs import claude, process_list
 from sys_stat_widgets.ui.designs.base import (
+    GUTTER,
     Box,
     Browsing,
     Circle,
@@ -26,11 +27,13 @@ from sys_stat_widgets.ui.designs.base import (
     Shape,
     Spot,
     Text,
-    area,
+    arrow_colors,
     bar,
     baseline,
     clock_face,
+    letters,
     load_color,
+    memory_bar,
     runs,
     separate_panes,
     shortened,
@@ -43,10 +46,15 @@ from sys_stat_widgets.view import (
     core_summary,
     download,
     duration,
+    engine_loads,
     gigabytes,
+    gives_memory,
     gpu_load,
     gpu_memory_load,
+    gpu_words,
     memory_load,
+    memory_words,
+    most_figures,
     number,
     percent,
     short_gpu_name,
@@ -59,7 +67,10 @@ if TYPE_CHECKING:
     from array import array
     from collections.abc import Sequence
 
+    from sys_stat_widgets.colors import Paint, Pair
     from sys_stat_widgets.events import Column
+    from sys_stat_widgets.model import Gpu, Memory, MemoryModules
+    from sys_stat_widgets.processes import Programs
 
 _WIDTH = 284
 _PADDING, _RADIUS = 8, 8
@@ -108,9 +119,9 @@ def _small(y: float, left: str, *right: str) -> list[Shape]:
     return shapes
 
 
-def _graph(values: array[float], y: float, tall: float, top: float, color: str) -> list[Shape]:
+def _graph(values: array[float], y: float, tall: float, top: float, paint: Paint, left: float = 0) -> list[Shape]:
     """With 2 px to spare above and none below, as in the mockup."""
-    return runs(values, 0, y + tall, _WIDTH / (len(values) - 1), 2 - tall, top, color)
+    return runs(values, left, y + tall, (_WIDTH - left) / (len(values) - 1), 2 - tall, top, paint)
 
 
 def _seconds(view: View) -> tuple[Trace, int]:
@@ -256,7 +267,7 @@ def _cpu(view: View, vertical: bool, browsing: Browsing) -> Drawing:
     y = _HEAD + 5
     shapes = [
         *_head("CPU", percent(reading.cpu), speed),
-        *_graph(trace.last(history.CPU, seconds), y, tall, 1, "load"),
+        *_graph(trace.last(history.CPU, seconds), y, tall, 1, view.paint(GadgetId.CPU)),
     ]
     y += tall + 6
     if view.topology.cores:
@@ -312,6 +323,7 @@ def _cores(view: View, y: float) -> list[Shape]:
     cores = view.topology.cores
     count = len(cores)
     split = 3 if len({core.kind for core in cores}) > 1 else 0
+    pair = view.pair(GadgetId.CPU)
     gap = 2 if count <= 48 else 1 if count <= 96 else 0.5
     width = (_WIDTH - split - gap * (count - 1)) / count
     shapes: list[Shape] = []
@@ -322,45 +334,103 @@ def _cores(view: View, y: float) -> list[Shape]:
         shapes.append(Box(round(x, 2), y, round(width, 2), _CORES, "track", 1, 1))
         if load is not None:
             tall = round(_CORES * load, 1)
-            shapes.append(Box(round(x, 2), y + _CORES - tall, round(width, 2), tall, load_color(load), 1, 1))
+            shapes.append(Box(round(x, 2), y + _CORES - tall, round(width, 2), tall, load_color(load, pair), 1, 1))
         x += width + gap
     return shapes
 
 
+_COLUMN_PITCH, _COLUMN_WIDTH, _ROW_PITCH = 150, 134, 15  # of small figures, two beside each other
+_LISTED, _LISTED_PITCH = 3, 16
+
+
+def _pairs(figures: list[tuple[str, str]], x: float, base: float) -> list[Shape]:
+    """Names and values, two on a line; the first line of text stands on ``base``."""
+    shapes: list[Shape] = []
+    for i, (name, value) in enumerate(figures):
+        row, column = divmod(i, 2)
+        left, y = x + column * _COLUMN_PITCH, base + row * _ROW_PITCH
+        shapes += [Text(left, y, name, "dim", 10), Text(left + _COLUMN_WIDTH, y, value, size=10, align="right")]
+    return shapes
+
+
+def _committed(memory: Memory | None) -> str:
+    """Of how much that can be promised, as exactly as there is room for."""
+    if memory is None or memory.committed is None:
+        return UNKNOWN
+    now, most = memory.committed, memory.commit_limit
+    if most is None:
+        return size(now)
+    texts = (f"{gigabytes(now)} of {gigabytes(most)} GB", f"{whole(now / _GB)} of {whole(most / _GB)} GB")
+    room = _COLUMN_WIDTH - themes.text_width("Committed", 10) - 4
+    return next((t for t in texts if themes.text_width(t, 10) <= room), size(now))
+
+
 def _memory(view: View, vertical: bool, _browsing: Browsing) -> Drawing:
     m, load = view.reading.memory, memory_load(view.reading)
+    pair, (trace, seconds) = view.pair(GadgetId.MEMORY), _seconds(view)
     # Windows counts slightly less than what is installed, so the total is rounded up.
     amount = f"{gigabytes(m.used)} of {math.ceil(m.total / _GB)} GB" if m else UNKNOWN
-    committed = f"{size(m.committed)} committed" if m and m.committed is not None else ""
-    shapes = _head("Memory", amount, committed)
-    y = _HEAD + 6
-    if not vertical:
-        tall = _FLAT - y - _BAR - 4 - _SMALL - 6
-        shapes += area(view.series(memory_load), 0, y + tall, _WIDTH, tall, 1, "load")
-        y += tall + 6
-    if m is None or load is None:
-        shapes += [*bar(0, y, _WIDTH, _BAR, None), *_small(y + _BAR + 4, f"In use {UNKNOWN}")]
-    elif m.free is None:
-        shapes += [*bar(0, y, _WIDTH, _BAR, load), *_small(y + _BAR + 4, f"In use {percent(load)}")]
-    else:
-        free = m.free / m.total
-        cached = max(1 - load - free, 0)
-        used = round(_WIDTH * load, 1)
+    words = memory_words(view.reading)
+    names = ("Committed", "Paging", "Waiting to be saved", "Windows kernel")
+    figures = [(name, _committed(m) if name == "Committed" else words[name]) for name in names if name in words]
+    needed = 84 + _ROW_PITCH * math.ceil(len(figures) / 2)
+    more = 0 if vertical else _FLAT - needed
+    y, tall = _HEAD + 5, 30 + more
+    shares = [f"In use {percent(load)}"]
+    if gives_memory(view.reading, "free"):
+        free = m.free / m.total if m and m.free is not None else None
+        shares += [f"Cached {percent(None if free is None else max(1 - load - free, 0))}", f"Free {percent(free)}"]
+    shapes = [
+        *_head("Memory", amount, _modules(view.topology.modules)),
+        *_graph(trace.last(history.MEMORY, seconds), y, tall, 1, view.paint(GadgetId.MEMORY)),
+        *memory_bar(0, y + tall + 5, _WIDTH, _BAR, m, pair),
+        *_small(y + tall + 13, *shares),
+        *_pairs(figures, 0, 97 + more),
+    ]
+    programs = view.programs
+    if programs is None or not programs.count:
+        return Drawing(_WIDTH, needed if vertical else _FLAT, tuple(shapes))
+    left, base = (0, needed + 18) if vertical else (_WIDTH + _ACROSS, 13)
+    shapes += _largest(programs, m, pair, left, base)
+    end = base + 17 + (_LISTED - 1) * _LISTED_PITCH + 3
+    return Drawing(left + _WIDTH, end if vertical else _FLAT, tuple(shapes))
+
+
+def _modules(modules: MemoryModules) -> str:
+    return ", ".join([*([modules.kind] if modules.kind else []), *([f"{modules.speed} MT/s"] if modules.speed else [])])
+
+
+def _largest(programs: Programs, memory: Memory | None, pair: Pair | None, x: float, base: float) -> list[Shape]:
+    """The programs that use most memory. The room for them is always the same."""
+    shapes: list[Shape] = [Text(x, base, "Largest programs", "dim")]
+    listed = [p for p in programs.largest if p.memory is not None][:_LISTED]
+    if not listed:
+        return [*shapes, Text(x, base + 17, process_list.READING, "dim")]
+    total = memory.total if memory else 0
+    # A tenth of the memory fills the bar, or the largest one if that has more. A quarter has the high color.
+    full = max(total / 10, *(p.memory for p in listed), 1)
+    for i, program in enumerate(listed):
+        y = base + 17 + i * _LISTED_PITCH
+        color = pair.at(4 * program.memory / total if total else 0) if pair else "load"
+        filled = round(max(_BAR, 110 * program.memory / full), 1)
         shapes += [
-            *bar(0, y, _WIDTH, _BAR, None),
-            Box(0, y, used, _BAR, load_color(load), 1, _BAR / 2),
-            Box(used + 1, y, max(round(_WIDTH * cached, 1) - 1, 0), _BAR, "in"),
-            *_small(y + _BAR + 4, f"In use {percent(load)}", f"Cached {percent(cached)}", f"Free {percent(free)}"),
+            Text(x, y, shortened(program.name, 102, 11)),
+            *bar(x + 110, y - 6, 110, _BAR, None),
+            Box(x + 110, y - 6, filled, _BAR, color, 1, _BAR / 2),
+            Text(x + _WIDTH, y, size(program.memory), "dim", align="right"),
         ]
-    return Drawing(_WIDTH, 46 if vertical else _FLAT, tuple(shapes))
+    return shapes
 
 
 def _gpu(view: View, vertical: bool, _browsing: Browsing) -> Drawing | None:
     if not view.topology.gpus:
         return None
-    gpu, (trace, seconds) = view.reading.gpu, _seconds(view)
-    tall = 30 if vertical else _FLAT - 49.34 - 0.66
-    y = _HEAD + 5
+    reading, (trace, seconds) = view.reading, _seconds(view)
+    gpu, pair = reading.gpu, view.pair(GadgetId.GPU)
+    figures = _gpu_figures(gpu)
+    rows = math.ceil(most_figures(reading, lambda g: len(_gpu_figures(g))) / 2)
+    more = 0 if vertical else _FLAT - 107
+    y, tall = _HEAD + 5, 30 + more
     memory = UNKNOWN
     if gpu is not None and gpu.memory_used is not None:
         memory = f"{gigabytes(gpu.memory_used)} GB"
@@ -368,22 +438,58 @@ def _gpu(view: View, vertical: bool, _browsing: Browsing) -> Drawing | None:
             total = gigabytes(gpu.adapter.memory_total).removesuffix(".0")
             memory = f"{gigabytes(gpu.memory_used)} of {total} GB"
     shares = gpu is not None and gpu.adapter.shares_memory
-    engines = dict(gpu.engines) if gpu is not None and gpu.usage is not None else None
+    full = gpu_memory_load(reading)
     shapes = [
-        *_head("GPU", percent(gpu_load(view.reading)), short_gpu_name(gpu.adapter.name) if gpu else ""),
-        *_graph(trace.last(history.gpu(gpu.adapter.luid if gpu else -1), seconds), y, tall, 1, "load"),
-        *bar(0, y + tall + 5, _WIDTH, _BAR, gpu_memory_load(view.reading)),
-        *_small(y + tall + 13, f"{'Memory' if shares else 'Video memory'} {memory}", *_engines(engines)),
+        *_head("GPU", percent(gpu_load(reading)), short_gpu_name(gpu.adapter.name) if gpu else ""),
+        *_graph(
+            trace.last(history.gpu(gpu.adapter.luid if gpu else -1), seconds),
+            y,
+            tall,
+            1,
+            view.paint(GadgetId.GPU),
+        ),
+        *bar(0, y + tall + 5, _WIDTH, _BAR, full, pair),
+        *_small(
+            y + tall + 13,
+            f"{'Memory' if shares else 'Video memory'} {memory}",
+            *([percent(full)] if full is not None else []),
+        ),
+        *_engines(engine_loads(gpu), 96 + more, pair),
     ]
-    return Drawing(_WIDTH, 79 if vertical else _FLAT, tuple(shapes))
+    left, base = (0, 122) if vertical else (_WIDTH + _ACROSS, 32)
+    shapes += _pairs(figures, left, base)
+    if not vertical:
+        return Drawing(left + _WIDTH if rows else _WIDTH, _FLAT, tuple(shapes))
+    return Drawing(_WIDTH, 109 + _ROW_PITCH * rows if rows else 107, tuple(shapes))
 
 
-def _engines(loads: dict[str, float] | None) -> list[str]:
-    """3D always, and those for video while they work."""
-    if loads is None:
-        return []
-    video = [(name, loads[name]) for name in ("Decode", "Encode", "Video") if loads.get(name, 0) >= 0.005]
-    return [f"{name} {percent(load)}" for name, load in (("3D", loads.get("3D", 0.0)), *video)]
+def _gpu_figures(gpu: Gpu | None) -> list[tuple[str, str]]:
+    words = gpu_words(gpu)
+    hottest = gpu.figures.hottest if gpu and gpu.figures else None
+    if words.get("Temperature", UNKNOWN) != UNKNOWN and hottest and hottest == hottest:  # not NaN
+        words["Temperature"] = words["Temperature"].replace(" ", f" of {whole(hottest)} ")
+    if words.get("Power", UNKNOWN) != UNKNOWN:
+        words["Power"] += " of limit"
+    if gpu is not None and gpu.shared is not None:
+        words["Shared memory"] = UNKNOWN if math.isnan(gpu.shared) else size(gpu.shared)
+    return list(words.items())
+
+
+_ENGINE_GAP, _ENGINE_BAR = 6.8, 4
+
+
+def _engines(loads: list[tuple[str, float | None]], base: float, pair: Pair | None) -> list[Shape]:
+    """A small meter for each kind of work, beside each other."""
+    width = (_WIDTH - _ENGINE_GAP * (len(loads) - 1)) / len(loads)
+    shapes: list[Shape] = []
+    for i, (name, load) in enumerate(loads):
+        x = round(i * (width + _ENGINE_GAP), 1)
+        shapes += [
+            Text(x, base, name, "dim", 10),
+            Text(x + width, base, percent(load), size=10, align="right"),
+            *bar(x, base + 5, width, _ENGINE_BAR, load or None, pair),  # nothing at all for no work
+        ]
+    return shapes
 
 
 _DRIVE = _LINE + _BAR + 5
@@ -396,6 +502,8 @@ def _drives(view: View, vertical: bool, _browsing: Browsing) -> Drawing | None:
         return None
     columns = 1 if vertical or len(drives) <= _FLAT_DRIVES else 2
     count = math.ceil(len(drives) / columns)
+    pair = view.pair(GadgetId.DRIVES)
+    incoming, outgoing = ("dim", "dim") if pair else ("in", "out")
     shapes: list[Shape] = [Text(0, baseline(0, _LINE, 11), "Drives", "dim")]
     for i, d in enumerate(drives):
         column, row = divmod(i, count)
@@ -408,15 +516,15 @@ def _drives(view: View, vertical: bool, _browsing: Browsing) -> Drawing | None:
         shapes += [
             Text(x, base, letter, weight=700),
             Text(x + themes.text_width(letter, 11, 700), base, f"{room} free{busy}", "dim"),
-            *bar(x, y + _LINE, _WIDTH, _BAR, 1 - d.free / d.total),
+            *bar(x, y + _LINE, _WIDTH, _BAR, 1 - d.free / d.total, pair),
         ]
         right = x + _WIDTH
         for text, color in (
             ("MB/s", "dim"),
             (_megabytes(d.write), "ink"),
-            ("W", "out"),
+            ("W", outgoing),
             (_megabytes(d.read), "ink"),
-            ("R", "in"),
+            ("R", incoming),
         ):
             shapes.append(Text(right, base, text, color, align="right"))
             right -= themes.text_width(text, 11) + 6
@@ -440,12 +548,26 @@ def _network(view: View, vertical: bool, _browsing: Browsing) -> Drawing:
     more = 0 if vertical else _FLAT - 120
     tall, below = 28 + more * 2 / 3, 16 + more / 3
     unit = max((highest(down) or 0) / (tall - 2), (highest(up) or 0) / (below - 2), 10 / (tall - 2))
-    y = _HEAD + 5
+    y, most = _HEAD + 5, unit * (tall - 2)
+    paints = view.directions
     shapes = [
         *_head("Network", adapter_name(reading), link),
-        *_graph(down, y, tall, unit * (tall - 2), "in"),
-        *_graph(up, y + tall, below, unit * (below - 2), "out"),
+        *letters(0, y + tall, tall, below),
+        *_graph(down, y - 0.5, tall, most, paints[0], GUTTER),
+        *runs(
+            up,
+            GUTTER,
+            y + tall + 0.5,
+            (_WIDTH - GUTTER) / (len(up) - 1),
+            below - 2,
+            unit * (below - 2),
+            paints[1],
+            most,
+        ),
     ]
+    now_down, now_up = download(reading), upload(reading)
+    colors = arrow_colors(view, (now_down or 0) / most, (now_up or 0) / most)
+    colored = view.pair(GadgetId.NETWORK) is not None
     y += tall + below + 5
     peak = network.peak if network and network.peak else (None, None)
     total = network.total if network and network.total else (None, None)
@@ -456,16 +578,16 @@ def _network(view: View, vertical: bool, _browsing: Browsing) -> Drawing:
         Text(_PEAK, base, "Peak", "dim", align="right"),
         Text(_WIDTH, base, "Since start", "dim", align="right"),
     ]
-    for name, now, most, amount in (
-        ("↓ Download", download(reading), peak[0], total[0]),
-        ("↑ Upload", upload(reading), peak[1], total[1]),
+    for arrow, name, color, now, highest_, amount in (
+        ("↓", " Download", colors[0], now_down, peak[0], total[0]),
+        ("↑", " Upload", colors[1], now_up, peak[1], total[1]),
     ):
         y += _LINE + 2
         base = baseline(y, _LINE, 11)
         shapes += [
-            Text(0, base, name),
+            Text(0, base, name, lead=arrow, lead_color=color) if colored else Text(0, base, arrow + name),
             Text(_NOW, base, number(now), weight=700, align="right"),
-            Text(_PEAK, base, number(None if most is None else most * 8 / 1e6), align="right"),
+            Text(_PEAK, base, number(None if highest_ is None else highest_ * 8 / 1e6), align="right"),
             Text(_WIDTH, base, size(amount), align="right"),
         ]
     return Drawing(_WIDTH, 120 if vertical else _FLAT, tuple(shapes))

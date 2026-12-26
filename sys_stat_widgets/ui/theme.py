@@ -1,10 +1,11 @@
-"""Colours and fonts of the approved mockup."""
+"""Colors and fonts of the approved mockup."""
 
 import math
 from functools import lru_cache
 
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF
 
+from sys_stat_widgets.colors import on_light
 from sys_stat_widgets.config import Theme
 
 _FAMILIES = {
@@ -60,10 +61,14 @@ _PALETTES = {
 }
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=2048)
 def color(theme: Theme, name: str, opacity: float = 1) -> QColor:
-    """Treat the result as read-only: it is shared."""
-    text = _PALETTES[theme][name]
+    """One of the palette by its name, or one the user chose, as ``#rrggbb``, which is darker in the light theme if it
+    has to be. Treat the result as read-only: it is shared.
+    """
+    text = _PALETTES[theme].get(name, name)
+    if text is name and theme is Theme.LIGHT:
+        text = on_light(name)
     result = QColor(text[:7])
     alpha = int(text[7:], 16) / 255 if len(text) > 7 else 1.0
     result.setAlphaF(alpha * opacity)

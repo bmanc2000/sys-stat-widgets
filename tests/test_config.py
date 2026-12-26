@@ -19,6 +19,7 @@ from sys_stat_widgets.config import (
     Edge,
     GadgetId,
     Layer,
+    NetworkColors,
     StripConfig,
     Theme,
     parse_config,
@@ -85,7 +86,8 @@ def test_saved_settings_round_trip():
                 along=0.123,
                 x=-1200,
                 y=40,
-                layer=Layer.BEHIND,
+                flat=True,
+                layer=Layer.NORMAL,
                 theme=Theme.LIGHT,
                 opacity=0.3,
                 blur=False,
@@ -122,6 +124,7 @@ def test_every_setting_is_written():
         "layer = true",
         "x = 1.5",
         "x = true",
+        "flat = 1",
         "y = 99999999999",
         'blur = "yes"',
         "blur = 1",
@@ -260,6 +263,19 @@ def test_floating_strip_cannot_reserve_space():
     assert _strip('edge = "float"\nlayer = "reserve"').effective_layer is Layer.TOP
     assert _strip('edge = "left"\nlayer = "reserve"').effective_layer is Layer.RESERVE
     assert _strip('edge = "float"\nlayer = "behind"').effective_layer is Layer.BEHIND
+
+
+def test_only_a_floating_strip_is_like_any_other_window():
+    assert _strip('edge = "float"\nlayer = "normal"').effective_layer is Layer.NORMAL
+    docked = _strip('edge = "left"\nlayer = "normal"')
+    assert (docked.layer, docked.effective_layer) == (Layer.NORMAL, Layer.TOP)
+
+
+def test_only_a_floating_strip_can_be_turned():
+    assert _strip('edge = "float"').upright  # as before there was a choice
+    assert not _strip('edge = "float"\nflat = true').upright
+    assert _strip('edge = "left"\nflat = true').upright
+    assert not _strip('edge = "top"').upright
 
 
 def test_drives_are_normalized():
@@ -588,3 +604,40 @@ def test_limits_that_cross_get_their_usual_values(caplog):
     assert "claude_warn is above" in caplog.text
     ConfigFile().save(config)
     assert _load("claude_warn = 90\nclaude_critical = 90").claude_warn == 90
+
+
+def test_color_settings():
+    chosen = Config(
+        color_by_load=True,
+        color_low="#0a1b2c",
+        color_high="#ffffff",
+        color_gadgets=(GadgetId.MEMORY, GadgetId.NETWORK),
+        network_colors=NetworkColors.SPEED,
+    )
+    save_config(chosen)
+    assert load_config() == chosen
+    save_config(dataclasses.replace(chosen, color_gadgets=()))
+    assert load_config().color_gadgets == ()
+    paths.config_path().write_text('color_low = "#ABCDEF"', encoding="utf-8")
+    assert load_config() == Config(color_low="#abcdef")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "color_by_load = 1",
+        'color_low = "red"',
+        'color_low = "#fff"',
+        'color_low = "#12345g"',
+        "color_high = 255",
+        'color_high = "#ff5a4f\\n"',
+        'color_gadgets = ["clock"]',
+        'color_gadgets = "cpu"',
+        'network_colors = "both"',
+    ],
+)
+def test_bad_colors_fall_back(line, caplog):
+    paths.config_path().parent.mkdir(parents=True, exist_ok=True)
+    paths.config_path().write_text(line, encoding="utf-8")
+    assert load_config() == Config()
+    assert line.split(" ")[0] in caplog.text

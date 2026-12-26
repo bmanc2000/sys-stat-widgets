@@ -22,6 +22,8 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 - [ ] With *Reserve space*, sliding does not make a maximized window move or flicker.
 - [ ] Settings, *Position*: the arrow keys move the strip along its edge.
 - [ ] Dropped elsewhere it floats, and is there again after a restart.
+- [ ] Floating, the toolbar's turn button makes the group flat and upright again, on the same display, and stays under the pointer.
+      Docked and pulled off again, the group floats as it did last. Where it turns, the outline shows how it lands.
 - [ ] Dragging with the toolbar's grip does the same.
 - [ ] Between displays with different scaling, the strip stays under the pointer and has the right size when dropped.
 - [ ] Unplugging its display moves it to the main one; plugging it in again brings it back.
@@ -30,7 +32,7 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 
 - [ ] Without a settings file, Performance and Time (and Claude, where it is used) appear below each other, or on both sides.
 - [ ] Dragged beside, onto and between others, a group lands where the outline is. Another design or one more gadget
-      pushes the neighbours; undone, they go back. The same with an upright and a flat group in one corner.
+      pushes the neighbors; undone, they go back. The same with an upright and a flat group in one corner.
 - [ ] *Reserve space* for two groups at one edge: a maximized window stops beside the thicker one, and stays there while either is
       hidden, moved away or deleted. After ending sys-stat-widgets in Task Manager and starting it again no empty band is left.
 - [ ] The design button, clicked quickly many times at each edge and corner: the button stays under the pointer, only that group
@@ -42,7 +44,7 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 - [ ] The toolbar appears beside the strip, and nothing in the strip moves.
 - [ ] Every gadget's flyout can be reached with the pointer, and never covers the toolbar.
 - [ ] CPU, GPU and network show moving graphs. 5 min stays chosen after a restart. After sleep or Win+L there is a gap.
-- [ ] Typing in another app goes on without interruption while hovering and clicking.
+- [ ] Typing in another app goes on without interruption while hovering, and while clicking a group that is on top.
 - [ ] Pressing Win+L while dragging puts the strip back where it was.
 
 ## Settings
@@ -56,7 +58,22 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
       when it is minimized, closed or left behind on another virtual desktop.
 - [ ] Tab goes through every control and a ring shows where; Esc and Alt+F4 close it.
 - [ ] With transparency effects off it is nearly solid. With a contrast theme (Left Alt+Left Shift+Print Screen) it takes over
-      those colours, also when switched to another contrast theme while it is open, and goes back afterwards.
+      those colors, also when switched to another contrast theme while it is open, and goes back afterwards.
+
+## Colors and figures
+
+- [ ] *By load* on the Performance page changes every group at once; *Plain* brings the old look back. Presets, own colors, the five
+      switches and the network choice do what they say, in every design, dark, light and with a contrast theme.
+- [ ] The dialog for a color opens in front of the settings window and of groups on top, on the same display, and can be used with
+      the keyboard alone. The groups follow while a color is tried. Cancel, Esc and closing the settings window bring the old one back.
+      Quitting from the tray with the dialog open does too: after a new start the old color is there.
+- [ ] In the light theme every preset can be told from the glass, also at a low load, and its hue is still the chosen one.
+- [ ] In Wide, temperature, clocks, fan and memory of the graphics card agree with the Task Manager, also during a game. Try cards of
+      AMD and Intel: so far only one of NVIDIA was there.
+- [ ] A PC with two graphics cards: groups keep their size when the other card becomes the busiest.
+- [ ] A laptop with two graphics cards: while nothing uses the faster one, it still turns off (NVIDIA's notification icon, or
+      battery use) with the GPU gadget in Wide or Panels, and its figures are dashes or missing.
+- [ ] Type and speed of the memory agree with the Task Manager's *Memory* page, also on a laptop with LPDDR.
 
 ## Calendar
 
@@ -122,7 +139,21 @@ With Office 365, before relying on it:
 
 ## Layer and tray
 
-- [ ] *Behind windows*: other windows cover the strip and it does not come forward on hover. The tray menu brings it back.
+- [ ] *Behind windows*: other windows cover the group. Pointing at a part that can be seen shows nothing. The first click, on a day
+      or a program, only brings the whole group with its glass to the front, without flicker, and its pop-up appears; the next
+      click works.
+- [ ] It goes behind again, and toolbar and pop-up close, on a click on: the window that was active before, another one, the
+      desktop, the taskbar, another group that is behind. Also with Alt+Tab and Win+D, and with Task Manager active before.
+- [ ] It stays in front, without flicker, while its toolbar, its pop-up and the settings window are used, and while it is dragged.
+      Dragging it works from the first press. Alt+F4 does not close it.
+- [ ] Its layer can be changed from its toolbar, in settings and with *On top of windows* in the tray menu.
+- [ ] *Normal window*, floating: another window covers it and stays in front of it. A click on a part that can be seen brings it
+      forward and works as usual; a click on the window from before brings that forward again. Nothing sends it to the back.
+      Docked, the group is on top.
+- [ ] *Normal window*, half covered by another window: after a full-screen video, after unlocking and after the display was off it
+      is still behind that window. Show in the tray brings it forward.
+- [ ] *Behind windows*, brought forward by a click: after unlocking, after sleep and after the display was off it is behind again.
+- [ ] Dragging a covered group by its toolbar's grip brings it forward at once.
 - [ ] *Reserve space*: a maximized window stops beside the strip, on every edge and display and at 150% scaling. The space is
       free again after a layer change, hiding, undocking and Quit.
 - [ ] With space reserved, moving the taskbar or making it hide itself keeps the strip beside it.

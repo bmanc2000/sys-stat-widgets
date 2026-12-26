@@ -77,11 +77,11 @@ def test_size_does_not_grow():
     topology = Topology(pc.cores(), tuple(pc.gpu_list[:1]))
     trace = Trace()
     trace.add(Reading(time=0, threads=(0.5,) * 32), topology)
-    assert trace.size == (24 + 5) * SECONDS * 4 == 34_800
+    assert trace.size == (24 + 6) * SECONDS * 4 == 36_000
     tracemalloc.start()
     for t in range(1, 400):
         trace.add(Reading(time=t, threads=(0.5,) * 32), topology)
     grown, _ = tracemalloc.get_traced_memory()
     tracemalloc.stop()
-    assert trace.size == 34_800
+    assert trace.size == 36_000
     assert grown < 20_000
