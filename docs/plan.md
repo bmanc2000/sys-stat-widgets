@@ -177,6 +177,8 @@ Asked for by the user on 2026-12-25. Look: [colors.html](../mockups/colors.html)
 The Google Calendar setup steps are no longer on hold: the user connected a real account on 2026-12-25 with Google's Personal mode,
 and the steps were rewritten for it. What is still to be confirmed is in [TODO.md](../TODO.md).
 
+- [x] Release 1.0.2
+
 ### Agreed between the parts
 
 - **Group** is the user's word; in code and in the file it stays `StripConfig` and `[[strips]]`, with a new `name: str = ""`. A

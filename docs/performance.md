@@ -28,6 +28,7 @@ gadgets (`sidebar.exe`: clock, calendar, CPU, drives and network) were measured 
   110 MB in use. The last commit before these changes gave 0.101%, 3.23% and 110 MB right after, so part of the
   difference from the line above is the PC that day. One group alone, 40 seconds: Sliver 0.033% and 85 MB, Panels 0.026% and
   86 MB, Wide 0.045% and 90 MB.
+- 1.0.2 with Claude by model, the same groups, 60 seconds on 2026-12-25: 0.163%, 5.21% of one core, 111 MB in use.
 - Installed size: 215 MB, nearly all Python packages for Qt.
 
 ## What Rust would change

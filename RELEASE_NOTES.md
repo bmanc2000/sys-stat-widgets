@@ -1,4 +1,4 @@
-# 1.0.2-dev0
+# 1.0.2
 
 ## Added
 - Colors by load: graphs and meters of CPU, memory, GPU, drives and network can go from one color to another as the value rises.
