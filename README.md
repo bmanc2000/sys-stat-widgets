@@ -17,7 +17,7 @@ Graphs and meters can show the load by color, between two colors you choose:
 ![The four designs with colors by load](docs/images/colors.png)
 
 What it does is in [docs/spec.md](docs/spec.md), how it works in [docs/architecture.md](docs/architecture.md). What is still to be
-confirmed is in [TODO.md](TODO.md): above all, connecting Google Calendar is not finished, as its setup steps are incomplete.
+confirmed is in [TODO.md](TODO.md).
 
 ## Install
 

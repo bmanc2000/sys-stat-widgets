@@ -169,7 +169,8 @@ Asked for by the user on 2026-12-25. Look: [colors.html](../mockups/colors.html)
   8. Two graphics cards of which neither shares memory: the discrete one was asked all the time, which may keep it awake
   9. Paging showed a dash forever where Windows does not count it
 
-On hold: the Google Calendar setup steps. The user and the orchestrator go through them together.
+The Google Calendar setup steps are no longer on hold: the user connected a real account on 2026-12-25 with Google's Personal mode,
+and the steps were rewritten for it. What is still to be confirmed is in [TODO.md](../TODO.md).
 
 ### Agreed between the parts
 

@@ -119,7 +119,7 @@ Needs a real account, so only the user can do this. Follow
 - [ ] The days and times match Google Calendar: a recurring event, one that lasts all day, one over several days, one made in
       another time zone, a private one. A calendar that is turned off disappears from the pop-up.
 - [ ] Without a network the pop-up keeps the events and says "Offline, updated ... ago". Back online it recovers by itself.
-- [ ] After a restart of sys-stat-widgets it is still connected. After 8 days too, if the app is published.
+- [ ] After a restart of sys-stat-widgets it is still connected. After 8 days too.
 - [ ] *Disconnect* removes the events, and sys-stat-widgets is gone from myaccount.google.com/connections.
 
 ## On a PC managed by a company

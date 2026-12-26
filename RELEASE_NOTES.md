@@ -13,6 +13,7 @@
 - *Behind windows*: a group does nothing until you click it. The click brings it to the front, where it works as usual until you
   go on to another window
 - The network graphs mark downloads with a D and uploads with a U. In Wide uploads now hang beneath downloads, on the same scale
+- The steps for connecting Google Calendar are shorter. They use Google's Personal mode, for apps that only you use
 
 # 1.0.1
 

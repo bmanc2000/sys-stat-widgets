@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import zipfile
+from html import unescape
 from pathlib import Path
 
 import sys_stat_widgets
@@ -25,7 +26,8 @@ def test_page(qapp):
     assert html.count("<table") == 1
     assert "<b>Enable</b>" in html
     assert "<code>client_secret</code>" in html
-    assert set(re.findall(r'href="(.*?)"', html)) == set(re.findall(r"\]\((.*?)\)", SOURCE))
+    links = {unescape(link) for link in re.findall(r'href="(.*?)"', html)}
+    assert links == set(re.findall(r"\]\((.*?)\)", SOURCE))
     # Nothing is loaded, and no link needs sys-stat-widgets' folder.
     assert set(re.findall(r'(?:src|href)="(\w+):', html)) == {"https"}
     assert "style=" not in html

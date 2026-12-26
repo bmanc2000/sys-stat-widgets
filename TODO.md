@@ -3,22 +3,21 @@
 Open points for release 1.0.0 (2026-12-25). The full check list is [docs/manual-tests.md](docs/manual-tests.md); this is what
 matters most from it, and what waits for a decision.
 
-## Google Calendar setup: on hold
+## Google Calendar
 
-The user tried it on 2026-12-24 and found that the Google Calendar setup **does not have all the information it needs**. Put
-on hold by the user. Until this is done, treat events from Google Calendar as unfinished.
+Connected with a real account on 2026-12-25, by way of Google's Personal mode. The setup steps now describe that way.
 
-- [ ] Find out what is missing: in the setup steps, in sys-stat-widgets' settings, or in the file from Google. Ask the user where they
-  got stuck and what the screen said. Never ask for the file or its contents.
-- [ ] Correct [the setup steps](sys_stat_widgets/google-calendar-setup.md), and the settings card if needed.
-- [ ] Confirm the button names and the order of pages in Google's console. The steps were written from Google's documentation.
-- [ ] Confirm the "unverified app" page: *Advanced*, then *Go to sys-stat-widgets*.
-- [ ] Confirm that a client of the type *Desktop app* signs in with the downloaded file.
+- [x] Find out what was missing: the steps said "key" where Google means an OAuth client file, and did not know Personal mode.
+- [x] Correct [the setup steps](sys_stat_widgets/google-calendar-setup.md) and the settings card.
+- [x] Confirm that a client of the type *Desktop app* signs in with the downloaded file.
 - [ ] Confirm that real events show with the right days and times: recurring, all day, over several days, private.
-- [ ] Confirm that the sign-in still holds after a restart, and after 8 days with the app published.
+- [ ] Confirm that the sign-in still holds after a restart, and after 8 days. Google says Personal mode has no 7-day limit.
 - [ ] Confirm that *Disconnect* removes sys-stat-widgets from the Google account's connections.
 - [ ] Confirm what Google answers for a calendar shared as free/busy only. The code allows for a refusal, partly from memory.
-- [ ] Confirm whether a work or school account blocks it.
+- [ ] Confirm whether a work or school account can use Personal mode.
+- [ ] Decide whether settings get a button that opens Google's Personal mode page, and a text of their own for signing in with
+  another account (Google calls that `client_user_mismatch`).
+- [ ] Find out whether *Disconnect* on one PC also ends the sign-in on another PC that uses the same client.
 
 ## Outlook
 

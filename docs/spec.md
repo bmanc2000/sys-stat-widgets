@@ -23,7 +23,7 @@ calendar in as little screen width as possible, looks good, and costs almost not
 - Attaching the strip to other apps' windows.
 - Running existing `.gadget` files.
 - Changing calendar events. sys-stat-widgets only reads them.
-- A Google key of sys-stat-widgets' own. The user makes one in their Google account, see [the steps](../sys_stat_widgets/google-calendar-setup.md).
+- An OAuth client of sys-stat-widgets' own at Google. The user makes one in their Google account, see [the steps](../sys_stat_widgets/google-calendar-setup.md).
 - Events of more than one Google account.
 - Events read from the new Outlook itself. A published calendar shows them, whichever Outlook is used, see "Events from a link".
 - From classic Outlook: other calendars than the default one, and shared ones.
@@ -64,8 +64,8 @@ circle, Outlook a blue square. The same marks show which days have events. The l
 first, with up to four events of each calendar; clicking one opens its day in that calendar. With no calendar connected there
 is no such part. A calendar that can't be read keeps what was read last and says how old that is.
 
-**Events from Google Calendar** come from one Google account, after the user connects it in settings. That takes a key the user
-makes themselves and a sign-in on Google's page in the browser. Settings then lists the calendars; those that Google's own page
+**Events from Google Calendar** come from one Google account, after the user connects it in settings. That takes an
+OAuth client file, which the user makes in Google's Personal mode, and a sign-in on Google's page in the browser. Settings then lists the calendars; those that Google's own page
 shows are on at first. Recurring events, events over several days and other time zones show as in Google Calendar. Private events
 show as "Private", those without a title as "(No title)"; canceled and declined ones and working locations are left out. The
 events are read again after 10 minutes, or on opening the pop-up if they are older than 2. When the sign-in runs out, the
@@ -263,7 +263,7 @@ networks are neither read nor shown.
 
 Events are kept in memory only, never in a file or the log. From Google, sys-stat-widgets asks for the list of calendars, and for the
 months that are looked at or, with the calendar in Wide, the current one and those beside it: titles, times, whether an event is
-private, and the user's own answer to an invitation. The permissions are read-only. The key, the sign-in and the names of the calendars are in `google.dat`, encrypted so that only
+private, and the user's own answer to an invitation. The permissions are read-only. The OAuth client, the sign-in and the names of the calendars are in `google.dat`, encrypted so that only
 this Windows user on this PC can read it. Disconnect takes the sign-in back at Google and deletes it here. Whoever has the
 calendar link can read the calendar, so it is kept encrypted in the same way, in `calendar-link.dat`, never shown again once
 it is saved, and never logged. Remove deletes it; to end the link itself, unpublish the calendar in Outlook. From classic
