@@ -44,6 +44,23 @@ def no_real_outlook(monkeypatch):
     )
 
 
+@pytest.fixture(autouse=True)
+def no_real_update(monkeypatch):
+    """No test may ask GitHub or run an installer."""
+    from sys_stat_widgets import updates
+
+    monkeypatch.setattr(updates, "fetch", _no_request)
+    monkeypatch.setattr(updates, "start", _no_installer)
+
+
+def _no_request(_address, _most):
+    raise AssertionError("a test must not ask GitHub")
+
+
+def _no_installer(_script):
+    raise AssertionError("a test must not run an installer")
+
+
 def _no_source():
     raise AssertionError("a test must bring its own events")
 

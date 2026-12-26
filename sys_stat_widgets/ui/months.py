@@ -1,4 +1,4 @@
-"""The calendar's flyout: three months, and the events of the day under the pointer. ``calFly`` in mockups/index.html.
+"""The calendar's flyout: three months, and the events of one day. ``calFly`` in mockups/index.html.
 
 Where three months do not fit beside each other they go below each other, and on a very small display there is one.
 """
@@ -9,7 +9,19 @@ from typing import TYPE_CHECKING
 
 from sys_stat_widgets.events import Column, Kind, State
 from sys_stat_widgets.ui import theme as themes
-from sys_stat_widgets.ui.designs.base import Box, Circle, Drawing, OpenIn, Rows, Shape, Spot, Text, baseline, shortened
+from sys_stat_widgets.ui.designs.base import (
+    Box,
+    Circle,
+    Drawing,
+    OpenDay,
+    OpenIn,
+    Rows,
+    Shape,
+    Spot,
+    Text,
+    baseline,
+    shortened,
+)
 from sys_stat_widgets.ui.tables import LEFT, LINE, SIZE, TOP
 
 if TYPE_CHECKING:
@@ -22,6 +34,7 @@ _ARROW = 26
 _DAYS = _HEADER + 4 + _LETTERS  # from the top of a month to its first week
 _HEIGHT = _DAYS + 6 * _ROW
 _ACROSS, _DOWN = 22, 12  # between months
+_OUTLINE = 1.5  # around the day that is kept
 _SMALLEST = 0.75  # rather other places for the months than a smaller scale than this
 BACK_A_YEAR, BACK, AHEAD, AHEAD_A_YEAR = "«", "‹", "›", "»"  # noqa: RUF001
 
@@ -70,6 +83,14 @@ class _Page:
         if marked:
             self.add(Box(x, y, width, height, marked, 1, 4))
 
+    def button(self, right: float, y: float, label: str, action: object) -> float:
+        """A small text to click, up to ``right``. Gives where it starts."""
+        end = right - _BUTTON_OVER
+        left = end - themes.text_width(label, _SMALL) - _BUTTON_OVER
+        self.spot(left, y, right - left, _MORE, action)
+        self.add(Text(end, baseline(y + 2, _SMALL_LINE, _SMALL), label, size=_SMALL, align="right"))
+        return left
+
 
 def draw_months(
     month: Month,
@@ -80,10 +101,12 @@ def draw_months(
     under_pointer: Spot | None = None,
     rows: int = 0,
     least: float = 0,
+    kept: date | None = None,
 ) -> Drawing:
     """``month`` with the one before and the one after, and the events of ``day`` if there are calendars to show.
     ``rows`` is how many events of each calendar the user asked to see; 0: the usual few.
     ``least`` is a height not to go below, where there is room for it.
+    ``kept`` is ``day`` if it stays listed wherever the pointer goes, which is shown.
     """
     across, down = _arrange(columns, room)
     width = across * (_WIDTH + _ACROSS) - _ACROSS
@@ -93,7 +116,7 @@ def draw_months(
     for i in range(count):
         at = LEFT + i % across * (_WIDTH + _ACROSS), TOP + i // across * (_HEIGHT + _DOWN)
         arrows = i == 0, i == across - 1
-        _draw_month(page, month.move(i - count // 2), today, day if columns else None, columns, at, arrows)
+        _draw_month(page, month.move(i - count // 2), today, day if columns else None, kept, columns, at, arrows)
     beside = across > 1
     limit = fits = _limit(beside)
 
@@ -129,6 +152,7 @@ def _draw_month(
     month: Month,
     today: date,
     chosen: date | None,
+    kept: date | None,
     columns: tuple[Column, ...],
     at: tuple[float, float],
     arrows: tuple[bool, bool],
@@ -155,6 +179,11 @@ def _draw_month(
         day = date(month.year, month.month, number)
         x, y = left + column * _COLUMN, top + _DAYS + row * _ROW
         page.spot(x, y, _COLUMN, _ROW, day, "mark" if day == today else "track" if day == chosen else "")
+        if day == kept:
+            # Today is filled with that color already, so there the outline is a gap just inside its edge.
+            color, inset = ("on_mark", 1) if day == today else ("mark", 0)
+            inset += _OUTLINE / 2
+            page.add(Box(x + inset, y + inset, _COLUMN - 2 * inset, _ROW - 2 * inset, color, 1, 4 - inset, _OUTLINE))
         color, weight = ("on_mark", 700) if day == today else ("ink", 400)
         page.add(Text(x + _COLUMN / 2, baseline(y, 26, SIZE), str(number), color, SIZE, weight, "center"))
         with_events = [c.kind for c in columns if c.on(day)]
@@ -201,6 +230,7 @@ def _draw_events(
     page.add(
         Box(LEFT, y, width, 1, "track"), Text(LEFT, baseline(y + 1 + _ABOVE, LINE, SIZE), title, size=SIZE, weight=600)
     )
+    page.button(LEFT + width + _OVER, y + 1 + _ABOVE + (LINE - _MORE) / 2, "Open", OpenDay(day))
     y += 1 + _ABOVE + LINE + 6
     needed = max(len(c.on(day)) for c in columns)
     more = None  # the button for more rows, if more fit
@@ -270,11 +300,7 @@ def _draw_column(
         text = f"{len(found) - limit} more in {name}"
         if more:
             label, rows = more
-            end = right - _BUTTON_OVER
-            left = end - themes.text_width(label, _SMALL) - _BUTTON_OVER
-            page.spot(left, y, right - left, _MORE, rows)
-            page.add(Text(end, base, label, size=_SMALL, align="right"))
-            right = left
+            right = page.button(right, y, label, rows)
             if narrow:
                 text = shortened(text, right - x, _SMALL)
         page.spot(x - _OVER, y, right - x + _OVER, _MORE, action)

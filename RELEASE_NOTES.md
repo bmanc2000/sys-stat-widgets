@@ -1,4 +1,14 @@
-# 1.0.4-dev0
+# 1.0.4
+
+## Added
+- Calendar pop-up: a click on a day keeps its events listed, so that the pointer can cross other days on its way to them. Click it
+  again to let go
+- Settings, *General*: *Check for updates* asks GitHub for the latest version, and *Update to ...* installs it. Nothing is asked
+  before you click
+
+## Changed
+- With a calendar connected, a day in the pop-up opens in Google Calendar or Outlook with a double-click, or with *Open* beside
+  the date, instead of one click
 
 # 1.0.3
 

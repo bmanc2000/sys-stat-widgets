@@ -71,6 +71,7 @@ sys_stat_widgets/
   ics.py            reads the iCalendar format: time zones, recurring events
   vault.py          files that only this Windows user can read
   colors.py         pairs of colors, those between them, and which gadgets have them
+  updates.py        the latest release at GitHub, and its installer
   view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
   claude/           limits, logs, prices, database, status line and what is said about them; ported from claude-usage
   win32/
@@ -96,7 +97,7 @@ sys_stat_widgets/
                     of it, frosted.py is its glass and controls
     program_lists.py  the list of processes at the foot of the CPU and memory pop-ups
     claude_tables.py  the pop-ups about Claude
-    toolbar.py  flyout.py  google_card.py  link_card.py  tray.py  theme.py
+    toolbar.py  flyout.py  google_card.py  link_card.py  update_part.py  tray.py  theme.py
     setup_steps.py  `google-calendar-setup.md`, which is in the package, as a page for the browser
     designs/
       base.py       Design interface, shapes and their painting
@@ -104,7 +105,7 @@ sys_stat_widgets/
       sliver.py  dials.py  panels.py  wide.py
       process_list.py  rows of programs, for Wide and the pop-ups
       claude.py     Claude's gadgets for every design, with claude_<design>.py and claude_parts.py
-  service.py        timer that connects sampler to UI; events; settings that follow edits of the file
+  service.py        timer that connects sampler to UI; events; updates; settings that follow edits of the file
   claude_service.py keeps Claude's numbers current on worker threads
   cli_tools/        launcher, app, the helper that talks to Outlook, and `sys-stat-widgets-statusline` and `sys-stat-widgets-claude-setup`
 ```
@@ -515,6 +516,27 @@ written (locked at startup, a typo, a gadget in two groups, an unknown, rejected
 first copied to `config.kept-<time>.toml`. Comments are not kept and do not cause a copy; the first lines of the file say so.
 A file that can't be read is never replaced. While it can't be, it is tried again every 5 seconds. A change that could not be
 saved is kept in memory, joined with later edits by hand, and saved with the next change or at the end.
+
+## Updates
+
+`updates.py` asks and fetches, `service.Updates` does that on a thread, one thing at a time and only after a click, and
+`ui/update_part.py` shows it.
+
+- *Check:* `GET api.github.com/repos/bmanc2000/sys-stat-widgets/releases/latest` without a sign-in, of which GitHub allows 60 an hour for each network.
+  Only `tag_name`, which must be `vX.Y.Z`, and the `digest` of the asset `install.ps1` are used. A `-dev` version is older than
+  its release. HTTPS only, also after a redirect; 15 seconds without an answer, 60 in all; 2 MB.
+- *Fetch:* the address of the script is made from the checked tag, never taken from the answer. Without a SHA-256 digest, or with
+  another one, nothing is saved or run. This finds a damaged or swapped download; it does not protect against somebody who can
+  publish releases.
+- *Run:* `update\install-X.Y.Z.ps1` in the data folder, by Windows PowerShell in a new console. An outer PowerShell runs the script in
+  an inner one, as the script ends with `exit`, and waits for Enter if that failed. It starts in the data folder and finds the script from
+  there, so no user name has to be quoted, and no folder of the installed app is in use.
+- *It outlives the app.* uv's launcher has the app in a job that ends with it, but with `SILENT_BREAKAWAY_OK`, so what the app starts is
+  not in that job. Tried on 2026-12-26 with uv 0.14.0, also with the launcher killed.
+- The script closes the app through `--quit`. If its window ends while the app still runs, the update did not finish. If the app
+  quits during the download, no script is started. A start of the app deletes scripts that are not of a newer version; that of
+  a failed update stays, as its window says how to run it again.
+- `uv-receipt.toml` in `sys.prefix` tells an installed app from one that runs from a source folder.
 
 ## Testing
 

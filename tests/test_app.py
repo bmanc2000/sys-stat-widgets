@@ -1,6 +1,7 @@
 import gc
 import subprocess
 import sys
+import threading
 import uuid
 import weakref
 from dataclasses import replace
@@ -11,7 +12,7 @@ from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QSystemTrayIcon
 
-from sys_stat_widgets import autostart, groups, startup_error
+from sys_stat_widgets import autostart, groups, startup_error, updates
 from sys_stat_widgets.cli_tools import app as app_module
 from sys_stat_widgets.cli_tools import launcher
 from sys_stat_widgets.config import Config, ConfigFile, Design, Edge, GadgetId, Layer, StripConfig
@@ -22,6 +23,7 @@ from sys_stat_widgets.service import Settings
 from sys_stat_widgets.ui import glass as ui_glass
 from sys_stat_widgets.ui.settings import Tab
 from sys_stat_widgets.ui.tray import Tray, make_icon
+from sys_stat_widgets.updates import UpdateState
 from sys_stat_widgets.win32.zorder import FullScreen
 from tests import fake_pcs
 
@@ -86,6 +88,24 @@ def test_closing_the_app_saves_and_closes_the_settings_window(app):
     app.close()
     assert Settings().config.strips[0].second_hand
     assert not app.settings_window.isVisible()
+
+
+def test_no_installer_starts_after_the_app_has_closed(app, qtbot, monkeypatch, tmp_path):
+    gate, started = threading.Event(), []
+    monkeypatch.setattr(updates, "latest", lambda: updates.Release("999.0.1", ""))
+    monkeypatch.setattr(updates, "download", lambda _release: gate.wait(10) and tmp_path / "install.ps1")
+    monkeypatch.setattr(updates, "start", started.append)
+    app.updates._installed = True
+    app.updates.check()
+    qtbot.waitUntil(lambda: app.updates.status().state is UpdateState.AVAILABLE)
+    app.updates.update()
+    app.close()
+    gate.set()
+    for thread in threading.enumerate():
+        if thread.name == "update":
+            thread.join(10)
+    QCoreApplication.processEvents()  # where the download is answered
+    assert started == []
 
 
 def test_a_color_that_is_only_tried_is_never_saved(app, qtbot):

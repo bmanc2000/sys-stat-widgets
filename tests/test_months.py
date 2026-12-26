@@ -14,10 +14,10 @@ from sys_stat_widgets.events import CalendarEvent, Column, Events, Kind, State, 
 from sys_stat_widgets.month import Month
 from sys_stat_widgets.placement import Display, Rect
 from sys_stat_widgets.service import CalendarService, Pace
-from sys_stat_widgets.ui.designs.base import Box, Circle, OpenIn, Rows, Text
+from sys_stat_widgets.ui.designs.base import Box, Circle, OpenDay, OpenIn, Rows, Text
 from sys_stat_widgets.ui.months import draw_months, shortened
 from sys_stat_widgets.ui.tables import TOP
-from tests.test_sliver import NOW
+from tests.test_sliver import NOW, make_view
 from tests.test_ui import CLASSIC, Desk, click, desk, hover  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("qapp")  # fonts need it
@@ -221,7 +221,7 @@ def test_event_opens_its_day_in_its_own_calendar(qtbot):
     click(qtbot, flyout, OpenIn(Kind.OUTLOOK, TODAY))
     desk.calendar._opening.join(10)
     assert desk.days == [TODAY]
-    click(qtbot, flyout, date(2026, 12, 9))
+    double_click(qtbot, flyout, date(2026, 12, 9))
     desk.calendar._opening.join(10)
     assert desk.days == [TODAY, date(2026, 12, 9)]
     desk.controller.close()
@@ -431,6 +431,189 @@ def test_double_click_on_show_all_opens_nothing(desk, qtbot):  # noqa: F811
     qtbot.mouseRelease(flyout, Qt.MouseButton.LeftButton, pos=at)
     desk.calendar._opening and desk.calendar._opening.join(10)
     assert (desk.opened, desk.days) == ([], [])
+
+
+# --- a day that is kept ------------------------------------------------------------------------
+
+EARLY, LATER = date(2026, 12, 2), date(2026, 12, 23)
+
+
+def spot_of(flyout, action):
+    return next(s for s in flyout.drawing.spots if s.action == action and isinstance(s.action, type(action)))
+
+
+def point_at(flyout, action):
+    spot = spot_of(flyout, action)
+    hover(flyout, QPoint(round(spot.x + spot.width / 2), round(spot.y + spot.height / 2)))
+
+
+def double_click(qtbot, flyout, action):
+    spot = spot_of(flyout, action)
+    at = QPoint(round(spot.x + spot.width / 2), round(spot.y + spot.height / 2))
+    qtbot.mouseClick(flyout, Qt.MouseButton.LeftButton, pos=at)
+    qtbot.mouseDClick(flyout, Qt.MouseButton.LeftButton, pos=at)
+    qtbot.mouseRelease(flyout, Qt.MouseButton.LeftButton, pos=at)
+
+
+def outlines(drawing):
+    return [s for s in drawing.shapes if isinstance(s, Box) and s.line]
+
+
+@pytest.fixture
+def kept(desk, qtbot):  # noqa: F811
+    """The pop-up with two events on each of two days, the first of which was clicked, and what it asks to open."""
+    desk.calendar.connect_source(Kind.GOOGLE, Source(), QUICK)
+    items = [event(f"{day.day} {i}", day) for day in (EARLY, LATER) for i in range(2)]
+    desk.calendar.feeds[Kind.GOOGLE]._events = column(*items).events
+    desk.start()
+    desk.controller.show_flyout(GadgetId.CALENDAR)
+    flyout = desk.controller.flyout
+    click(qtbot, flyout, EARLY)
+    assert desk.opened == []
+    return flyout
+
+
+def test_events_of_a_day_that_was_clicked_can_be_reached(desk, qtbot, kept):  # noqa: F811
+    size = kept.geometry()
+    for day in (date(2026, 12, 9), date(2026, 12, 16), LATER):
+        point_at(kept, day)
+        assert {"Wednesday, December 2", "2 0", "2 1"} <= set(texts(kept.drawing))
+        cell = spot_of(kept, day)
+        assert Box(cell.x, cell.y, cell.width, cell.height, "track", 1, 4) in kept.drawing.shapes  # the hover mark
+    click(qtbot, kept, OpenIn(Kind.GOOGLE, EARLY))
+    assert desk.opened == ["https://calendar.google.com/calendar/r/day/2026/12/2"]
+    assert kept.geometry() == size
+
+
+def test_second_click_lets_go_of_the_day(desk, qtbot, kept):  # noqa: F811
+    point_at(kept, LATER)
+    click(qtbot, kept, EARLY)
+    assert not outlines(kept.drawing)
+    assert "Wednesday, December 2" in texts(kept.drawing)
+    point_at(kept, LATER)
+    assert "Wednesday, December 23" in texts(kept.drawing)
+    assert desk.opened == []
+
+
+def test_click_on_another_day_keeps_that_one(desk, qtbot, kept):  # noqa: F811
+    click(qtbot, kept, LATER)
+    point_at(kept, EARLY)
+    assert "Wednesday, December 23" in texts(kept.drawing)
+    assert len(outlines(kept.drawing)) == 1
+    assert desk.opened == []
+
+
+@pytest.mark.parametrize("day", [EARLY, LATER], ids=["kept", "not-kept"])
+def test_double_click_opens_the_day_once_and_keeps_it(desk, qtbot, kept, day):  # noqa: F811
+    double_click(qtbot, kept, day)
+    assert desk.opened == [f"https://calendar.google.com/calendar/r/day/2026/12/{day.day}"]
+    assert kept._kept == day
+    point_at(kept, date(2026, 12, 9))
+    assert f"Wednesday, December {day.day}" in texts(kept.drawing)
+
+
+def test_quick_clicks_on_two_days_open_neither(desk, qtbot, kept):  # noqa: F811
+    spot, beside = spot_of(kept, LATER), spot_of(kept, date(2026, 12, 24))
+    y = round(spot.y + 5)
+    qtbot.mouseClick(kept, Qt.MouseButton.LeftButton, pos=QPoint(round(beside.x - 2), y))
+    qtbot.mouseDClick(kept, Qt.MouseButton.LeftButton, pos=QPoint(round(beside.x + 2), y))
+    qtbot.mouseRelease(kept, Qt.MouseButton.LeftButton, pos=QPoint(round(beside.x + 2), y))
+    assert desk.opened == []
+    assert kept._kept == date(2026, 12, 24)
+
+
+@pytest.mark.parametrize("clicks", [click, double_click])
+def test_open_button_opens_the_listed_day_once(desk, qtbot, kept, clicks):  # noqa: F811
+    point_at(kept, LATER)
+    clicks(qtbot, kept, OpenDay(EARLY))
+    assert desk.opened == ["https://calendar.google.com/calendar/r/day/2026/12/2"]
+    assert kept._kept == EARLY
+
+
+def test_without_calendars_a_click_opens_the_day_and_keeps_nothing(desk, qtbot):  # noqa: F811
+    desk.start()
+    desk.controller.show_flyout(GadgetId.CALENDAR)
+    flyout = desk.controller.flyout
+    click(qtbot, flyout, EARLY)
+    assert desk.opened == ["https://calendar.google.com/calendar/r/day/2026/12/2"]
+    assert flyout._kept is None
+    assert not outlines(flyout.drawing)
+    assert not any(isinstance(s.action, OpenDay) for s in flyout.drawing.spots)
+
+
+def test_day_is_kept_until_its_month_is_not_shown(kept):
+    kept.turn(1)  # December is still there
+    point_at(kept, date(2027, 1, 9))
+    assert "Wednesday, December 2" in texts(kept.drawing)
+    kept.turn(1)
+    assert not outlines(kept.drawing)
+    point_at(kept, date(2027, 2, 9))
+    assert "Tuesday, February 9" in texts(kept.drawing)
+    kept.turn(0)
+    assert not outlines(kept.drawing)  # it is not kept again
+
+
+def test_day_is_let_go_where_only_one_month_fits(kept):
+    kept.room = (230, 300)
+    kept.show_months(MONTH, TODAY, kept._columns)
+    assert len(outlines(kept.drawing)) == 1
+    kept.show_months(MONTH.move(1), TODAY, kept._columns)
+    assert kept._kept is None
+
+
+def test_day_is_let_go_when_the_calendars_are_disconnected(kept):
+    kept.show_months(MONTH, TODAY)
+    assert kept._kept is None
+    assert not outlines(kept.drawing)
+
+
+def test_day_is_kept_when_events_and_readings_come_in(desk, kept):  # noqa: F811
+    point_at(kept, LATER)
+    desk.calendar.feeds[Kind.GOOGLE]._events = column(event("new", EARLY)).events
+    desk.controller.events_changed()
+    desk.controller.show_view(make_view())
+    assert {"Wednesday, December 2", "new"} <= set(texts(kept.drawing))
+    assert len(outlines(kept.drawing)) == 1
+
+
+def test_no_day_is_kept_the_next_time(desk, kept):  # noqa: F811
+    desk.controller.hide_flyout()
+    assert kept._kept is None
+    desk.controller.show_flyout(GadgetId.CALENDAR)
+    assert not outlines(kept.drawing)
+    point_at(kept, LATER)
+    assert "Wednesday, December 23" in texts(kept.drawing)
+
+
+def test_show_all_lists_the_events_of_the_kept_day(desk, qtbot, kept):  # noqa: F811
+    items = [event(f"g{i}", EARLY) for i in range(9)] + [event(f"o{i}", LATER) for i in range(6)]
+    desk.calendar.feeds[Kind.GOOGLE]._events = column(*items).events
+    desk.controller.events_changed()
+    point_at(kept, LATER)
+    click(qtbot, kept, Rows(9))
+    point_at(kept, LATER)
+    assert listed(kept.drawing) == [f"g{i}" for i in range(9)]
+
+
+def test_kept_day_looks_different_from_today_and_the_day_pointed_at():
+    def outline(day, kept):
+        return [s.color for s in outlines(draw_months(MONTH, TODAY, day, (busy(1),), ANYWHERE, kept=kept))]
+
+    assert outline(EARLY, None) == outline(TODAY, None) == []
+    assert outline(EARLY, EARLY) == ["mark"]
+    assert outline(TODAY, TODAY) == ["on_mark"]  # which is filled with the other color
+
+
+def test_open_button_fits_beside_the_longest_title(monkeypatch):
+    # A little wider than with Windows' fonts, which tests do not have.
+    monkeypatch.setattr("sys_stat_widgets.ui.theme.text_width", lambda text, size, *_: len(text) * size * 0.55)
+    day = date(2026, 9, 30)
+    d = draw_months(Month.of(day), TODAY, day, (busy(9),), (230, 1300))
+    title = next(s for s in d.shapes if isinstance(s, Text) and s.text == "Wednesday, September 30")
+    button = next(s for s in d.spots if s.action == OpenDay(day))
+    assert title.x + title.width <= button.x
+    assert button.x + button.width <= d.width
+    assert "Open" in texts(d)
 
 
 # --- reading in the background ----------------------------------------------------------------

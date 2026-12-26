@@ -54,16 +54,19 @@ Each is in one group, or off. The order within a group can be changed in setting
 month; clicking a month's name returns to today. The next time it opens at today again. In Dials and Panels the month in the
 strip can be used the same way, and turns together with the pop-up. The highlight moves at midnight and after sleep.
 
-**Opening a day:** a click opens it in the calendar chosen in settings. *Automatic* follows the PC's app for mail links:
+**Opening a day:** a click opens it in the calendar chosen in settings; in the pop-up, while it lists events, that takes a
+double-click, or *Open* beside the date above the events. *Automatic* follows the PC's app for mail links:
 Outlook if that is classic Outlook, Outlook on the web if it is the new Outlook, anything else Google Calendar. *Outlook app*
 means classic Outlook; where only the new one is installed, the web opens, as the new one can't be told to show a day.
 In Sliver, clicking the compact month opens the current month.
 
 **Events:** below the months there is a column for each connected calendar, by name and with a badge: Google Calendar a green
 circle, Outlook a blue square. The same marks show which days have events. The list is for the day last pointed at, today at
-first, with up to four events of each calendar (three where it is narrow); clicking one opens its day in that calendar. Where a
-day has more, *Show all* beside "N more in ..." makes the pop-up taller until it closes, to list them all, or as many as fit on
-the display (the button then says *Show more*); it does not get scaled down for this. With no calendar connected there
+first, with up to four events of each calendar (three where it is narrow); clicking one opens its day in that calendar. A click
+on a day keeps it, with an outline, so that the pointer can cross other days on its way to the events. A click on another day
+keeps that one instead, a second click on the same day lets go of it, and so does closing the pop-up or turning to months
+without that day. Where a day has more, *Show all* beside "N more in ..." makes the pop-up taller until it closes, to list them
+all, or as many as fit on the display (the button then says *Show more*); it does not get scaled down for this. With no calendar connected there
 is no such part. A calendar that can't be read keeps what was read last and says how old that is.
 
 **Events from Google Calendar** come from one Google account, after the user connects it in settings. That takes an
@@ -233,6 +236,12 @@ without admin rights; the same script installs from a wheel beside it. An update
 nothing, and Claude Code running sys-stat-widgets' status line does not get in its way. If an update leaves no sys-stat-widgets behind, the script says
 so and how to try again. If winfo, the app's name up to 1.0, is installed, it is replaced, and its settings, history and status line are taken over. Uninstalling also takes sys-stat-widgets' status line out of Claude Code's settings. If `claude-usage` is installed the script says that sys-stat-widgets shows the same, and removes nothing.
 
+**From the settings.** *Check for updates* on the General page asks GitHub for the latest release and says whether it is newer. If
+so, the button becomes *Update to* that version. A click fetches that release's own install script and runs it in a window that
+shows its progress: sys-stat-widgets closes, is updated and starts again, with its settings. The window closes by itself, or stays with its
+messages if something went wrong; settings then say so too, if sys-stat-widgets still runs, and it can be tried again. The script runs only if it is
+exactly the one GitHub describes. There are no automatic checks. Run from a source folder, sys-stat-widgets can check but not update itself.
+
 ## Displays
 
 - The strip remembers its display by hardware identity, not by number.
@@ -268,9 +277,11 @@ Measured in a release install on the current PC (32 threads), Sliver, updating o
 
 ## Privacy
 
-No telemetry. Clicking a day opens a link, or Outlook, with nothing but the date. sys-stat-widgets itself uses the network for three
-things, each only when it is used: Google Calendar, if the user connects it; the calendar link, if the user adds one; and Claude's
-limits, while a Claude gadget is shown. Without them it makes no request at all.
+No telemetry. Opening a day opens a link, or Outlook, with nothing but the date. sys-stat-widgets itself uses the network for four
+things, each only when it is used: Google Calendar, if the user connects it; the calendar link, if the user adds one; Claude's
+limits, while a Claude gadget is shown; and updates, only on a click on *Check for updates* or *Update to ...*. Without them it makes
+no request at all. The requests for updates go to GitHub and hold nothing about the user, the PC or the installed version. The
+install script, once started, gets what it needs as described in the README.
 
 Names of processes stay in memory only, never in the log; only pinned names are in the settings. IP addresses and names of
 networks are neither read nor shown.

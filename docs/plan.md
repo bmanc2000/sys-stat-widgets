@@ -188,6 +188,16 @@ and the steps were rewritten for it. What is still to be confirmed is in [TODO.m
   2. In months with fewer events, or when such months had been read, the expanded pop-up shrank
   3. Beside an upright strip the taller pop-up could reach the toolbar and move sideways, away from it
 - [x] Release 1.0.3
+- [x] 56. **Keep a day** (asked for by the user on 2026-12-26): a click on a day in the calendar pop-up keeps its events listed while the
+  pointer moves on; a double-click or *Open* opens the day
+- [x] 57. **Updates from the settings** (asked for by the user on 2026-12-26): *Check for updates* on the General page, and an update by
+  the release's own installer, whose digest is compared first
+- [x] Independent review of steps 56 and 57 (4 findings, all minor; fixed)
+  1. After an update a relative data folder was looked for in another place
+  2. Behind some proxies the message that GitHub can't be reached misled
+  3. A module that only a download needs added a little to the startup
+  4. Four behaviors had no test
+- [x] Release 1.0.4
 
 ### Agreed between the parts
 

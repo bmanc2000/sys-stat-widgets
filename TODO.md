@@ -22,7 +22,7 @@ Connected with a real account on 2026-12-25, by way of Google's Personal mode. T
 ## Outlook
 
 - [ ] Confirm that events show from a real, open classic Outlook. It was closed at every check so far.
-- [ ] Confirm that clicking a day opens classic Outlook at that day.
+- [ ] Confirm that opening a day opens classic Outlook at that day.
 - [ ] Calendar link with a real published calendar, from Microsoft 365 and from Outlook.com: titles, days and times, recurring and
   changed events. So far only made-up files were read.
 - [ ] On a PC managed by a company: does it allow installing sys-stat-widgets, reading classic Outlook, and publishing a calendar?

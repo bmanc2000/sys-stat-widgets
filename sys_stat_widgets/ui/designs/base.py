@@ -41,6 +41,7 @@ class Box:
     color: str
     opacity: float = 1
     radius: float = 0
+    line: float = 0  # thickness of the outline; 0 fills the box
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,6 +144,13 @@ class OpenIn:
 
 
 @dataclass(frozen=True, slots=True)
+class OpenDay:
+    """The action that opens a day in the calendar app, wherever a click on the day itself does something else."""
+
+    day: date
+
+
+@dataclass(frozen=True, slots=True)
 class Rows:
     """The action that makes room for this many events of each calendar."""
 
@@ -164,7 +172,8 @@ class Spot:
     y: float
     width: float
     height: float
-    action: int | date | Span | OpenIn | Pin | Rows  # months to move, 0 for the current month; or a day to open
+    # Months to move, 0 for the current month; or a day, to open or to keep.
+    action: int | date | Span | OpenDay | OpenIn | Pin | Rows
 
     def contains(self, x: float, y: float) -> bool:
         return self.x <= x < self.x + self.width and self.y <= y < self.y + self.height
@@ -243,8 +252,7 @@ def paint(p: QPainter, shapes: Sequence[Shape], theme: Theme) -> None:
     for s in shapes:
         match s:
             case Box():
-                p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(themes.color(theme, s.color, s.opacity))
+                _outline_or_fill(p, themes.color(theme, s.color, s.opacity), s.line)
                 p.drawRoundedRect(QRectF(s.x, s.y, s.width, s.height), s.radius, s.radius)
             case Text():
                 _paint_text(p, s, theme)

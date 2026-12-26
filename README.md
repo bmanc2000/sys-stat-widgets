@@ -31,6 +31,9 @@ This installs sys-stat-widgets for you, adds it to the Start menu and starts it.
 first and started again, and settings are kept. It needs no admin rights. It needs the internet, and gets
 [uv](https://docs.astral.sh/uv/) if the PC has none, Python 3.14 and Qt. An older uv is kept as it is.
 
+**Or update from the app:** *Check for updates* on the General page of the settings, then *Update to ...*. A window shows the progress
+and closes when it is done. sys-stat-widgets asks GitHub for a new version only when you click there, never by itself.
+
 **From winfo.** Up to 1.0 this app was called winfo. The same line replaces it: settings, sign-ins, history, start at login and
 Claude Code's status line are taken over, and winfo is removed.
 
@@ -89,8 +92,9 @@ With a uv older than 0.9, write `uv tool run uv@latest` in place of `uv` in the 
 - **Processes:** Wide, and the CPU pop-up of the other designs, list the busiest programs. Click one to pin it, so that it is
   always listed.
 - **Calendar:** point at it for three months. Arrows or the wheel change the month, clicking its name returns to today, clicking
-  a day opens it in Google Calendar or Outlook. Events of the day come from Google Calendar, once
-  [you connect it](sys_stat_widgets/google-calendar-setup.md), and from Outlook: by [a link](#outlook-calendar-by-a-link), or from classic
+  a day opens it in Google Calendar or Outlook. With a calendar connected, a click keeps the day's events listed while the pointer
+  moves on, until you click it again; a double-click, or *Open* beside the date, opens the day. Events of the day come from
+  Google Calendar, once [you connect it](sys_stat_widgets/google-calendar-setup.md), and from Outlook: by [a link](#outlook-calendar-by-a-link), or from classic
   Outlook if it is open on this PC. *Show all* lists the rest of a busy day in the pop-up.
 - **Tray icon:** a click hides or shows the strip. Its menu has settings, start at login and quit.
 - The strip hides while an app is full screen on its display. A click on the tray icon shows it anyway.

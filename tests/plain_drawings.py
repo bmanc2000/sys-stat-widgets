@@ -28,6 +28,7 @@ from sys_stat_widgets.model import (
     Topology,
 )
 from sys_stat_widgets.ui.designs import get_design
+from sys_stat_widgets.ui.designs.base import Box
 from sys_stat_widgets.ui.graphs import draw_graphs
 from sys_stat_widgets.view import View
 
@@ -69,8 +70,12 @@ def fixed_view() -> View:
 
 def code(drawing: object) -> str:
     """Without what a plain drawing does not use."""
+
+    def used(s: object, name: str) -> bool:
+        return name != "ramp" and not (isinstance(s, Box) and name == "line" and not s.line)
+
     shapes = [
-        (type(s).__name__, *(getattr(s, f.name) for f in dataclasses.fields(s) if f.name != "ramp"))
+        (type(s).__name__, *(getattr(s, f.name) for f in dataclasses.fields(s) if used(s, f.name)))
         for s in drawing.shapes
     ]
     return hashlib.sha256(repr((drawing.width, drawing.height, shapes)).encode()).hexdigest()[:16]

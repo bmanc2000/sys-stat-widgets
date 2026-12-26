@@ -10,6 +10,7 @@ from sys_stat_widgets.calendars import GoogleStatus, LinkStatus, Outlooks
 from sys_stat_widgets.claude.setup import ClaudeStatus, Line
 from sys_stat_widgets.ui.frosted import FONT_SIZE, heading, label
 from sys_stat_widgets.ui.theme import font_for
+from sys_stat_widgets.updates import UpdateStatus
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -40,6 +41,7 @@ class Facts:
     google: GoogleStatus = field(default_factory=GoogleStatus)
     link: LinkStatus = field(default_factory=LinkStatus)
     claude: ClaudeStatus = field(default_factory=ClaudeStatus)
+    update: UpdateStatus = field(default_factory=UpdateStatus)
 
     @property
     def uses_claude(self) -> bool:
