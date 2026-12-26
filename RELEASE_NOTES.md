@@ -1,4 +1,4 @@
-# 1.0.4-dev0
+# 1.0.4
 
 ## Added
 - Calendar pop-up: a click on a day keeps its events listed, so that the pointer can cross other days on its way to them. Click it

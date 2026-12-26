@@ -197,6 +197,7 @@ and the steps were rewritten for it. What is still to be confirmed is in [TODO.m
   2. Behind some proxies the message that GitHub can't be reached misled
   3. A module that only a download needs added a little to the startup
   4. Four behaviors had no test
+- [x] Release 1.0.4
 
 ### Agreed between the parts
 
