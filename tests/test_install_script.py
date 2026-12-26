@@ -111,6 +111,29 @@ def test_an_app_that_hides_its_path(tmp_path, session, found):
     assert powershell(tmp_path, body) == found
 
 
+@pytest.mark.parametrize(
+    ("function", "name", "path"),
+    [
+        ("Get-AppProcess", "pythonw", "C:\\tools\\app\\pythonw.exe"),
+        ("Get-StatusLineProcess", "sys-stat-widgets-statusline", "C:\\bin\\sys-stat-widgets-statusline.exe"),
+        ("Get-FormerProcess", "winfo-statusline", "C:\\bin\\winfo-statusline.exe"),
+    ],
+)
+def test_a_program_that_ends_while_it_is_looked_at(tmp_path, function, name, path):
+    """Its path can be read once, and is gone after that."""
+    body = f"""
+    $Installed = 'C:\\tools\\app'; $Former = 'C:\\tools\\winfo'; $Bin = 'C:\\bin'
+    $Command = 'C:\\bin\\sys-stat-widgets.exe'
+    function Get-Process {{
+        $ending = [pscustomobject]@{{ Id = 7; Name = '{name}'; Reads = 0 }}
+        $ending | Add-Member ScriptProperty Path {{ $this.Reads++; if ($this.Reads -eq 1) {{ '{path}' }} }} -PassThru
+    }}
+    $result = @({function} | ForEach-Object Id)
+    $result += $Error.Count
+    """
+    assert powershell(tmp_path, body) == ["7", "0"]
+
+
 def test_it_leaves_the_session_alone():
     assert TEXT.count("'__VERSION__'") == 1  # the release workflow puts the version there
     code = "\n".join(line.split("#")[0] for line in TEXT.splitlines())

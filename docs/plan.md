@@ -178,6 +178,8 @@ The Google Calendar setup steps are no longer on hold: the user connected a real
 and the steps were rewritten for it. What is still to be confirmed is in [TODO.md](../TODO.md).
 
 - [x] Release 1.0.2
+  - The first run of the release workflow stopped at a test, before anything was published: the installer could stop halfway if
+    a program ended while it was looked at. Fixed with a test; an independent review found nothing serious
 
 ### Agreed between the parts
 
