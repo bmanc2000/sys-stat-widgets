@@ -122,6 +122,11 @@ bmanc2000/claude-usage (MIT), cloned to the git-ignored `build/ref/claude-usage`
   - Declined: private host names behind a system proxy (low impact; a known limit in architecture.md)
   - The fixes were reviewed once more by a fresh reviewer: nothing serious; two small open points are in TODO.md
 - [x] Release 1.0.0
+- [x] Rename to sys-stat-widgets, with the settings and the installation of winfo taken over
+- [x] Review 8, of the rename: nothing that blocks a release
+  - Declined for 1.0.1: if winfo was removed by hand with `uv tool uninstall winfo`, the installer leaves its Startup shortcut and
+    its line in Claude Code's settings. No data is lost, and *Connect* on the Claude page replaces the line
+- [x] Release 1.0.1
 
 On hold: the Google Calendar setup steps. The user and the orchestrator go through them together.
 

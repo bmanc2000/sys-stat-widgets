@@ -1,4 +1,4 @@
-# 1.0.1-dev0
+# 1.0.1
 
 ## Changed
 - winfo is now called sys-stat-widgets. The install line replaces an installed winfo and takes over its settings, sign-ins,
