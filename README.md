@@ -107,6 +107,8 @@ installed; after an update from 0.1.0 turn them on in settings, in a group of yo
   (`settings.json.bak-sys-stat-widgets...`), and never replaces another program's. When it is not connected, or was quiet for 10 minutes, sys-stat-widgets asks Anthropic, with Claude Code's own sign-in.
   Turn that off with *Ask Anthropic when that is old*.
 - **Tokens** are counted from Claude Code's logs on this PC. The cost is an estimate at API prices, not what your plan charges.
+  Point at a gadget to see both for each model, such as Opus 5.6; for a limit, since its window began. The bars of the chart can
+  have a color for each model.
 - **claude-usage:** if it is on this PC first, sys-stat-widgets shares its history and its status line, and both can run. If it comes later,
   sys-stat-widgets goes on with its own history.
 
@@ -146,7 +148,7 @@ sys-stat-widgets runs. The log `sys-stat-widgets.log` is in the same folder.
 | Use color for | `color_gadgets` | Any of `cpu`, `memory`, `gpu`, `drives` and `network` |
 | Network colors | `network_colors` | `direction`: downloads have the low color, uploads the high one. `speed`: by how fast |
 | Drives | `drives` | Which drives, at most six; empty: the first six |
-| Chart (or the switches in Wide) | `claude_measure`, `claude_days` | `cost` or `tokens`, and `7`, `30` or `90` days |
+| Chart (or the switches in Wide) | `claude_measure`, `claude_split`, `claude_days` | `cost` or `tokens`; the colors of the bars by `type` of token or by `model`; and `7`, `30` or `90` days |
 | Amber, Red | `claude_warn`, `claude_critical` | From how many percent on a limit has this color |
 | Ask Anthropic when that is old | `claude_backup_source` | On by default, see [Claude](#claude) |
 | Start sys-stat-widgets at login | (a shortcut in the Startup folder) | Off by default. If it is turned off in Task Manager's Startup apps, turn it on there |

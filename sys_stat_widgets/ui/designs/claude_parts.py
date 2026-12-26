@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
-from sys_stat_widgets.claude.view import WEEKDAYS, format_known_cost, format_tokens
+from sys_stat_widgets.claude.view import OTHER_MODELS, WEEKDAYS, format_known_cost, format_tokens
 from sys_stat_widgets.config import ClaudeMeasure
 from sys_stat_widgets.ui.designs.base import Arc, Box, Circle, Drawing, Shape, Text, Zone
 from sys_stat_widgets.ui.theme import text_width
@@ -140,16 +140,23 @@ def split_bar(split: Split, x: float, y: float, width: float, height: float, unt
 
 
 def day_chart(
-    days: Sequence[DayUsage], measure: ClaudeMeasure, x: float, y: float, width: float, height: float
+    days: Sequence[DayUsage],
+    measure: ClaudeMeasure,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    models: dict[str, str] | None = None,
 ) -> tuple[list[Shape], tuple[Zone, ...]]:
     """A bar per day, stacked by token type from the bottom, and a zone for each with its ISO date as key.
 
-    Tokens of unknown type are dim, and have no cost.
+    With ``models``, the colors of the largest ones by name, the parts are these models and all others together.
+    Tokens of unknown type are dim, or with their model, and have no cost.
     """
     shapes: list[Shape] = [Box(x, y + height, width, 1, "track")]
     if not days:
         return shapes, ()
-    stacks = [_stack(d.usage, measure) for d in days]
+    stacks = [_stack(d.usage, measure, models) for d in days]
     top = max(sum(amount for amount, _ in stack) for stack in stacks)
     # The first bar begins and the last one ends at the sides, so there is one gap less than there are bars.
     pitch = width / len(days)
@@ -174,10 +181,16 @@ def day_chart(
 
 
 def narrow_day_chart(
-    days: Sequence[DayUsage], measure: ClaudeMeasure, x: float, y: float, width: float, height: float
+    days: Sequence[DayUsage],
+    measure: ClaudeMeasure,
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    models: dict[str, str] | None = None,
 ) -> tuple[list[Shape], tuple[Zone, ...]]:
     """As ``day_chart``, but with bars side by side where there is no room for gaps, so that they end at ``width``."""
-    shapes, zones = day_chart(days, measure, x, y, width, height)
+    shapes, zones = day_chart(days, measure, x, y, width, height, models)
     gap = 1.2  # of ``day_chart`` between thin bars
     if not days or (width + gap) / len(days) - gap >= 1:
         return shapes, zones
@@ -188,7 +201,12 @@ def narrow_day_chart(
     return [line, *bars], zones
 
 
-def _stack(usage: Usage, measure: ClaudeMeasure) -> list[tuple[float, str]]:
+def _stack(usage: Usage, measure: ClaudeMeasure, models: dict[str, str] | None) -> list[tuple[float, str]]:
+    if models:
+        which = 1 if measure is ClaudeMeasure.COST else 0
+        known = [(usage.by_model.get(name, (0, 0.0))[which], color) for name, color in models.items()]
+        others = sum(amounts[which] for name, amounts in usage.by_model.items() if name not in models)
+        return [*known, (others, OTHER_MODELS)]
     split = usage.cost if measure is ClaudeMeasure.COST else usage.tokens
     parts = [(split.new, NEW), (split.cache_write, WRITE), (split.cache_read, READ)]
     return parts if measure is ClaudeMeasure.COST else [*parts, (usage.untyped_tokens, UNTYPED)]

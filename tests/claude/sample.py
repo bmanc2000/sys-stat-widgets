@@ -25,7 +25,7 @@ def empty_limit(key="five_hour"):
 def usage(new=1_000_000, write=3_000_000, read=49_000_000, dollars=(20.0, 17.0, 9.8), **more):
     tokens = Split(new // 4, new - new // 4, write, read)
     cost = Split(dollars[0] / 4, dollars[0] * 3 / 4, dollars[1], dollars[2])
-    more.setdefault("by_family", {"Opus": (int(tokens.total), cost.total)})
+    more.setdefault("by_model", {"Opus 5.6": (int(tokens.total), cost.total)})
     return Usage(tokens, cost, **more)
 
 

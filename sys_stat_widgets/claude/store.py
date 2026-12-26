@@ -429,12 +429,21 @@ def usage_by_day(conn: sqlite3.Connection, start: date, end: date, tz: tzinfo | 
     midnights = [_to_text(midnight(day, tz)) for day in (*days, end + timedelta(days=1))]
     result = []
     for day, (lower, upper) in zip(days, pairwise(midnights), strict=True):
-        rows = [
-            UsageRow(r[0], bool(r[1]), bool(r[2]), *r[3:])
-            for r in conn.execute(_USAGE_SQL, (LONG_PROMPT_TOKENS, lower, upper))
-        ]
+        rows = _usage_rows(conn, lower, upper)
         result.append(DayRows(day, rows, {} if rows else from_backfill.get(day, {})))
     return result
+
+
+def usage_between(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[UsageRow]:
+    """The messages from ``start`` until just before ``end``, added up by what decides the price."""
+    return _usage_rows(conn, _to_text(start), _to_text(end))
+
+
+def _usage_rows(conn: sqlite3.Connection, lower: str, upper: str) -> list[UsageRow]:
+    return [
+        UsageRow(r[0], bool(r[1]), bool(r[2]), *r[3:])
+        for r in conn.execute(_USAGE_SQL, (LONG_PROMPT_TOKENS, lower, upper))
+    ]
 
 
 def record_api_status(conn: sqlite3.Connection, at: datetime, error: str | None) -> None:

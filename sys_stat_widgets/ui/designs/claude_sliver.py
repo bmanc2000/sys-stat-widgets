@@ -109,5 +109,5 @@ def _days(view: ClaudeView, measure: ClaudeMeasure, vertical: bool) -> Drawing:
     usage = sum((d.usage for d in days), Usage())
     total = parts.short_cost(usage) if measure is ClaudeMeasure.COST else parts.short_tokens(usage.total_tokens)
     width, height, labels = (_INNER, 38, ("14 d", "14d")) if vertical else (_DAYS_WIDTH, 33, ("14 days",))
-    chart, zones = parts.day_chart(days, measure, 0, 18, width, height)
+    chart, zones = parts.day_chart(days, measure, 0, 18, width, height, view.model_colors)
     return Drawing(width, 18 + height + 1, (*parts.head_line(width, labels, total), *chart), zones=zones)

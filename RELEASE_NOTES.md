@@ -8,6 +8,10 @@
 - More figures in Wide and Panels. Memory: a graph, cached, committed and paging; in Wide also type and speed of the modules, memory
   waiting to be saved and memory of Windows itself, and the largest programs. Graphics card: temperature, clock, power and fan; in
   Wide also 3D, copy, decode and encode, memory clock and shared memory
+- Claude: the pop-ups list each model, such as Opus 5.6, with its tokens and estimated cost. The one of a limit does so for the
+  time since that limit's window began, for Claude Code on this PC
+- Claude's daily bars can have a color for each model instead of each type of token, with a switch in Wide or on the Claude page
+  of the settings
 
 ## Changed
 - *Behind windows*: a group does nothing until you click it. The click brings it to the front, where it works as usual until you

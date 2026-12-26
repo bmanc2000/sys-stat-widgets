@@ -315,6 +315,16 @@ Claude gadget can be seen. Its `ClaudeView` is a field of `View`. Switches chang
   sign-in, and of an error only its kind is logged. An expired sign-in is said, never renewed. A limit of a single model goes when
   the last good answer no longer has it; the two main limits always stay.
 - **Prices** are a table in `pricing.py`, with the date they were checked.
+- **Models** go by the name that `model_name` makes of an id, so that all ids of one model add up. Names and prices strip an id
+  in the same way (`bare_id`). For a limit only the rest of the day in which its window began is asked of the database; the days
+  after it are added up already. With 1,000,000 made-up messages in 90 days that takes 1 to 4 ms a limit, on the worker thread,
+  of the 0.5 s that a look takes. Whole days known only from `stats-cache.json` are in it, the first day of the window not.
+  `Usage.caveats` keeps by model which tokens were guessed, unpriced or without a type, so that a limit of one family says only
+  its own.
+- **Colors of models** are `model1` to `model4` in `theme.py`. `assign_colors` in `claude/view.py` leaves a model among the four
+  largest the color it had and gives a new one a free color, by name. `ClaudeService` keeps the colors given while the app runs
+  and puts them on each view on the thread of the UI. A test checks them for contrast and color
+  blindness. In Wide the legend takes its height from the chart, so the gadget keeps its size.
 - **Cost of running**, with 100,000 made-up messages: 0.024% of the PC and 92 MB, against 0.020% and 83 MB without
   (`task perf -- --design panels --claude`).
 

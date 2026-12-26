@@ -2,7 +2,7 @@
 
 from typing import TYPE_CHECKING
 
-from sys_stat_widgets.config import ClaudeMeasure, GadgetId
+from sys_stat_widgets.config import ClaudeMeasure, ClaudeSplit, GadgetId
 from sys_stat_widgets.config import Design as DesignId
 from sys_stat_widgets.ui.designs import claude_dials, claude_panels, claude_sliver, claude_wide
 
@@ -49,7 +49,9 @@ def default_zone(design: DesignId, gadget: GadgetId) -> str:
     return "month" if design is DesignId.WIDE and gadget is GadgetId.CLAUDE_USAGE else ""
 
 
-def switched(key: str) -> dict[str, ClaudeMeasure | int]:
+def switched(key: str) -> dict[str, ClaudeMeasure | ClaudeSplit | int]:
     """The settings that a click on the switch with this key changes."""
     name, _, value = key.partition(":")
-    return {"claude_measure": ClaudeMeasure(value)} if name == "measure" else {"claude_days": int(value)}
+    if name == "measure":
+        return {"claude_measure": ClaudeMeasure(value)}
+    return {"claude_split": ClaudeSplit(value)} if name == "split" else {"claude_days": int(value)}

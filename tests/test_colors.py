@@ -8,7 +8,8 @@ from dataclasses import replace
 import pytest
 from PySide6.QtGui import QColor, QImage, QPainter
 
-from sys_stat_widgets.colors import PRESETS, Colors, Pair, _lab, luminance, on_light
+from sys_stat_widgets.claude.view import MODEL_COLORS, OTHER_MODELS
+from sys_stat_widgets.colors import PRESETS, Colors, Pair, _lab, _linear_parts, _written, luminance, on_light
 from sys_stat_widgets.config import COLOR_GADGETS, Config, Design, GadgetId, NetworkColors, Theme
 from sys_stat_widgets.model import Memory
 from sys_stat_widgets.ui import theme as themes
@@ -319,3 +320,53 @@ def test_the_light_theme_changes_only_what_is_painted():
     assert top[Theme.LIGHT].lightness() < top[Theme.DARK].lightness()
     for name in ("load", "in", "out", "hot"):  # these are made for it
         assert themes.color(Theme.LIGHT, name).name() == themes._PALETTES[Theme.LIGHT][name]
+
+
+# --- Claude's models --------------------------------------------------------------------------
+
+# How colors look with full color vision and with the common kinds of color blindness (Machado and others, 2009).
+SIGHT = {
+    "full": ((1, 0, 0), (0, 1, 0), (0, 0, 1)),
+    "protan": ((0.152286, 1.052583, -0.204868), (0.114503, 0.786281, 0.099216), (-0.003882, -0.048116, 1.051998)),
+    "deutan": ((0.367322, 0.860646, -0.227968), (0.280085, 0.672501, 0.047413), (-0.011820, 0.042940, 0.968881)),
+}
+
+
+def over(theme, name, under):
+    """A color of the theme on another one, as ``#rrggbb``."""
+    top, below = themes.color(theme, name), QColor(under)
+    alpha = top.alphaF()
+    parts = zip(top.getRgb()[:3], below.getRgb()[:3], strict=True)
+    return "#" + "".join(f"{round(a * alpha + b * (1 - alpha)):02x}" for a, b in parts)
+
+
+def apart(a, b, sight):
+    """How different two colors look: 100 times their distance in OKLab."""
+    seen = (
+        _lab(_written(sum(m * c for m, c in zip(row, _linear_parts(x), strict=True)) for row in SIGHT[sight]))
+        for x in (a, b)
+    )
+    return 100 * math.dist(*seen)
+
+
+@pytest.mark.parametrize("theme", Theme)
+def test_colors_of_models(theme):
+    tint = themes.color(theme, "tint").name()
+    models = [themes.color(theme, name).name() for name in MODEL_COLORS]
+    glass = QColor(themes.color(theme, "tint", 0.62))  # over the background of the pictures in the docs
+    under = QColor("#2f7480")
+    parts = zip(glass.getRgb()[:3], under.getRgb()[:3], strict=True)
+    pane = "#" + "".join(f"{round(a * 0.62 + b * 0.38):02x}" for a, b in parts)
+    for color, behind in itertools.product(models, (tint, pane)):
+        low, high = sorted((luminance(color), luminance(behind)))
+        assert (high + 0.05) / (low + 0.05) >= 3, (color, behind)
+    others = over(theme, OTHER_MODELS, tint)
+    limits = [themes.color(theme, name).name() for name in ("warn", "hot")]
+    for sight in SIGHT:
+        least = 15 if sight == "full" else 8
+        for a, b in itertools.combinations(models, 2):
+            assert apart(a, b, sight) >= least, (sight, a, b)
+        for a in models:
+            assert apart(a, others, sight) >= min(least, 14), (sight, a)
+        for a, b in itertools.product(models, limits):
+            assert apart(a, b, sight) >= least, (sight, a, b)

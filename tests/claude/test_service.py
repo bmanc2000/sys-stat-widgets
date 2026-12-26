@@ -12,11 +12,11 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from sys_stat_widgets.claude import ingest, limits_api, paths, store
-from sys_stat_widgets.claude.models import LimitSnapshot
+from sys_stat_widgets.claude.models import LimitSnapshot, MessageUsage
 from sys_stat_widgets.claude.setup import Line
 from sys_stat_widgets.claude.view import REFRESH_FAILED_TEXT
 from sys_stat_widgets.claude_service import ASK, LOOK, ClaudeService
-from sys_stat_widgets.config import ClaudeMeasure, Config
+from sys_stat_widgets.config import ClaudeMeasure, ClaudeSplit, Config
 
 NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
 CORE = ("five_hour", "seven_day")
@@ -346,10 +346,11 @@ def test_chart_settings_show_at_once(make, run):
     service = make(NO_BACKUP)
     run(service)
     count = len(service.views)
-    config = replace(NO_BACKUP, claude_measure=ClaudeMeasure.TOKENS, claude_days=90)
+    config = replace(NO_BACKUP, claude_measure=ClaudeMeasure.TOKENS, claude_split=ClaudeSplit.MODEL, claude_days=90)
     service.set_config(config)
     assert not service._jobs
-    assert [(v.measure, v.chart_days) for v in service.views[count:]] == [(ClaudeMeasure.TOKENS, 90)]
+    shown = [(v.measure, v.split, v.chart_days) for v in service.views[count:]]
+    assert shown == [(ClaudeMeasure.TOKENS, ClaudeSplit.MODEL, 90)]
     service.set_config(replace(config, outlook_events=False))
     assert len(service.views) == count + 1
 
@@ -436,3 +437,24 @@ def test_a_damaged_database_of_claude_usage_is_only_reported(make, run, usage_db
     assert usage_db.read_bytes() == before
     assert [p.name for p in usage_db.parent.glob("*.db")] == ["usage.db"]
     assert not paths.own_db_path().exists()
+
+
+def test_models_keep_their_colors_while_the_app_runs(make, run):
+    def use(n, model, tokens):
+        message = MessageUsage(f"m{n}", f"r{n}", NOW - timedelta(hours=1), model, "p", tokens, 0, 0, 0)
+        with closing(store.connect(paths.db_path())) as conn:
+            store.upsert_messages(conn, [message])
+
+    for n, model in enumerate(("opus-5-6", "opus-5-5", "sonnet-5-6", "sonnet-5-5")):
+        use(n, f"claude-{model}", 1_000_000 - n)
+    service = make(Config(claude_backup_source=False, claude_split=ClaudeSplit.MODEL), read_logs=lambda *_: None)
+    run(service)
+    before = service.views[-1].model_colors
+    use(9, "claude-fable-5-2", 10_000_000)  # first by name, so by name alone the others would move
+    run(service, 1)
+    after = service.views[-1].model_colors
+    assert next(iter(after)) == "Fable 5.2"
+    assert {name: after[name] for name in after if name in before} == {
+        name: before[name] for name in before if name in after
+    }
+    assert after["Fable 5.2"] == before["Sonnet 5.5"]

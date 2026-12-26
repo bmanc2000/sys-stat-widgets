@@ -38,6 +38,12 @@ _PALETTES = {
         "outlook": "#5db2ff",
         "on_outlook": "#04182b",
         "late": "#ffb36b",
+        # Of Claude's largest models. Chosen by calculation, not by eye: at least 3:1 against the glass, and apart from
+        # each other, from gray and from the amber and red of limits, also with color blindness. A test checks that.
+        "model1": "#7c7af8",
+        "model2": "#1fb58f",
+        "model3": "#eb90ff",
+        "model4": "#6ff6fd",
     },
     Theme.LIGHT: {
         "tint": "#f4f8f9",
@@ -57,6 +63,10 @@ _PALETTES = {
         "outlook": "#0b62b8",
         "on_outlook": "#ffffff",
         "late": "#9a4300",
+        "model1": "#3e52fc",
+        "model2": "#0f3e02",
+        "model3": "#af25a9",
+        "model4": "#520360",
     },
 }
 

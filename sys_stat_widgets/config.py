@@ -88,6 +88,13 @@ class ClaudeMeasure(StrEnum):
     TOKENS = "tokens"
 
 
+class ClaudeSplit(StrEnum):
+    """What the colors in the bars of that chart stand for."""
+
+    TYPE = "type"  # of token
+    MODEL = "model"
+
+
 class GadgetId(StrEnum):
     CLOCK = "clock"
     CALENDAR = "calendar"
@@ -199,6 +206,7 @@ class Config:
     color_gadgets: tuple[GadgetId, ...] = COLOR_GADGETS
     network_colors: NetworkColors = NetworkColors.DIRECTION
     claude_measure: ClaudeMeasure = ClaudeMeasure.COST
+    claude_split: ClaudeSplit = ClaudeSplit.TYPE
     claude_days: int = 30
     claude_warn: float = 60.0  # percent
     claude_critical: float = 85.0
@@ -222,6 +230,7 @@ _HELP = {
     "color_gadgets": "Which gadgets have these colors, of cpu, memory, gpu, drives and network",
     "network_colors": "direction (downloads have the low color, uploads the high one) or speed",
     "claude_measure": "What the chart of Claude's days shows: cost or tokens",
+    "claude_split": "What the colors in its bars stand for: type (of token) or model",
     "claude_days": "Days in that chart: 7, 30 or 90",
     "claude_warn": "Claude's limits turn amber at this percentage (0 to 100, at most claude_critical)",
     "claude_critical": "Claude's limits turn red at this percentage (0 to 100)",

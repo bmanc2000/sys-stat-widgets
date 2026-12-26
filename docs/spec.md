@@ -46,8 +46,8 @@ Each is in one group, or off. The order within a group can be changed in setting
 | GPU | Usage and video memory (including main memory, for a GPU that shares it) | Graphs of usage and video memory, and GB used |
 | Drives | Space used per drive, and read/write speed | Free, used, read and write per drive |
 | Network | Download and upload speed, last-minute graph with a D beside its download half and a U beside its upload half | Graph of both directions, current and peak speeds |
-| Claude limits | Each plan limit of Claude Code: how much is used, and when it resets | Source and age of the number, and what is wrong if it can't be renewed |
-| Claude usage | Tokens and estimated cost of today; in Wide also of 7 and 30 days | Tokens and cost by type and by model family |
+| Claude limits | Each plan limit of Claude Code: how much is used, and when it resets | Source and age of the number, and what is wrong if it can't be renewed; tokens and cost by model since its window began |
+| Claude usage | Tokens and estimated cost of today; in Wide also of 7 and 30 days | Tokens and cost by type and by model |
 | Claude days | A bar for each day, by cost or tokens: 7, 30 or 90 days; always 14 in Sliver | The same for the day under the pointer |
 
 **Calendar:** the pop-up shows the month before, the current and the next one. Arrows move by month or year, the scroll wheel by
@@ -129,7 +129,19 @@ claude-usage, whose history they share if it is on this PC.
 - *Tokens* come from Claude Code's logs, read every minute. *Cost* is an estimate at the list prices of Anthropic's API, not what
   the plan charges. A new model of a known family counts as the newest known one of it, and the pop-up says so; a model of an
   unknown family has no cost.
-- In Wide, switches in the chart choose cost or tokens and the days. The toolbar has a button that reads everything now.
+- *By model:* pop-ups list every model by its name, such as Opus 5.6, also if there is only one: tokens and cost, each with its
+  share, the most expensive first. Ids of the same model count as one, also with a dot in the version (`claude-opus-4.5`); an id of an unknown form is shown as it is, shortened if
+  it is long. A model without a known price has a dash for its cost. With more than eight, the last row is "Other".
+- A *limit's* pop-up lists the models since its current window began, 5 hours or 7 days before its reset; a weekly limit of a
+  single model lists only that family. It says that this is only Claude Code on this PC, while the limit counts all use. There is
+  no list if that time is not known or the window has ended. It has the usage pop-ups' notes on tokens that are priced like a
+  similar model, have no known price, or are older ones without a type. Tokens known only from `stats-cache.json` for the day
+  on which the window began are left out, as their time of day is not known.
+- *Colors of the daily bars:* by type of token, the usual setting, or by model, in all designs, for cost and tokens. The four largest
+  models of the last 90 days, by cost, have a color each and the rest is "Other", whatever days are shown. Older tokens without
+  a type count with their model. While the app runs, a model that stays among the four keeps its color, and a new one takes the
+  color that became free; after a start they are given by name. Wide has a legend; elsewhere the pop-ups show the colors beside the names.
+- In Wide, switches in the chart choose cost or tokens, the colors and the days. The toolbar has a button that reads everything now.
 - Several groups share one set of these settings.
 
 **Colors:** blue is always read or download, orange is always write or upload. A load above 90% turns red. That is *Plain*, the

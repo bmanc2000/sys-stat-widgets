@@ -4,11 +4,10 @@ Source: https://platform.claude.com/docs/en/about-claude/pricing, checked 2026-1
 Not included: web search fees, batch discounts and regional surcharges.
 """
 
-import re
 from dataclasses import dataclass
 from functools import lru_cache
 
-from sys_stat_widgets.claude.models import FAMILIES, Split, model_family
+from sys_stat_widgets.claude.models import FAMILIES, Split, bare_id, model_family
 
 # Claude Haiku 5.5 costs more for prompts (input + cache reads + cache writes) longer than this.
 LONG_PROMPT_TOKENS = 100_000
@@ -98,9 +97,6 @@ _MODELS = {
 _NEWEST = {
     family: next(model for name, model in _MODELS.items() if model_family(name) == family) for family in FAMILIES[:-1]
 }
-# Dates and "[1m]", and what cloud platforms add: "us.anthropic.claude-haiku-4-5-20251001-v1:0", "claude-…@20251001".
-_PREFIX = re.compile(r"^.*(?=claude-)")
-_SUFFIX = re.compile(r"([-@]\d{8})?(-v\d+(:\d+)?)?(\[1m\])?$")
 
 
 @lru_cache(maxsize=256)
@@ -110,7 +106,7 @@ def quote(model: str, *, long_prompt: bool = False, fast: bool = False) -> Quote
     ``long_prompt`` says that the prompt was over ``LONG_PROMPT_TOKENS``. Fast mode on a model without a
     published fast price gets the standard price, as a guess.
     """
-    name = _SUFFIX.sub("", _PREFIX.sub("", model.lower()), count=1)
+    name = bare_id(model)
     known = _MODELS.get(name) or _MODELS.get(name.removesuffix("-0"))  # "claude-opus-4-0" is claude-opus-4
     entry = known or _NEWEST.get(model_family(model))
     if entry is None:

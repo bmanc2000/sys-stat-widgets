@@ -121,6 +121,6 @@ def _days(view: ClaudeView, height: float) -> Drawing:
     days = view.usage_days[-view.chart_days :]
     usage = sum((d.usage for d in days), Usage())
     total = parts.short_cost(usage) if view.measure is ClaudeMeasure.COST else parts.short_tokens(usage.total_tokens)
-    chart, zones = parts.narrow_day_chart(days, view.measure, 0, 18, _WIDTH, height - 20)
+    chart, zones = parts.narrow_day_chart(days, view.measure, 0, 18, _WIDTH, height - 20, view.model_colors)
     head = parts.head_line(_WIDTH, (f"{view.chart_days} days",), total)
     return Drawing(_WIDTH, height, (*head, *chart), zones=zones)

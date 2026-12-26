@@ -101,6 +101,9 @@ Where Claude Code is used. Compare with claude-usage if that is installed.
 - [ ] *Connect* on the Claude page: Claude Code shows sys-stat-widgets' line, and the pop-up of a limit says "status line". *Disconnect* takes it
       out, and nothing else in `settings.json` has changed.
 - [ ] With the status line disconnected, limits come from Anthropic; with *Ask Anthropic when that is old* off, they get dim.
+- [ ] *By model* in Wide colors the bars of every group by model, with a legend, and the pop-ups show the same colors. The colors stay
+      when the days or cost and tokens change, and can be told apart on your own wallpaper, dark and light.
+- [ ] The pop-up of a limit lists the models used on this PC since its window began. Right after a reset the list is short or gone.
 - [ ] The switches in Wide change chart and settings, the toolbar's *read now* renews the numbers, and pointing at a day shows it.
 
 ## Processes

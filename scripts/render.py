@@ -82,25 +82,37 @@ def sample_view(wide: bool = False) -> View:
 def sample_claude(local: datetime) -> ClaudeView:
     now = local.astimezone()
 
-    def limit(key: str, percent: float, color: str, left: timedelta) -> LimitRow:
+    def limit(key: str, percent: float, color: str, left: timedelta, used: Usage) -> LimitRow:
         reset = format_reset(now + left, now, None)
-        return LimitRow(key, *window_label(key), percent, color, reset, "fresh", "statusline", now, now + left)
+        about = percent, color, reset, "fresh", "statusline", now, now + left, used.by_model
+        return LimitRow(key, *window_label(key), *about)
 
     def usage(back: int) -> Usage:
         weekend = (now - timedelta(days=back)).weekday() > 4
         size = (0.25 if weekend else 1) * (1.1 + 0.6 * math.sin(back * 1.3) + 0.3 * math.sin(back * 0.45))
-        opus, sonnet = round(21e6 * size), round(9e6 * size)
         tokens = Split(round(0.2e6 * size), round(0.6e6 * size), round(2.2e6 * size), round(27e6 * size))
         cost = Split(1.0 * size, 9.0 * size, 11.0 * size, 9.5 * size)
-        return Usage(tokens, cost, by_family={"Opus": (opus, 24.0 * size), "Sonnet": (sonnet, 6.5 * size)})
+        # Parts of the whole: Opus 5.6 took over from 5.5 some weeks ago, and Haiku works on some days only.
+        new = min(max((45 - back) / 30, 0), 1)
+        haiku = 0.1 if back % 3 == 0 else 0.04
+        parts = {
+            "Opus 5.6": (0.62 * new, 0.72 * new),
+            "Opus 5.5": (0.62 * (1 - new), 0.72 * (1 - new)),
+            "Sonnet 5.6": (0.38 - haiku, 0.28 - haiku / 5),
+            "Haiku 5.5": (haiku, haiku / 5),
+        }
+        by_model = {
+            name: (round(tokens.total * some), cost.total * dollars) for name, (some, dollars) in parts.items() if some
+        }
+        return Usage(tokens, cost, by_model=by_model)
 
     days = [usage(back) for back in reversed(range(90))]
     today, week, month = (sum(days[-n:], Usage()) for n in (1, 7, 30))
     return ClaudeView(
         plan="Max plan",
         limits=[
-            limit("five_hour", 23, "ok", timedelta(hours=2, minutes=14)),
-            limit("seven_day", 64, "warn", timedelta(days=2, hours=11)),
+            limit("five_hour", 23, "ok", timedelta(hours=2, minutes=14), usage(0)),
+            limit("seven_day", 64, "warn", timedelta(days=2, hours=11), sum(days[-5:], Usage())),
         ],
         today=today,
         week=week,
@@ -238,7 +250,7 @@ def pictures() -> dict[str, Callable[[], QImage]]:
     for gadget in (GadgetId.CALENDAR, GadgetId.CPU, GadgetId.NETWORK):
         found[f"popup-{gadget}"] = partial(popup, gadget, sliver)
     claude = replace(GROUPS[2], align=Align.START)
-    found["popup-claude"] = partial(popup, GadgetId.CLAUDE_LIMITS, claude, "Claude", "five_hour")
+    found["popup-claude"] = partial(popup, GadgetId.CLAUDE_USAGE, claude, "Claude")
     found |= {f"settings-{tab.lower()}": partial(settings, tab) for tab in Tab}
     found["settings-light"] = partial(settings, Tab.GROUPS, Theme.LIGHT)
     return found

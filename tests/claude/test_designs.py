@@ -9,7 +9,7 @@ import pytest
 
 from sys_stat_widgets.claude.models import Split, Usage
 from sys_stat_widgets.claude.view import empty_view
-from sys_stat_widgets.config import CLAUDE_DAYS, CLAUDE_GADGETS, ClaudeMeasure, Design
+from sys_stat_widgets.config import CLAUDE_DAYS, CLAUDE_GADGETS, ClaudeMeasure, ClaudeSplit, Design
 from sys_stat_widgets.ui.designs import claude, get_design
 from sys_stat_widgets.ui.designs.base import Arc, Box, Circle, Text
 from sys_stat_widgets.view import UNKNOWN
@@ -27,7 +27,7 @@ WAITING = replace(limit(state="reset"), used_pct=None, reset_text="Has reset, wa
 
 
 def draw(design, gadget, v=ONE, vertical=True, **chosen):
-    """``chosen`` are the measure and chart_days."""
+    """``chosen`` are the measure, split and chart_days."""
     everything = replace(make_view(), claude=replace(v, **chosen))
     return get_design(design).draw(gadget, vertical, everything)
 
@@ -184,7 +184,8 @@ def test_every_text_about_usage_fits(real_fonts, design, vertical):
             check_texts(draw(design, USAGE, v, vertical))
             for days in CLAUDE_DAYS:
                 for measure in ClaudeMeasure:
-                    check_texts(draw(design, DAYS, v, vertical, measure=measure, chart_days=days))
+                    for split in ClaudeSplit:
+                        check_texts(draw(design, DAYS, v, vertical, measure=measure, split=split, chart_days=days))
 
 
 @BOTH_WAYS
@@ -412,11 +413,85 @@ def test_wide_switches():
     assert [claude.switched(z.key) for z in switches] == [
         {"claude_measure": ClaudeMeasure.COST},
         {"claude_measure": ClaudeMeasure.TOKENS},
+        {"claude_split": ClaudeSplit.TYPE},
+        {"claude_split": ClaudeSplit.MODEL},
         {"claude_days": 7},
         {"claude_days": 30},
         {"claude_days": 90},
     ]
     chosen = [b.x for b in boxes(drawing, "track") if b.height == 18]
-    assert [z.key for z in switches if z.x in chosen] == ["measure:tokens", "days:90"]
+    assert [z.key for z in switches if z.x in chosen] == ["measure:tokens", "split:type", "days:90"]
     for z in switches:
         assert sum(other.contains(z.x + 1, z.y + 1) for other in drawing.zones) == 1
+
+
+# --- bars by model ----------------------------------------------------------------------------
+
+MODELS = {"Opus 5.6": (30, 50.0), "Sonnet 5.6": (40, 30.0), "Haiku 5.5": (20, 10.0), "Fable 5.2": (5, 9.0)}
+MODEL_BARS = ("model1", "model2", "model3", "model4", "dim")
+
+
+def by_model(models, untyped=0):
+    tokens, cost = (sum(m[i] for m in models.values()) for i in (0, 1))
+    return Usage(Split(cache_read=tokens - untyped), Split(cache_read=cost), untyped, by_model=models)
+
+
+def bars(drawing):
+    """The parts of the last bar, from the bottom: color and height."""
+    parts = [s for s in boxes(drawing, *MODEL_BARS, "load", "out", "in") if s.height != 7]
+    last = max(s.x for s in parts)
+    return [(s.color, s.height) for s in sorted(parts, key=lambda s: -s.y) if s.x == last]
+
+
+@BOTH_WAYS
+@pytest.mark.parametrize("design", Design)
+def test_bars_by_model(design, vertical):
+    v = view(days=[by_model(MODELS | {"gpt-x": (55, 0.0), "Opus 5": (50, 1.0)})])
+    cost = bars(draw(design, DAYS, v, vertical, split=ClaudeSplit.MODEL))
+    # By size from the bottom; the colors go by name: Fable, Haiku, Opus, Sonnet.
+    assert [color for color, _ in cost] == ["model3", "model4", "model2", "model1", "dim"]
+    heights = [height for _, height in cost]
+    assert heights == sorted(heights, reverse=True)
+    tokens = draw(design, DAYS, v, vertical, split=ClaudeSplit.MODEL, measure=ClaudeMeasure.TOKENS)
+    assert [color for color, _ in bars(tokens)] == ["model3", "model4", "model2", "model1", "dim"]
+    assert max(bars(tokens), key=lambda b: b[1])[0] == "dim"  # the models without a price are there
+    assert {color for color, _ in bars(draw(design, DAYS, v, vertical))} <= {"load", "out", "in"}
+
+
+def test_older_tokens_count_with_their_model():
+    v = view(days=[by_model({"Opus 5.6": (100, 0.0)}, untyped=100), by_model({"Opus 5.6": (50, 1.0)})])
+    drawing = draw(PANELS, DAYS, v, split=ClaudeSplit.MODEL, measure=ClaudeMeasure.TOKENS)
+    old, new = boxes(drawing, *MODEL_BARS)
+    assert old.color == new.color == "model1"
+    assert old.height > 1.9 * new.height
+
+
+@BOTH_WAYS
+def test_wide_legend(real_fonts, vertical):
+    def legend(models, **chosen):
+        drawing = draw(WIDE, DAYS, view(days=[by_model(models)]), vertical, split=ClaudeSplit.MODEL, **chosen)
+        check_texts(drawing)
+        swatches = [s for s in boxes(drawing, *MODEL_BARS) if s.height == 7]
+        names = [s.text for s in drawing.shapes if isinstance(s, Text) and s.y == 50]
+        assert min(b.y for b in boxes(drawing, *MODEL_BARS) if b.height != 7) >= max(s.y for s in swatches) + 7
+        return drawing, list(zip(names, (s.color for s in swatches), strict=True))
+
+    four = [("Opus 5.6", "model3"), ("Sonnet 5.6", "model4"), ("Haiku 5.5", "model2"), ("Fable 5.2", "model1")]
+    drawing, shown = legend(MODELS)
+    assert shown == four
+    plain = draw(WIDE, DAYS, vertical=vertical)
+    assert (drawing.width, drawing.height) == (plain.width, plain.height)
+    assert not any(isinstance(s, Text) and s.y == 50 for s in plain.shapes)
+    more = MODELS | {"gpt-x": (1, 0.0)}
+    for days in CLAUDE_DAYS:
+        for measure in ClaudeMeasure:
+            assert legend(more, chart_days=days, measure=measure)[1] == [*four, ("Other", "dim")]
+    long = {f"unknown-model-with-a-long-name-{i}": (1, 1.0) for i in range(4)}
+    assert all("…" in name for name, _ in legend(long)[1])
+    mixed = legend({"Opus 5.6": (1, 2.0), "a-model-with-quite-a-long-name-v2": (1, 1.0)})[1]
+    assert mixed[0][0] == "Opus 5.6"
+
+
+def test_nothing_used_has_no_legend():
+    drawing = draw(WIDE, DAYS, empty_view(NOW), split=ClaudeSplit.MODEL)
+    assert not boxes(drawing, *MODEL_BARS)

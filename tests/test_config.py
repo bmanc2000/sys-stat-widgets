@@ -13,6 +13,7 @@ from sys_stat_widgets.config import (
     USUAL_GADGETS,
     Align,
     ClaudeMeasure,
+    ClaudeSplit,
     Config,
     ConfigFile,
     Design,
@@ -595,7 +596,10 @@ def test_claude_settings():
     config = _load('claude_measure = "tokens"\nclaude_days = 90\nclaude_warn = 72.5\nclaude_critical = 200')
     assert (config.claude_measure, config.claude_days) == (ClaudeMeasure.TOKENS, 90)
     assert (config.claude_warn, config.claude_critical) == (72.5, 100)
+    assert _load('claude_split = "model"').claude_split is ClaudeSplit.MODEL
+    assert Config().claude_split is ClaudeSplit.TYPE
     assert _load('claude_measure = "euro"\nclaude_days = 8\nclaude_warn = true\nclaude_backup_source = 0') == Config()
+    assert _load('claude_split = "color"') == Config()
 
 
 def test_limits_that_cross_get_their_usual_values(caplog):
