@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import pytest
 from PySide6.QtCore import QModelIndex, QPoint, QPointF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from sys_stat_widgets.calendars import GoogleStatus, Link, LinkState, LinkStatus, MailApp, Outlooks
 from sys_stat_widgets.config import (
@@ -24,6 +24,8 @@ from sys_stat_widgets.config import (
 from sys_stat_widgets.google import Calendar
 from sys_stat_widgets.placement import Display, Rect
 from sys_stat_widgets.ui.settings import Facts, SettingsWindow, Tab
+from sys_stat_widgets.updates import UpdateState, UpdateStatus
+from sys_stat_widgets.version import __version__
 
 STRONG = Qt.FocusPolicy.StrongFocus
 SCREEN = Rect(0, 0, 2560, 1440)
@@ -402,6 +404,45 @@ def test_link_card(window):
     card.field.undo()
     assert card.field.text() == ""  # nor can it be brought back
     assert asked == ["https://example.com/secret"] * 2 + ["canceled", "removed"]
+    assert window.saved == []
+
+
+def test_updates(window):
+    part, asked = window.updates, []
+    part.check_wanted.connect(lambda: asked.append("check"))
+    part.update_wanted.connect(lambda: asked.append("update"))
+    button = part.button
+
+    def show(state, **more):
+        window.set_facts(replace(FACTS, update=UpdateStatus(state, **more)))
+        return button.text(), button.isEnabled()
+
+    window.show_tab(Tab.GENERAL)
+    assert any(__version__ in label.text() for label in part.findChildren(QLabel))
+    assert show(UpdateState.IDLE) == ("Check for updates", True)
+    assert part.problem.isHidden()
+    button.setFocus()
+    button.click()
+    assert show(UpdateState.CHECKING) == ("Check for updates", False)
+    assert window.focusWidget() is not button
+    assert show(UpdateState.UP_TO_DATE) == ("Check for updates", True)
+    assert part.text.text() == "sys-stat-widgets is up to date."
+    assert window.focusWidget() is button  # for the keyboard, to go on where it was
+    assert show(UpdateState.AVAILABLE, version="9.8.7") == ("Update to 9.8.7", True)
+    assert part.text.text().startswith("Version 9.8.7 is available.")
+    assert button.accessibleDescription() == part.text.text()
+    button.click()
+    assert show(UpdateState.UPDATING, version="9.8.7") == ("Check for updates", False)
+    assert part.text.text().startswith("Updating. sys-stat-widgets closes and starts again.")
+    window.start_at_login.setFocus()
+    assert show(UpdateState.FAILED, problem="Oh") == ("Check for updates", True)
+    assert window.focusWidget() is window.start_at_login  # the user went on
+    assert (part.text.isHidden(), part.problem.text(), button.accessibleDescription()) == (True, "Oh", "Oh")
+    button.click()
+    show(UpdateState.AVAILABLE, version="9.8.7", installed=False)
+    assert button.isHidden()
+    assert "source folder" in part.text.text()
+    assert asked == ["check", "update", "check"]
     assert window.saved == []
 
 

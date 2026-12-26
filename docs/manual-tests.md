@@ -81,9 +81,14 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 - [ ] Pointing at the calendar shows three months in every design, on every edge, without covering the strip.
 - [ ] In Dials and Panels the month in the strip works too and turns with the pop-up; its arrows show only while the pointer is
       on it.
-- [ ] *Open dates in*, each choice: a clicked day opens there, at that day. Outlook, closed before, starts and comes to the front.
+- [ ] *Open dates in*, each choice: a double-clicked day (without calendars connected, a clicked one) opens there, at that day.
+      Outlook, closed before, starts and comes to the front.
 - [ ] Pointing at a day lists its events. Checked against Outlook: a recurring one, one that lasts all day, one past midnight, a
       private one (shows "Private"), a canceled one (is not there).
+- [ ] A click on a day near the top keeps it, with an outline: its events stay while the pointer crosses other days, and can be
+      clicked. A second click lets go. Today can be told apart when kept, dark and light.
+- [ ] A double-click on a day opens it once and keeps it; *Open* beside the date opens the day that is listed. Without calendars
+      connected one click opens the day.
 - [ ] With a link to a published calendar (HTML, then ICS): the card shows its name, and the days match Outlook: a recurring event, one
       date of it moved and one deleted, one that lasts all day, one from another time zone, a private one.
 - [ ] After *Unpublish* in Outlook the pop-up says "Link no longer works" within 15 minutes, and settings say why.
@@ -182,7 +187,12 @@ With Office 365, before relying on it:
 
 - [ ] `install.ps1` on a PC without uv and Python installs and starts sys-stat-widgets; the Start menu entry has its icon.
 - [ ] Run again while sys-stat-widgets runs, it updates it and starts it again, with the same settings.
-- [ ] The same, and `-Uninstall`, while Claude Code works and shows sys-stat-widgets' status line, which is there again after the update.
+- [ ] With an older release installed that has *Check for updates*: it finds the new version, *Update to ...* opens a window with the
+      progress, sys-stat-widgets closes and the new one starts with the same settings, and the window closes by itself.
+- [ ] The same without a network: *Check for updates* says that GitHub can't be reached. Cut off after the check, *Update to ...* says so too.
+      Cut off while the window works, the window stays with its messages until Enter. sys-stat-widgets still runs, and then says that the update did not finish.
+- [ ] *Check for updates* on the newest version says that it is up to date.
+- [ ] An update, and `-Uninstall`, while Claude Code works and shows sys-stat-widgets' status line, which is there again after the update.
 - [ ] On a PC with winfo 1.0 running, starting at login, connected to a calendar and serving Claude Code's status line: the install
       line replaces it, and all of that goes on. winfo is gone from the Start menu and from `uv tool list`.
 - [ ] *Start at login* in the tray menu works after signing out and in; turned off, sys-stat-widgets no longer starts.

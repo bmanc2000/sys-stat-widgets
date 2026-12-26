@@ -9,7 +9,7 @@ from PySide6.QtCore import QPointF, Qt, Signal
 from sys_stat_widgets.claude.details import Details as ClaudeDetails
 from sys_stat_widgets.month import Month
 from sys_stat_widgets.ui.claude_tables import draw_claude_details
-from sys_stat_widgets.ui.designs.base import Drawing, OpenIn, Pin, Rows, Span, Spot, paint
+from sys_stat_widgets.ui.designs.base import Drawing, OpenDay, OpenIn, Pin, Rows, Span, Spot, paint
 from sys_stat_widgets.ui.glass import GlassWindow
 from sys_stat_widgets.ui.months import draw_months
 from sys_stat_widgets.ui.painting import painting
@@ -47,7 +47,9 @@ class Flyout(GlassWindow):
         self.month: Month | None = None  # set while a month is shown
         self._graphs: Callable[[Spot | None], Drawing] | None = None  # set while graphs are shown
         self._today = date.min
-        self._day: date | None = None  # last under the pointer; None: today
+        self._day: date | None = None  # last under the pointer, or kept; None: today
+        self._kept: date | None = None  # clicked, so that its events stay listed wherever the pointer goes
+        self._clicked: date | None = None  # by the last click, if that kept a day or let go of it
         self._columns: tuple[Column, ...] = ()
         self._rows = 0  # events of each calendar asked for; 0: the usual few
         self._under_pointer: Spot | None = None
@@ -67,13 +69,19 @@ class Flyout(GlassWindow):
         self._draw_again()
 
     def show_months(self, month: Month, today: date, columns: tuple[Column, ...] = ()) -> None:
-        """``month`` in the middle. The day under the pointer stays chosen until the flyout closes."""
+        """``month`` in the middle. The day under the pointer, or the one that is kept, stays chosen until the flyout
+        closes.
+        """
         self.month, self._today, self._columns, self._graphs = month, today, columns, None
         self._draw_again()
+        # Where only one month fits, that is less than the months around it.
+        if self._kept is not None and not (columns and any(s.action == self._kept for s in self.drawing.spots)):
+            self._kept = None
+            self._draw_again()
 
     def clear(self) -> None:
         """Forget what was shown: nothing is worked out for a flyout that is closed."""
-        self.month = self._graphs = self._day = None
+        self.month = self._graphs = self._day = self._kept = self._clicked = None
         self._rows = 0
         self._columns = ()
         self.drawing = Drawing(1, 1, ())  # which could hold events
@@ -88,8 +96,11 @@ class Flyout(GlassWindow):
         if self.month is not None:
             day, under = self._chosen_day(), self._under_pointer
             least = self.drawing.height if self._rows else 0  # once taller, it does not shrink under the pointer
-            draw = draw_months(self.month, self._today, day, self._columns, self.room, under, self._rows, least)
-            self._set_drawing(draw)
+            self._set_drawing(
+                draw_months(
+                    self.month, self._today, day, self._columns, self.room, under, self._rows, least, self._kept
+                )
+            )
         elif self._graphs is not None:
             self._set_drawing(self._graphs(self._under_pointer))
 
@@ -116,7 +127,7 @@ class Flyout(GlassWindow):
             spot = next((s for s in self.drawing.spots if s.contains(x, y)), None)
         if spot != self._under_pointer:
             self._under_pointer = spot
-            if spot is not None and isinstance(spot.action, date):
+            if spot is not None and isinstance(spot.action, date) and self._kept is None:
                 self._day = spot.action
             self.setCursor(Qt.CursorShape.PointingHandCursor if spot else Qt.CursorShape.ArrowCursor)
             self._draw_again()
@@ -155,20 +166,35 @@ class Flyout(GlassWindow):
         if e.button() != Qt.MouseButton.LeftButton or self._under_pointer is None:
             return
         action = self._under_pointer.action
+        before, self._clicked = self._clicked, None
         if isinstance(action, Span):
             self.minutes_chosen.emit(action.minutes)
         elif isinstance(action, Pin):
             if not self._second_click:  # after the first click there may be another program
                 self.pin_toggled.emit(action.name)
-        elif isinstance(action, date | OpenIn):
-            if not self._second_click:  # a double-click opens one page; on an arrow it turns two months
-                (self.event_clicked if isinstance(action, OpenIn) else self.day_clicked).emit(action)
+        elif isinstance(action, date) and self._columns:
+            twice = self._second_click and action == before
+            self._keep(action if twice or action != self._kept else None, action)
+            if twice:
+                self.day_clicked.emit(action)
+        elif isinstance(action, date | OpenDay | OpenIn):
+            if self._second_click:  # a double-click opens one page; on an arrow it turns two months
+                return
+            if isinstance(action, OpenIn):
+                self.event_clicked.emit(action)
+            else:
+                self.day_clicked.emit(action.day if isinstance(action, OpenDay) else action)
         elif isinstance(action, Rows):
             self._rows = max(self._rows, action.count)
             self._draw_again()
             self.resized.emit()
         else:
             self.turn(action)
+
+    def _keep(self, kept: date | None, clicked: date) -> None:
+        """Keep the day that was clicked, or let go of it: then it is listed until the pointer is on another one."""
+        self._kept, self._day, self._clicked = kept, clicked, clicked
+        self._draw_again()
 
     @override
     def wheelEvent(self, e: QWheelEvent) -> None:

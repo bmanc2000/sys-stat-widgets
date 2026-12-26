@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
-from sys_stat_widgets import calendars, groups, outlook, paths
+from sys_stat_widgets import calendars, groups, outlook, paths, updates
 from sys_stat_widgets.calendars import GoogleStatus, Link, LinkState, LinkStatus, Opens, Outlooks
 from sys_stat_widgets.colors import Colors
 from sys_stat_widgets.config import CalendarApp, Config, ConfigFile, retry
@@ -20,10 +20,12 @@ from sys_stat_widgets.history import Trace
 from sys_stat_widgets.model import History, Reading
 from sys_stat_widgets.month import Month
 from sys_stat_widgets.processes import ProcessWatch
+from sys_stat_widgets.updates import UpdateState, UpdateStatus
 from sys_stat_widgets.view import View
 from sys_stat_widgets.win32.localtime import local_now
 
 if TYPE_CHECKING:
+    import subprocess
     from collections.abc import Callable
     from datetime import date, datetime
     from pathlib import Path
@@ -42,6 +44,7 @@ _AFTER_THE_SECOND_MS = 60  # Qt's timers may be up to 5% early; this keeps every
 _RETRY_READING_MS = 5000
 _SAVE_AFTER_MS = 400
 _LOOK_AT_FILE_MS = 1000
+_LOOK_AT_INSTALLER_MS = 500
 
 
 class SamplerService(QObject):
@@ -827,6 +830,102 @@ class CalendarLink(QObject):
 
     def close(self) -> None:
         self.cancel()
+
+
+class Updates(QObject):
+    """Looks for a new version and starts its installer, each only when the user asks. One thing at a time.
+
+    The installer closes this app and starts the new one. If it ends while the app still runs, it did not get that far.
+    """
+
+    changed = Signal()
+    _done = Signal(object, str)  # from another thread: what came of it, or the problem
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._installed = updates.is_installed()
+        self._state, self._problem = UpdateState.IDLE, ""
+        self._release: updates.Release | None = None
+        self._installer: subprocess.Popen | None = None
+        self._closed = False
+        self._done.connect(self._answered, Qt.ConnectionType.QueuedConnection)
+        self._timer = QTimer(self)
+        self._timer.setInterval(_LOOK_AT_INSTALLER_MS)
+        self._timer.timeout.connect(self._look_at_installer)
+        updates.remove_old()
+
+    def status(self) -> UpdateStatus:
+        version = self._release.version if self._release else ""
+        return UpdateStatus(self._state, version, self._problem, self._installed)
+
+    def check(self) -> None:
+        if self._state not in (UpdateState.CHECKING, UpdateState.UPDATING):
+            self._release = None
+            self._work(UpdateState.CHECKING, updates.latest)
+
+    def update(self) -> None:
+        release = self._release
+        if self._state is UpdateState.AVAILABLE and self._installed and release is not None:
+            self._work(UpdateState.UPDATING, lambda: updates.download(release))
+
+    def _work(self, state: UpdateState, action: Callable[[], object]) -> None:
+        def run() -> None:
+            result, problem = None, ""
+            try:
+                result = action()
+            except updates.UpdateError as e:
+                problem = str(e)
+            except Exception:
+                log.exception("Looking for an update or fetching it failed")
+                problem = "Something went wrong. Try again."
+            with contextlib.suppress(RuntimeError):  # sys-stat-widgets has ended meanwhile
+                self._done.emit(result, problem)
+
+        self._tell(state)
+        threading.Thread(target=run, name="update", daemon=True).start()
+
+    def _answered(self, result: object, problem: str) -> None:
+        if self._closed:  # above all, no installer is started now
+            return
+        if problem:
+            self._fail(problem)
+        elif self._state is UpdateState.CHECKING:
+            self._release = result if updates.is_newer(result.version) else None
+            log.info("The latest version is %s", result.version)
+            self._tell(UpdateState.AVAILABLE if self._release else UpdateState.UP_TO_DATE)
+        else:
+            self._install(result)
+
+    def _install(self, script: Path) -> None:
+        try:
+            self._installer = updates.start(script)
+        except OSError as e:
+            log.warning("The installer can't be started (%s)", type(e).__name__)
+            self._fail("The installer could not be started. Try again.")
+            return
+        log.info("Started the installer of %s", self._release.version)
+        self._timer.start()
+
+    def _look_at_installer(self) -> None:
+        if self._installer.poll() is not None:
+            self._timer.stop()
+            self._installer = None
+            log.warning("The installer ended and this sys-stat-widgets still runs")
+            self._fail("The update did not finish. Try again.")
+
+    def _fail(self, problem: str) -> None:
+        """The next try begins with a new check."""
+        self._release = None
+        self._tell(UpdateState.FAILED, problem)
+
+    def _tell(self, state: UpdateState, problem: str = "") -> None:
+        self._state, self._problem = state, problem
+        self.changed.emit()
+
+    def close(self) -> None:
+        """An installer that runs goes on: it is what ends this app."""
+        self._closed = True
+        self._timer.stop()
 
 
 class FileWatch(QObject):

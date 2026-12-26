@@ -17,7 +17,7 @@ from sys_stat_widgets.ui.google_card import GoogleCard
 from sys_stat_widgets.ui.groups_page import GADGET_NAMES, GroupsPage
 from sys_stat_widgets.ui.link_card import LinkCard
 from sys_stat_widgets.ui.performance_page import PerformancePage
-from sys_stat_widgets.version import __version__
+from sys_stat_widgets.ui.update_part import UpdatePart
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -119,6 +119,7 @@ class SettingsWindow(FrostedWindow):
         self.google.set_status(facts.google)
         self.link.set_status(facts.link)
         self.claude.set_status(facts.claude)
+        self.updates.set_status(facts.update)
         self.tabs.buttons[Tab.CLAUDE].setVisible(facts.uses_claude)
         if not facts.uses_claude and self.tabs.buttons[Tab.CLAUDE].isChecked():
             self.show_tab(Tab.GROUPS)
@@ -161,7 +162,8 @@ class SettingsWindow(FrostedWindow):
         self.file_button = Button("Edit settings file")
         self.file_button.clicked.connect(self.file_requested)
         parts = (self.start_at_login, heading("Theme"), self.tone, heading("Settings file"), self.file_button)
-        parts += (heading("About"), note(f"sys-stat-widgets {__version__}"))
+        self.updates = UpdatePart()
+        parts += (heading("About"), self.updates)
         page = _page(Tab.GENERAL, *parts)
         for widget in (self.tone, self.file_button):
             page.body.layout().setAlignment(widget, Qt.AlignmentFlag.AlignLeft)

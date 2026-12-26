@@ -196,7 +196,14 @@ class App(QObject):
         from sys_stat_widgets.claude_service import ClaudeService
         from sys_stat_widgets.sensors.sampler import Sampler
         from sys_stat_widgets.sensors.source import WindowsSource
-        from sys_stat_widgets.service import CalendarLink, CalendarService, GoogleAccount, SamplerService, Settings
+        from sys_stat_widgets.service import (
+            CalendarLink,
+            CalendarService,
+            GoogleAccount,
+            SamplerService,
+            Settings,
+            Updates,
+        )
         from sys_stat_widgets.ui.places import Places
         from sys_stat_widgets.ui.tray import Tray
         from sys_stat_widgets.win32 import zorder
@@ -218,6 +225,7 @@ class App(QObject):
         self.google = GoogleAccount(self.calendar, open_url, parent=self)
         self.link = CalendarLink(self.calendar, parent=self)
         self.claude = ClaudeService(parent=self)
+        self.updates = Updates(parent=self)
         self.appbars = AppBars(paths.reserved_space_path())
         self.appbars.recover()
         atexit.register(self.appbars.release)  # in case the app ends without closing its windows
@@ -236,6 +244,7 @@ class App(QObject):
         self.calendar.changed.connect(lambda: [c.events_changed() for c in self.controllers])
         self.google.changed.connect(self._inform_settings_window)
         self.link.changed.connect(self._inform_settings_window)
+        self.updates.changed.connect(self._inform_settings_window)
         self.claude.updated.connect(self.service.set_claude)
         self.claude.status_changed.connect(self._inform_settings_window)
         self.tray.toggle_requested.connect(lambda: self.set_shown(not self._visible_to_user()))
@@ -534,6 +543,8 @@ class App(QObject):
             window.link.added.connect(self.link.add)
             window.link.canceled.connect(self.link.cancel)
             window.link.removed.connect(self.link.remove)
+            window.updates.check_wanted.connect(self.updates.check)
+            window.updates.update_wanted.connect(self.updates.update)
             window.claude.line_wanted.connect(self.claude.connect_line)
             window.claude.line_unwanted.connect(self.claude.disconnect_line)
             window.set_config(self.settings.config)
@@ -581,6 +592,7 @@ class App(QObject):
                 google=self.google.status(),
                 link=self.link.status(),
                 claude=self.claude.status(),
+                update=self.updates.status(),
             )
         )
 
@@ -606,6 +618,7 @@ class App(QObject):
             controller.close()
         self.google.close()
         self.link.close()
+        self.updates.close()
         self.calendar.close()
         self.tray.hide()
         self.appbars.release()

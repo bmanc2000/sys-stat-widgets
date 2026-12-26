@@ -43,6 +43,11 @@ def link_path() -> Path:
     return data_dir() / "calendar-link.dat"
 
 
+def update_dir() -> Path:
+    """The installer of a new version, while it is needed. Not created here."""
+    return data_dir() / "update"
+
+
 def reserved_space_path() -> Path:
     """Exists while the strip reserves screen space, see ``win32/appbar.py``."""
     return data_dir() / "reserved-space.txt"
