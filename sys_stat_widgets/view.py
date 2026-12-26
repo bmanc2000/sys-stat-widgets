@@ -9,7 +9,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from sys_stat_widgets.config import GadgetId
+from sys_stat_widgets.config import GadgetId, NetworkColors
 from sys_stat_widgets.model import CoreKind, Drive, History, Reading, Topology
 
 if TYPE_CHECKING:
@@ -17,8 +17,10 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from sys_stat_widgets.claude.view import ClaudeView
+    from sys_stat_widgets.colors import Colors, Paint, Pair
     from sys_stat_widgets.events import Column
     from sys_stat_widgets.history import Trace
+    from sys_stat_widgets.model import Gpu
     from sys_stat_widgets.processes import Programs
 
 SECONDS = 60
@@ -43,6 +45,7 @@ class View:
     minutes: int = 1  # how far back the graphs go, where a design can show more than one
     calendars: tuple[Column, ...] = ()  # for a design that lists the next events; empty if none is connected
     claude: ClaudeView | None = None  # while a Claude gadget is shown
+    colors: Colors | None = None  # None: plain
 
     @property
     def reading(self) -> Reading:
@@ -71,6 +74,22 @@ class View:
             slots[slot] = value(reading)
             later = reading.time
         return tuple(slots)
+
+    def pair(self, gadget: GadgetId) -> Pair | None:
+        """The colors of a gadget, or ``None`` if it is plain."""
+        return self.colors.pair if self.colors and gadget in self.colors.gadgets else None
+
+    def paint(self, gadget: GadgetId) -> Paint:
+        """Of a graph from nothing to everything."""
+        return self.pair(gadget) or "load"
+
+    @property
+    def directions(self) -> tuple[Paint, Paint]:
+        """For graphs of what comes in and goes out."""
+        pair = self.pair(GadgetId.NETWORK)
+        if pair is None:
+            return "in", "out"
+        return (pair, pair) if self.colors.network is NetworkColors.SPEED else pair
 
     # These take a reading, so that they work for the latest one and for a series.
 
@@ -163,6 +182,13 @@ def bit_rate(value: float) -> str:
     return f"{number(amount).removesuffix('.0')} {unit}"
 
 
+def frequency(hertz: float) -> str:
+    if hertz < 999.5e6:
+        return f"{whole(hertz / 1e6)} MHz"
+    amount = hertz / 1e9
+    return f"{amount:.2f} GHz" if amount < 9.995 else f"{amount:.1f} GHz"
+
+
 def duration(seconds: float) -> str:
     minutes = int(seconds // 60)
     days, hours = minutes // 1440, minutes // 60 % 24
@@ -217,10 +243,12 @@ def details(gadget: GadgetId, view: View) -> Details:
             m = reading.memory
             text = f"{gigabytes(m.used)} GB used, {gigabytes(m.total - m.used)} GB free" if m else UNKNOWN
             rows = ()
-            if m and m.free is not None:
-                rows += (("Free, used as a cache", size(m.total - m.used - m.free)), ("Free and empty", size(m.free)))
-            if m and m.committed is not None and m.commit_limit is not None:
-                rows += (("Committed", f"{size(m.committed)} of {size(m.commit_limit)}"),)
+            if m and gives_memory(reading, "free"):
+                cached = None if m.free is None else m.total - m.used - m.free
+                rows += (("Free, used as a cache", size(cached)), ("Free and empty", size(m.free)))
+            if m and gives_memory(reading, "committed"):
+                known = m.committed is not None and m.commit_limit is not None
+                rows += (("Committed", f"{size(m.committed)} of {size(m.commit_limit)}" if known else UNKNOWN),)
             return Details(f"Memory {percent(memory_load(reading))}", text, (("", "Size"), *rows) if rows else ())
         case GadgetId.DRIVES:
             busy = any(d.busy is not None for d in view.drives)
@@ -249,6 +277,67 @@ def video_memory(reading: Reading) -> tuple[str, str]:
     if not gpu.adapter.memory_total:
         return label, f"{gigabytes(gpu.memory_used)} GB"
     return label, f"{gigabytes(gpu.memory_used)} of {gigabytes(gpu.adapter.memory_total).removesuffix('.0')} GB"
+
+
+def gives_memory(reading: Reading, figure: str) -> bool:
+    """Whether this PC gives a figure of the memory, by its name in ``Memory``, though it can be unknown now."""
+    m = reading.memory
+    return figure in reading.memory_gives or (m is not None and getattr(m, figure) is not None)
+
+
+def memory_words(reading: Reading) -> dict[str, str]:
+    """Figures of the memory, by name: only those this PC gives, with a dash for what is not known now. All of them are
+    dashes while nothing was ever known.
+    """
+    m = reading.memory
+    named = (
+        ("Cached", "free", lambda free: size(max(m.total - m.used - free, 0))),
+        ("Committed", "committed", size),
+        ("Paging", "paging", lambda speed: f"{number(speed / _MB)} MB/s"),
+        ("Waiting to be saved", "modified", size),
+        ("Windows kernel", "kernel", size),
+    )
+    if m is None and not reading.memory_gives:
+        return {name: UNKNOWN for name, _, _ in named}
+    values = {figure: None if m is None else getattr(m, figure) for _, figure, _ in named}
+    return {
+        name: UNKNOWN if values[figure] is None else words(values[figure])
+        for name, figure, words in named
+        if gives_memory(reading, figure)
+    }
+
+
+def gpu_words(gpu: Gpu | None) -> dict[str, str]:
+    """What a card says about itself, by name: only what it gives, and a dash for what is not known now."""
+    figures = gpu.figures if gpu else None
+    if figures is None:
+        return {}
+
+    def fan(turns: float) -> str:
+        return f"{whole(turns)} rpm" if turns else "Off"
+
+    named = (
+        ("Temperature", figures.temperature, lambda v: f"{whole(v)} \N{DEGREE SIGN}C"),
+        ("Fan", figures.fan, fan),
+        ("Clock", figures.clock, frequency),
+        ("Memory clock", figures.memory_clock, frequency),
+        ("Power", figures.power, percent),
+    )
+    return {name: UNKNOWN if math.isnan(v) else words(v) for name, v, words in named if v is not None}
+
+
+def most_figures(reading: Reading, count: Callable[[Gpu], int]) -> int:
+    """The most figures that any card of this PC has given: room for those keeps a gadget's size when another card is
+    shown.
+    """
+    return max((count(g) for g in (reading.gpu, *reading.gpus) if g is not None), default=0)
+
+
+def engine_loads(gpu: Gpu | None) -> list[tuple[str, float | None]]:
+    """The four kinds of work to show. Some cards have one engine for both directions of video."""
+    loads = dict(gpu.engines) if gpu is not None and gpu.usage is not None else None
+    video = ("Video",) if loads and "Video" in loads else ("Decode", "Encode")
+    return [(name, None if loads is None else loads.get(name, 0.0)) for name in ("3D", "Copy", *video)]
 
 
 def core_groups(topology: Topology) -> list[list[tuple[int, str]]]:

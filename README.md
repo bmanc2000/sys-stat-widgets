@@ -12,8 +12,12 @@ Four designs: Sliver (64 px wide), Dials (104 px), Panels (136 px) and Wide (300
 |---|---|---|---|
 | ![Sliver](docs/images/strip-sliver.png) | ![Dials](docs/images/strip-dials.png) | ![Panels](docs/images/strip-panels.png) | ![Wide](docs/images/strip-wide.png) |
 
+Graphs and meters can show the load by color, between two colors you choose:
+
+![The four designs with colors by load](docs/images/colors.png)
+
 What it does is in [docs/spec.md](docs/spec.md), how it works in [docs/architecture.md](docs/architecture.md). What is still to be
-confirmed is in [TODO.md](TODO.md): above all, connecting Google Calendar is not finished, as its setup steps are incomplete.
+confirmed is in [TODO.md](TODO.md).
 
 ## Install
 
@@ -74,8 +78,13 @@ With a uv older than 0.9, write `uv tool run uv@latest` in place of `uv` in the 
   outline shows where it will dock. Slide along an edge into the corner to keep that direction. Anywhere else it floats.
 - **Groups:** gadgets can be in up to eight strips, each with its own name, design and place. A new sys-stat-widgets starts with *Performance*,
   *Time* and, where Claude Code is used, *Claude*. Change them in settings, or click *Arrange in groups* there to get these.
-- **Toolbar:** appears beside a strip while the pointer is on it: move, next design (right-click: the one before), layer, read
-  Claude's numbers now, settings.
+- **Toolbar:** appears beside a strip while the pointer is on it: move, next design (right-click: the one before), upright or
+  flat (while it floats), layer, read Claude's numbers now, settings.
+- **Behind windows:** a strip in this layer does nothing until you click it. That brings it to the front, where it works as usual
+  until you go on to another window. *Normal window*, for a floating strip, is like any other window: others can cover it, and a
+  click brings it forward.
+- **Colors:** choose *By load* on the Performance page of the settings, then one of six pairs of colors or two of your own, and
+  which gadgets use them.
 - **Details:** point at a gadget. CPU, GPU and network show graphs of the last 1 or 5 minutes.
 - **Processes:** Wide, and the CPU pop-up of the other designs, list the busiest programs. Click one to pin it, so that it is
   always listed.
@@ -98,6 +107,8 @@ installed; after an update from 0.1.0 turn them on in settings, in a group of yo
   (`settings.json.bak-sys-stat-widgets...`), and never replaces another program's. When it is not connected, or was quiet for 10 minutes, sys-stat-widgets asks Anthropic, with Claude Code's own sign-in.
   Turn that off with *Ask Anthropic when that is old*.
 - **Tokens** are counted from Claude Code's logs on this PC. The cost is an estimate at API prices, not what your plan charges.
+  Point at a gadget to see both for each model, such as Opus 5.6; for a limit, since its window began. The bars of the chart can
+  have a color for each model.
 - **claude-usage:** if it is on this PC first, sys-stat-widgets shares its history and its status line, and both can run. If it comes later,
   sys-stat-widgets goes on with its own history.
 
@@ -116,12 +127,13 @@ sys-stat-widgets runs. The log `sys-stat-widgets.log` is in the same folder.
 | Top, Middle, Bottom (or Left, Middle, Right) | `align` | Where along the edge: `start`, `middle` or `end`; `free` for any other place |
 | Position | `along` | The place along the edge with `free`, from 0 (top or left) to 1 (bottom or right) |
 | (by dragging) | `x`, `y` | Position of a floating strip, from its display's top left corner |
-| Layer | `layer` | `top`: above windows. `behind`: beneath them; the tray menu brings it back. `reserve`: maximized windows stop beside it |
-| Dark, Light | `theme` | Colours of glass and text |
+| Floating: Upright, Flat | `flat` | `true`: a floating strip lies flat. At an edge the edge decides |
+| Layer | `layer` | `top`: above windows. `normal`: like any other window (floating only). `behind`: beneath them, until you click it. `reserve`: maximized windows stop beside it (docked only) |
+| Dark, Light | `theme` | Colors of glass and text |
 | Transparency | `opacity` | How much tint the glass has, 0.05 to 0.9. Text is always solid |
 | Blur | `blur` | Blur what is behind. Needs Windows 11 with transparency effects turned on |
 | Gadgets in this group | `order`, `hidden` | Which belong to it, in what order, and which of them are off. A gadget in no group is off |
-| Second hand | `second_hand` | Off by default. In the window for all groups alike, as are the colours |
+| Second hand | `second_hand` | Off by default. In the window for all groups alike, as are the colors |
 | Graphs show (or 1 min, 5 min in a pop-up) | `graph_minutes` | How far back its graphs go: 1 or 5 |
 | Open dates in | `calendar` | `automatic` (follows the PC's mail app), `google`, `outlook` or `outlook_web` |
 | Show events from Outlook | `outlook_events` | On by default. Applies when dates open in Outlook and classic Outlook is installed |
@@ -131,9 +143,13 @@ sys-stat-widgets runs. The log `sys-stat-widgets.log` is in the same folder.
 | Pinned processes | `pinned_processes` | Programs that are always listed, at most five, such as `["chrome"]` |
 | Graphics card | `gpu` | Which graphics card; empty: the busiest |
 | Network | `network` | Which adapter; empty: all connected physical ones together |
+| Color of graphs and meters: Plain, By load | `color_by_load` | Show how high a value is by a color between two. Off by default |
+| Color pair, Your own | `color_low`, `color_high` | The two colors, such as `"#4fb3ff"` and `"#ff5a4f"` |
+| Use color for | `color_gadgets` | Any of `cpu`, `memory`, `gpu`, `drives` and `network` |
+| Network colors | `network_colors` | `direction`: downloads have the low color, uploads the high one. `speed`: by how fast |
 | Drives | `drives` | Which drives, at most six; empty: the first six |
-| Chart (or the switches in Wide) | `claude_measure`, `claude_days` | `cost` or `tokens`, and `7`, `30` or `90` days |
-| Amber, Red | `claude_warn`, `claude_critical` | From how many percent on a limit has this colour |
+| Chart (or the switches in Wide) | `claude_measure`, `claude_split`, `claude_days` | `cost` or `tokens`; the colors of the bars by `type` of token or by `model`; and `7`, `30` or `90` days |
+| Amber, Red | `claude_warn`, `claude_critical` | From how many percent on a limit has this color |
 | Ask Anthropic when that is old | `claude_backup_source` | On by default, see [Claude](#claude) |
 | Start sys-stat-widgets at login | (a shortcut in the Startup folder) | Off by default. If it is turned off in Task Manager's Startup apps, turn it on there |
 
@@ -176,7 +192,7 @@ Needs [Task](https://taskfile.dev) and uv **0.9 or newer**. With an older uv the
 write the top section of [RELEASE_NOTES.md](RELEASE_NOTES.md), merge that to main, then `task gh:release`. The workflow builds,
 tags, makes the GitHub release with the wheel and `install.ps1`, and moves main to the next dev version.
 
-## Licence
+## License
 
 [MIT](LICENSE).
 

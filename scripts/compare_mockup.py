@@ -5,7 +5,8 @@
 Writes PNG files to build/compare: the mockup on the left, the app in the middle, their difference on the right. Shows
 no window. Chrome draws a copy of mockups/index.html in which only the simulated readings, the time and the settings
 panel are changed, and of layout A in mockups/google-events.html. Blur is off in both, because Windows adds it on screen
-and it can't be drawn here. Wide is compared with mockups/groups.html, with the numbers of that page.
+and it can't be drawn here. Wide is compared with mockups/groups.html, with the numbers of that page. Neither page has
+the letters beside the network's graph and the newer figures of memory and graphics card, so those show as differences.
 """
 
 import argparse
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 from array import array
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -28,7 +30,20 @@ from sys_stat_widgets.config import CLAUDE_GADGETS, Design, Edge, GadgetId, Stri
 from sys_stat_widgets.events import CalendarEvent, Column, Events, Kind, State
 from sys_stat_widgets.history import SECONDS as LONG
 from sys_stat_widgets.history import Trace
-from sys_stat_widgets.model import Core, CoreKind, Drive, Gpu, GpuAdapter, History, Memory, Network, Reading, Topology
+from sys_stat_widgets.model import (
+    Core,
+    CoreKind,
+    Drive,
+    Gpu,
+    GpuAdapter,
+    GpuFigures,
+    History,
+    Memory,
+    MemoryModules,
+    Network,
+    Reading,
+    Topology,
+)
 from sys_stat_widgets.month import Month
 from sys_stat_widgets.placement import Display, Rect
 from sys_stat_widgets.processes import KEPT, Program, Programs
@@ -48,6 +63,20 @@ MARGIN = 40
 NOW = datetime(2026, 12, 24, 15, 7, 36)  # noqa: DTZ001 - local time, as on the clock
 GB, MB = 1024**3, 1024**2
 FLYOUT_NAMES = {GadgetId.CALENDAR: "cal", GadgetId.MEMORY: "mem", GadgetId.DRIVES: "disk", GadgetId.NETWORK: "net"}
+
+
+# What the older mockups do not have: these are from mockups/colors.html.
+_MEMORY = Memory(
+    used=round(26.7 * GB),
+    total=64 * GB,
+    free=round(0.27 * 64 * GB),
+    committed=round(31.2 * GB),
+    commit_limit=round(67.7 * GB),
+    modified=round(1.2 * GB),
+    paging=0.9 * MB,
+    kernel=round(2.2 * GB),
+)
+_FIGURES = GpuFigures(temperature=44, hottest=90, clock=1.15e9, memory_clock=10.5e9, power=0.25, fan=1075)
 
 
 def fixed_readings() -> dict:
@@ -220,8 +249,8 @@ def view_of(raw: dict) -> View:
                 time=float(t),
                 cpu=far["cpu"][t],
                 threads=tuple(threads),
-                memory=Memory(round(his["mem"][i] * 64 * GB), 64 * GB),
-                gpu=Gpu(adapter, far["gpu"][t], round(far["vram"][t] * 12 * GB)),
+                memory=replace(_MEMORY, used=round(his["mem"][i] * 64 * GB)),
+                gpu=Gpu(adapter, far["gpu"][t], round(far["vram"][t] * 12 * GB), figures=_FIGURES),
                 gpus=(Gpu(adapter, far["gpu"][t], round(far["vram"][t] * 12 * GB)),),
                 drives=drives,
                 network=Network(far["dn"][t] * 1e6 / 8, far["up"][t] * 1e6 / 8),
@@ -248,18 +277,19 @@ def mockup_wave(start: float, level: float, count: int) -> list[float]:
 def wide_view(pins: bool = True) -> View:
     cores = tuple(Core(CoreKind.PERFORMANCE if i < 8 else CoreKind.EFFICIENCY, ((0, i),)) for i in range(24))
     card = GpuAdapter(1, "NVIDIA GeForce RTX 4070 Ti", 12 * GB)
-    topology, trace, readings = Topology(cores, (card,)), Trace(), []
+    topology, trace, readings = Topology(cores, (card,), MemoryModules("DDR5", 4800)), Trace(), []
     waves = [mockup_wave(s, a, 60) for s, a in ((1, 0.35), (4, 0.3), (2, 0.4), (5, 0.3))]
     drives = [("C", 661, 0.64, 3.6, 178), ("D", 1843, 0.08, 0, 0), ("F", 311, 0.68, 318, 18)]
     for t, (cpu, gpu, down, up) in enumerate(zip(*waves, strict=True)):
         last = t == 59
-        shown = Gpu(card, 0.21 if last else gpu, round(3.7 * GB), (("3D", 0.21), ("Decode", 0.04)))
+        engines = (("3D", 0.21), ("Decode", 0.04), ("Copy", 0.02))
+        shown = Gpu(card, 0.21 if last else gpu, round(3.7 * GB), engines, round(0.4 * GB), _FIGURES)
         readings.append(
             Reading(
                 time=float(t),
                 cpu=0.26 if last else cpu,
                 threads=tuple(load / 100 for load in _CORE_LOADS),
-                memory=Memory(round(26.7 * GB), 64 * GB, round(0.27 * 64 * GB)),
+                memory=_MEMORY,
                 gpu=shown,
                 gpus=(shown,),
                 drives=tuple(
@@ -288,6 +318,7 @@ def wide_view(pins: bool = True) -> View:
         5,
         tuple(program(*p, i * 2) for i, p in enumerate(_PROCESSES)),
         (program("blender", 0.4, 2253, 9, pinned=True),) if pins else (),
+        tuple(program(*p, i) for i, p in enumerate(sorted(_PROCESSES, key=lambda p: -p[2]))),
     )
     now = datetime(2026, 12, 24, 22, 2)  # noqa: DTZ001
     return View(now, topology, History(tuple(readings)), trace=trace, programs=programs)

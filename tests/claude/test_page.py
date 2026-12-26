@@ -6,7 +6,7 @@ import pytest
 from PySide6.QtWidgets import QApplication, QVBoxLayout
 
 from sys_stat_widgets.claude.setup import ClaudeStatus, Line
-from sys_stat_widgets.config import CLAUDE_GADGETS, ClaudeMeasure, Config, Design, GadgetId, StripConfig
+from sys_stat_widgets.config import CLAUDE_GADGETS, ClaudeMeasure, ClaudeSplit, Config, Design, GadgetId, StripConfig
 from sys_stat_widgets.ui.claude_page import ClaudePage
 from sys_stat_widgets.ui.frosted import FrostedWindow
 from sys_stat_widgets.ui.settings import Facts, SettingsWindow, Tab
@@ -25,6 +25,7 @@ def test_settings_are_shown_without_changing_them(page):
     page.set_config(
         Config(
             claude_measure=ClaudeMeasure.TOKENS,
+            claude_split=ClaudeSplit.MODEL,
             claude_days=7,
             claude_warn=72.5,
             claude_critical=90,
@@ -32,6 +33,7 @@ def test_settings_are_shown_without_changing_them(page):
         )
     )
     assert page.measure.buttons[ClaudeMeasure.TOKENS].isChecked()
+    assert page.split.buttons[ClaudeSplit.MODEL].isChecked()
     assert page.days.buttons[7].isChecked()
     assert (page.warn.value(), page.critical.value()) == (72, 90)
     assert page.limits_title.text() == "Limits turn amber at 72%, red at 90%"
@@ -41,10 +43,12 @@ def test_settings_are_shown_without_changing_them(page):
 
 def test_changes(page):
     page.measure.buttons[ClaudeMeasure.TOKENS].click()
+    page.split.buttons[ClaudeSplit.MODEL].click()
     page.days.buttons[90].click()
     page.backup.click()
     assert page.changes == [
         {"claude_measure": ClaudeMeasure.TOKENS},
+        {"claude_split": ClaudeSplit.MODEL},
         {"claude_days": 90},
         {"claude_backup_source": False},
     ]

@@ -4,7 +4,8 @@ Loads are fractions from 0 to 1, sizes are bytes and speeds are bytes per second
 known right now and is shown as a dash; it is never replaced by an older value.
 """
 
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, fields, replace
 from enum import StrEnum
 
 type ThreadKey = tuple[int, int]  # processor group, number within the group
@@ -32,9 +33,18 @@ class GpuAdapter:
 
 
 @dataclass(frozen=True, slots=True)
+class MemoryModules:
+    """What the memory is made of, as far as the PC's firmware says."""
+
+    kind: str = ""  # such as "DDR5"
+    speed: int | None = None  # that it runs at, in millions of transfers per second
+
+
+@dataclass(frozen=True, slots=True)
 class Topology:
     cores: tuple[Core, ...] = ()  # performance cores first
     gpus: tuple[GpuAdapter, ...] = ()
+    modules: MemoryModules = MemoryModules()
 
     @property
     def threads(self) -> tuple[ThreadKey, ...]:
@@ -53,6 +63,31 @@ class Memory:
     free: int | None = None  # holds nothing at all; the rest of what is not used is a cache
     committed: int | None = None  # promised to programs, in main memory or the page file
     commit_limit: int | None = None
+    modified: int | None = None  # taken out of use, but still to be written to a drive
+    paging: float | None = None  # to and from the drives, bytes per second
+    kernel: int | None = None  # what Windows' own core and the drivers use
+
+
+@dataclass(frozen=True, slots=True)
+class GpuFigures:
+    """What a card says about itself. ``None``: this card, or its driver, does not give that figure. NaN: it does, but
+    its value is not known now, as while the card may be asleep.
+    """
+
+    temperature: float | None = None  # degrees Celsius
+    hottest: float | None = None  # at which it would come to harm
+    clock: float | None = None  # Hz
+    memory_clock: float | None = None
+    power: float | None = None  # part of the most it may use
+    fan: float | None = None  # turns per minute; 0: it stands still
+
+    def after(self, before: GpuFigures | None) -> GpuFigures:
+        """With NaN for what was given ``before`` and is missing now, so that a figure does not come and go."""
+        if before is None:
+            return self
+        names = [f.name for f in fields(self)]
+        gone = [n for n in names if getattr(self, n) is None and getattr(before, n) is not None]
+        return replace(self, **dict.fromkeys(gone, math.nan)) if gone else self
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +96,18 @@ class Gpu:
     usage: float | None
     memory_used: int | None
     engines: tuple[tuple[str, float], ...] = ()  # load of the busiest engine of each kind, such as "3D"
+    shared: float | None = None  # bytes of main memory it uses besides its own; None and NaN as in ``GpuFigures``
+    figures: GpuFigures | None = None  # ``None``: never asked, as nobody looks or it may be asleep
+
+    def unknown(self) -> Gpu:
+        """The same card without any value, but still saying which it gives."""
+        return Gpu(
+            self.adapter,
+            usage=None,
+            memory_used=None,
+            shared=None if self.shared is None else math.nan,
+            figures=None if self.figures is None else GpuFigures().after(self.figures),
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,6 +143,7 @@ class Reading:
     clock: float | None = None  # of the processor, in Hz, averaged over its cores
     processes: int | None = None
     up_time: float | None = None  # seconds since Windows started
+    memory_gives: frozenset[str] = frozenset()  # fields of ``Memory`` this PC has given, also if not in this sample
 
     def core_loads(self, topology: Topology) -> tuple[float | None, ...]:
         """Load of each core: the average of its threads."""

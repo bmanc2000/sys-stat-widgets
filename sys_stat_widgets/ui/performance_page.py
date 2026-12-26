@@ -1,4 +1,4 @@
-"""The page of the settings window about processes, drives, the graphics card and the network."""
+"""The page of the settings window about processes, drives, the graphics card, the network and their colors."""
 
 from dataclasses import replace
 from typing import override
@@ -9,6 +9,7 @@ from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QVBox
 
 from sys_stat_widgets.config import GRAPH_MINUTES, TOP_PROCESSES, Config
 from sys_stat_widgets.processes import toggle_pin
+from sys_stat_widgets.ui.color_settings import ColorSettings
 from sys_stat_widgets.ui.designs.base import shortened
 from sys_stat_widgets.ui.designs.process_list import star
 from sys_stat_widgets.ui.form import fill_names
@@ -23,6 +24,7 @@ _NAME_WIDTH = 190  # of a pinned program; more is cut
 
 class PerformancePage(QWidget):
     changed = Signal(object)  # a Config
+    colors_tried = Signal(object)  # see ``ColorSettings.tried``
 
     def __init__(self) -> None:
         super().__init__()
@@ -62,9 +64,17 @@ class PerformancePage(QWidget):
         right.part("Drives", self.usual_drives, self._drive_grid)
         right.part("Graphics card", self.gpu)
         right.part("Network", self.network)
-        line = QHBoxLayout(self)
-        line.setContentsMargins(0, 0, 0, 0)
+        self.colors = ColorSettings()
+        self.colors.changed.connect(lambda values: self._change(**values))
+        self.colors.tried.connect(self.colors_tried)
+        whole = QVBoxLayout(self)
+        whole.setContentsMargins(0, 0, 0, 0)
+        whole.setSpacing(20)
+        line = QHBoxLayout()
         line.setSpacing(26)
+        whole.addLayout(line)
+        whole.addWidget(self.colors)
+        whole.addStretch()
         for column in (left, right):
             column.addStretch()
             line.addLayout(column, 1)
@@ -122,6 +132,7 @@ class PerformancePage(QWidget):
         self.minutes.set_value(minutes.pop() if len(minutes) == 1 else None)
         self._fill_pins()
         self._fill_drives()
+        self.colors.set_config(config)
         fill_names(self.gpu, "The busiest", self._gpus, config.gpu)
         fill_names(self.network, "All connected", self._adapters, config.network)
 

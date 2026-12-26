@@ -1,4 +1,23 @@
-# 1.0.2-dev0
+# 1.0.2
+
+## Added
+- Colors by load: graphs and meters of CPU, memory, GPU, drives and network can go from one color to another as the value rises.
+  Choose one of six pairs or two colors of your own, and which gadgets use them, on the Performance page of the settings
+- A floating group can lie flat or stand upright, with a button in the toolbar or in settings
+- A new layer for floating groups, *Normal window*: other windows can cover the group, and a click brings it forward
+- More figures in Wide and Panels. Memory: a graph, cached, committed and paging; in Wide also type and speed of the modules, memory
+  waiting to be saved and memory of Windows itself, and the largest programs. Graphics card: temperature, clock, power and fan; in
+  Wide also 3D, copy, decode and encode, memory clock and shared memory
+- Claude: the pop-ups list each model, such as Opus 5.6, with its tokens and estimated cost. The one of a limit does so for the
+  time since that limit's window began, for Claude Code on this PC
+- Claude's daily bars can have a color for each model instead of each type of token, with a switch in Wide or on the Claude page
+  of the settings
+
+## Changed
+- *Behind windows*: a group does nothing until you click it. The click brings it to the front, where it works as usual until you
+  go on to another window
+- The network graphs mark downloads with a D and uploads with a U. In Wide uploads now hang beneath downloads, on the same scale
+- The steps for connecting Google Calendar are shorter. They use Google's Personal mode, for apps that only you use
 
 # 1.0.1
 

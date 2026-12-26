@@ -8,7 +8,7 @@ from PySide6.QtGui import QGuiApplication
 
 from sys_stat_widgets import placement
 from sys_stat_widgets.claude.details import gadget_details
-from sys_stat_widgets.config import CLAUDE_GADGETS, Design, Edge, GadgetId, Layer, StripConfig
+from sys_stat_widgets.config import CLAUDE_GADGETS, Design, Edge, GadgetId, StripConfig
 from sys_stat_widgets.groups import next_design
 from sys_stat_widgets.month import Month
 from sys_stat_widgets.placement import Rect
@@ -56,6 +56,7 @@ class StripController(QObject):
     config_changed = Signal(object)  # a StripConfig the user made with the mouse
     pin_toggled = Signal(str)  # the name of a program
     processes_wanted = Signal(bool)  # whether a list of processes can be seen here
+    gpu_wanted = Signal(bool)  # the same for what a graphics card says about itself, such as its temperature
     settings_requested = Signal()
     switched = Signal(object)  # settings of the whole app that a switch in the strip changes, by name
     refresh_requested = Signal()
@@ -75,7 +76,7 @@ class StripController(QObject):
         self._view: View | None = None
         self._gadget: GadgetId | None = None  # the one the flyout is about
         self._zone = ""  # and the part of it
-        self._processes_wanted = False
+        self._processes_wanted = self._gpu_wanted = False
         self._places = places or Places(displays, appbars, self)
         self.strip = Strip(self._places)
         self._toolbar_stays = False  # under the pointer, though the strip has changed its size
@@ -87,6 +88,7 @@ class StripController(QObject):
 
         self.strip.pointed_at.connect(self._pointed_at)
         self.strip.left.connect(self._left)
+        self.strip.went_back.connect(self.hide_extras)
         self.strip.clicked.connect(self._gadget_clicked)
         self.strip.switch_clicked.connect(lambda key: self.switched.emit(claude.switched(key)))
         self.strip.day_clicked.connect(self._open_day)
@@ -150,8 +152,8 @@ class StripController(QObject):
 
     def _strip_moved(self) -> None:
         """Such as to give way to a neighbour: what is open goes along."""
-        if self.toolbar.isVisible() and not self._toolbar_stays and (display := self.strip.display()):
-            _move(self.toolbar, self._toolbar_rect(display))
+        if self.toolbar.isVisible() and not self._toolbar_stays:
+            self._place_toolbar()
         if self.flyout.isVisible():
             if self.strip.gadget_rect(self._gadget) is None:
                 self.hide_flyout()
@@ -166,12 +168,21 @@ class StripController(QObject):
     def shows_claude(self) -> bool:
         return self._config is not None and any(g in CLAUDE_GADGETS for g in self._config.shown)
 
+    @property
+    def shows_gpu_figures(self) -> bool:
+        config = self._config
+        return config is not None and config.design in (Design.WIDE, Design.PANELS) and GadgetId.GPU in config.shown
+
     def float_place(self) -> tuple[str, int, int]:
         """Where a docked strip goes when it is undocked in the settings: a little away from its edge."""
         display = self.strip.display()
         if display is None:
             return "", 0, 0
-        place = placement.keep_inside(_rect(self.strip), display.work, _UNDOCK_GAP)
+        place = _rect(self.strip)
+        if self.strip.ready:  # it may turn
+            width, height = self.strip.floating_size(display.work)
+            place = replace(place, width=width, height=height)
+        place = placement.keep_inside(place, display.work, _UNDOCK_GAP)
         return display.identity, place.x - display.area.x, place.y - display.area.y
 
     @property
@@ -190,13 +201,15 @@ class StripController(QObject):
         self.strip.set_config(config)
         self.toolbar.set_appearance(config.theme, theme.TOOLBAR_OPACITY, config.blur)
         self.toolbar.set_refresh(self.shows_claude)
-        self.toolbar.set_vertical(self.strip.vertical)
+        self.toolbar.set_turn(config.edge is Edge.FLOAT, config.upright)
+        if not self._toolbar_stays:  # it turns when the pointer has left it
+            self.toolbar.set_vertical(self.strip.vertical)
         self.toolbar.set_design(config.design)
         self.toolbar.set_layer(config.effective_layer)
         self.flyout.set_appearance(config.theme, theme.FLYOUT_OPACITY, config.blur)
         if self._view is not None and (config.design is Design.WIDE or self._view.second_hand != config.second_hand):
             self.show_view(self._view)
-        self._ask_for_processes()
+        self._ask_for_readings()
 
     def _complete(self, view: View) -> View:
         """With what only this strip shows."""
@@ -209,14 +222,22 @@ class StripController(QObject):
         calendars = self._calendar.follow(view.now.date()) if GadgetId.CALENDAR in config.shown else ()
         return replace(view, minutes=config.graph_minutes, calendars=calendars)
 
-    def _ask_for_processes(self) -> None:
-        """Reading them costs more than all other readings, so only while somebody can see them."""
+    def _ask_for_readings(self) -> None:
+        """Some are only made while somebody can see them. Reading processes costs more than all else together."""
         config = self._config
-        in_strip = config is not None and config.design is Design.WIDE and GadgetId.CPU in config.shown
+        in_strip = (
+            config is not None
+            and config.design is Design.WIDE
+            and (GadgetId.CPU in config.shown or GadgetId.MEMORY in config.shown)
+        )
         wanted = (in_strip and self.strip.isVisible()) or self._gadget in (GadgetId.CPU, GadgetId.MEMORY)
         if wanted != self._processes_wanted:
             self._processes_wanted = wanted
             self.processes_wanted.emit(wanted)
+        wanted = self.shows_gpu_figures and self.strip.isVisible()
+        if wanted != self._gpu_wanted:
+            self._gpu_wanted = wanted
+            self.gpu_wanted.emit(wanted)
 
     def show_view(self, view: View) -> None:
         self._view = view = self._complete(view)
@@ -238,7 +259,7 @@ class StripController(QObject):
         else:
             self.hide_extras()
             self.strip.hide()
-        self._ask_for_processes()
+        self._ask_for_readings()
 
     def show_as(self, wanted: bool, covered: bool) -> None:
         """Shown if the user wants it, unless a full-screen app covers its display: then it only keeps its place."""
@@ -253,7 +274,7 @@ class StripController(QObject):
         self.hide_extras()
         for window in (self.strip.guide, self.toolbar, self.flyout, self.strip):
             window.close()
-        self._ask_for_processes()  # not any more
+        self._ask_for_readings()  # not any more
 
     def discard(self) -> None:
         """For a group that is gone. Its windows have no parent, so deleting the controller alone would leave them."""
@@ -294,10 +315,18 @@ class StripController(QObject):
 
     def show_toolbar(self) -> None:
         self._toolbar_stays = False
-        if display := self.strip.display():
-            _move(self.toolbar, self._toolbar_rect(display))
+        if self._place_toolbar():
             self.toolbar.conceal(False)
             self.toolbar.show()
+
+    def _place_toolbar(self) -> bool:
+        """Beside the strip and in its direction. False while no display is connected."""
+        display = self.strip.display()
+        if display is None:
+            return False
+        self.toolbar.set_vertical(self.strip.vertical)
+        _move(self.toolbar, self._toolbar_rect(display))
+        return True
 
     def _toolbar_rect(self, display: Display) -> Rect:
         size = self.toolbar.size()
@@ -317,7 +346,7 @@ class StripController(QObject):
         self._fill_flyout(opened=True)
         self._place_flyout()
         self.flyout.show()
-        self._ask_for_processes()
+        self._ask_for_readings()
 
     def _place_flyout(self) -> None:
         """Beside its gadget. Also after its size changed, so that it never grows over the strip."""
@@ -401,7 +430,7 @@ class StripController(QObject):
         self._gadget, self._zone = None, ""
         self.flyout.hide()
         self.flyout.clear()
-        self._ask_for_processes()
+        self._ask_for_readings()
 
     def hide_extras(self) -> None:
         self._toolbar_timer.stop()
@@ -443,11 +472,11 @@ class StripController(QObject):
                 self._places.more_to_come()
             self._change_from_toolbar(replace(self._config, design=next_design(self._config.design, back)))
         elif button == toolbar.LAYER:
-            layers = list(Layer)
-            if self._config.edge is Edge.FLOAT:  # it has no edge to reserve space at
-                layers.remove(Layer.RESERVE)
+            layers = self._config.layers
             after = layers.index(self._config.effective_layer) + (-1 if back else 1)
             self._change_from_toolbar(replace(self._config, layer=layers[after % len(layers)]))
+        elif button == toolbar.TURN:
+            self._change_from_toolbar(replace(self._config, flat=not self._config.flat))
         elif button == toolbar.REFRESH:
             self.refresh_requested.emit()
         elif button == toolbar.SETTINGS:

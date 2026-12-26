@@ -7,7 +7,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtWidgets import QApplication
 
 from sys_stat_widgets.claude.details import Details, Row, Table, gadget_details
-from sys_stat_widgets.config import CLAUDE_GADGETS, ClaudeMeasure, Design, Edge, GadgetId, StripConfig
+from sys_stat_widgets.config import CLAUDE_GADGETS, ClaudeMeasure, ClaudeSplit, Design, Edge, GadgetId, StripConfig
 from sys_stat_widgets.ui import toolbar
 from sys_stat_widgets.ui.claude_tables import draw_claude_details, wrap
 from sys_stat_widgets.ui.designs.base import Box, Circle, Text
@@ -123,7 +123,8 @@ def test_switches(desk, qtbot, edge):
     assert desk.controller.toolbar.isVisible()
     qtbot.mouseClick(strip, LEFT_BUTTON, pos=point_of(desk, DAYS, "days:7"))
     qtbot.mouseClick(strip, LEFT_BUTTON, pos=point_of(desk, DAYS, "measure:tokens"))
-    wanted = [{"claude_days": 7}, {"claude_measure": ClaudeMeasure.TOKENS}]
+    qtbot.mouseClick(strip, LEFT_BUTTON, pos=point_of(desk, DAYS, "split:model"))
+    wanted = [{"claude_days": 7}, {"claude_measure": ClaudeMeasure.TOKENS}, {"claude_split": ClaudeSplit.MODEL}]
     assert desk.switched == wanted
     qtbot.mouseClick(strip, LEFT_BUTTON, pos=point_of(desk, DAYS, TODAY.isoformat()))
     qtbot.mouseClick(strip, LEFT_BUTTON, pos=point_of(desk, USAGE, "week"))
@@ -198,6 +199,22 @@ def test_a_table_without_rows_and_a_least_width(qapp):
     assert draw_claude_details(Details("Title"), 500).width == 500
     more = draw_claude_details(Details("Title", Table((Row(("a", "b")),)), Table((Row(("c",)),)), "note"))
     assert [s.text for s in more.shapes] == ["Title", "a", "b", "c", "note"]
+
+
+def test_two_tables_with_the_same_columns_line_up(real_fonts):
+    drawing = draw_claude_details(gadget_details(USAGE, "", view(), 14))
+    heads = [s for s in drawing.shapes if isinstance(s, Text) and s.text in ("Tokens", "of tokens", "of cost")]
+    assert len({(s.text, s.x) for s in heads}) == 3
+    assert len(heads) == 6
+
+
+def test_a_pop_up_with_many_models_fits_a_display(real_fonts):
+    models = {f"some-unknown-model-of-another-maker-{i}": (10**9, 1000.0) for i in range(40)}
+    everything = {"guessed_tokens": 10**9, "unpriced_tokens": 10**9, "untyped_tokens": 10**9}
+    v = view(days=[usage(by_model=models, **everything)], split=ClaudeSplit.MODEL)
+    drawing = draw_claude_details(gadget_details(USAGE, "", v, 14))
+    assert drawing.height < 600
+    assert drawing.width < 540
 
 
 def test_wrap(real_fonts):

@@ -161,10 +161,15 @@ class GroupsPage(Page):
         self.along.setRange(0, 100)
         self.along.setPageStep(10)
         self.along.valueChanged.connect(self._slide_along)
-        return stacked(self.edge, self.align, row("Position", self.along), self.display)
+        self.flat = Choices({False: "Upright", True: "Flat"})
+        self.flat.setAccessibleName("Direction while floating")
+        self.flat.chosen.connect(lambda flat: self._change(flat=flat))
+        self.floating = row("Floating", self.flat)
+        return stacked(self.edge, self.align, row("Position", self.along), self.floating, self.display)
 
     def _layer_section(self) -> QWidget:
-        self.layer = Choices({Layer.TOP: "On top", Layer.BEHIND: "Behind", Layer.RESERVE: "Reserve space"})
+        names = {Layer.NORMAL: "Normal", Layer.BEHIND: "Behind", Layer.RESERVE: "Reserve space"}
+        self.layer = Choices({Layer.TOP: "On top", **names})
         for layer, button in self.layer.buttons.items():
             button.setToolTip(LAYER_NAMES[layer])
         self.layer.chosen.connect(lambda layer: self._change(layer=layer))
@@ -339,11 +344,14 @@ class GroupsPage(Page):
         self.along.setEnabled(docked)
         named = {Align.START: 0, Align.MIDDLE: 50, Align.END: 100}
         self.along.setValue(named.get(strip.align, round(100 * strip.along)))
-        self.layer.buttons[Layer.RESERVE].setEnabled(docked)
+        self.floating.setEnabled(not docked)
+        self.flat.set_value(strip.flat)
+        for layer, button in self.layer.buttons.items():
+            button.setEnabled(layer in strip.layers)
         self.layer_note.setText(
-            "Reserve space: maximized windows stop beside the group."
+            "Reserve space: maximized windows stop beside the group. Normal needs a group that floats."
             if docked
-            else "Reserve space needs a group that is docked to an edge."
+            else "Normal: like any other window. Reserve space needs a group that is docked to an edge."
         )
         self.transparency.setValue(round(100 - 100 * strip.opacity))
         self.blur.setChecked(strip.blur)

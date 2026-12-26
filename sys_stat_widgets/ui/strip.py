@@ -24,15 +24,22 @@ if TYPE_CHECKING:
 
     from sys_stat_widgets.placement import Display, Rect
     from sys_stat_widgets.view import View
+    from sys_stat_widgets.win32.zorder import Front
 
 DRAG_THRESHOLD = 5
 _SPILL = 2  # graph lines and round ends reach slightly outside a gadget
 _BROWSED_MS = 30_000  # how long another month stays after the pointer has left the calendar
 _CORRECTIONS = 3
+_LOOK_MS = 100  # how often to look whether the user has left a strip that a click brought to the front
+# For ``GlassWindow.set_appearance``: above all others, behind them, or like any other window.
+_ON_TOP = {Layer.TOP: True, Layer.RESERVE: True, Layer.NORMAL: None, Layer.BEHIND: False}
 
 
 class Strip(GlassWindow):
     pointed_at = Signal(object)  # a GadgetId, or None between gadgets
+    passed_over = Signal()  # the pointer is on a strip that is behind, which does not react to that
+    came_forward = Signal()  # a click put it before other windows
+    went_back = Signal()  # it is behind them again
     left = Signal()
     clicked = Signal(object)  # a GadgetId
     switch_clicked = Signal(str)  # the key of a zone that is a switch
@@ -74,6 +81,11 @@ class Strip(GlassWindow):
         self._attached = False  # to its edge, along which it slides while it is dragged
         self._turned = 0
         self._second_click = False
+        self._front: Front | None = None  # while a strip that is kept behind is in front
+        self._front_timer = QTimer(self)
+        self._front_timer.setInterval(_LOOK_MS)
+        self._front_timer.timeout.connect(self._look_whether_left)
+        self._only_raised = False  # by the last click, which does nothing else then
         self.browsing = Browsing()
         self.zone: Zone | None = None  # under the pointer
         self._zone_gadget: GadgetId | None = None  # the one it is in
@@ -105,7 +117,7 @@ class Strip(GlassWindow):
 
     @property
     def vertical(self) -> bool:
-        return placement.is_vertical(self._config.edge)
+        return self._config.upright
 
     @property
     def dragging(self) -> bool:
@@ -116,7 +128,9 @@ class Strip(GlassWindow):
             self.browsing = Browsing()
         self._config, self._content = config, None
         self._landing.clear()
-        on_top = config.effective_layer is not Layer.BEHIND
+        if config.effective_layer is not Layer.BEHIND:
+            self._stop_looking()
+        on_top = _ON_TOP[config.effective_layer] if self._front is None else None
         self.set_appearance(config.theme, config.opacity, config.blur, on_top)
         self.refit()
 
@@ -141,9 +155,52 @@ class Strip(GlassWindow):
 
     def draw(self, config: StripConfig) -> dict[GadgetId, Drawing]:
         """The gadgets as they would be with these settings."""
-        design, vertical = get_design(config.design), placement.is_vertical(config.edge)
+        design, vertical = get_design(config.design), config.upright
         drawings = ((g, design.draw(g, vertical, self._view, self.browsing)) for g in config.shown)
         return {g: d for g, d in drawings if d is not None}
+
+    # --- in front and behind ------------------------------------------------------------------
+
+    @property
+    def behind(self) -> bool:
+        """Kept behind other windows, and not brought to the front now. It answers nothing but a click then."""
+        return self._config.effective_layer is Layer.BEHIND and self._front is None
+
+    def come_forward(self) -> None:
+        """As a click does with any window. A strip that is always on top does not need it."""
+        if self._config.stays_on_top:
+            return
+        if self.behind:
+            self.backing.on_top = None
+            self.follow()
+            self._front = self.backing.come_forward()
+            self._front_timer.start()
+        else:
+            self.backing.come_forward()
+        self.came_forward.emit()
+
+    def rise(self) -> None:
+        """The user asked to see it, though not by a click on it: a normal window goes before the others."""
+        if self._config.effective_layer is Layer.NORMAL:
+            self.backing.rise()
+
+    def go_back(self) -> None:
+        """Behind all windows again, if that is where it is kept."""
+        if self._front is None:
+            return
+        self._stop_looking()
+        self._point_at(None)
+        self.backing.on_top = False
+        self.follow()
+        self.went_back.emit()
+
+    def _stop_looking(self) -> None:
+        self._front = None
+        self._front_timer.stop()
+
+    def _look_whether_left(self) -> None:
+        if self._front is not None and not self._dragging and self._front.left():
+            self.go_back()
 
     # --- a calendar that is used in the strip itself ------------------------------------------
 
@@ -300,6 +357,7 @@ class Strip(GlassWindow):
             moved = pointer - self._pressed_at
             if math.hypot(moved.x(), moved.y()) < DRAG_THRESHOLD:
                 return
+            self.come_forward()  # the toolbar's grip did not do that when it was pressed
             self._dragging = True
             self._point_at(None)
             self.drag_started.emit()
@@ -311,7 +369,7 @@ class Strip(GlassWindow):
             self.drag_to(self._on_edge(pointer, self._target.display.work), self._grab)
         else:
             self.drag_to(pointer, self._grab)
-        self.guide.mark(self._landing_place(self._target), self.backing)
+        self.guide.mark(self._landing_place(self._target, pointer), self.backing)
 
     def _aim(self, displays: tuple[Display, ...], pointer: QPointF) -> placement.Target:
         """Where the strip would go if it were dropped now."""
@@ -325,9 +383,11 @@ class Strip(GlassWindow):
             target = placement.Target(display, edge)
         else:
             target = placement.snap(displays, pointer.x(), pointer.y(), self._target)
-        if target.edge is not None:  # where it is now, which stays if there is no room to slide
-            target = replace(target, align=self._config.align, along=self._config.along)
-        landing = self._landing_place(target)
+        if target.edge is None:
+            return target
+        # Where it is now, which stays if there is no room to slide.
+        target = replace(target, align=self._config.align, along=self._config.along)
+        landing = self._landing_place(target, pointer)
         if landing is None:
             return target
         # The same part of the strip stays under the pointer, also when it turns.
@@ -348,17 +408,36 @@ class Strip(GlassWindow):
         return QPointF(left + self._grab.x(), self._pressed_at.y())
 
     def _landing_content(self, edge: Edge) -> Content:
-        upright = placement.is_vertical(edge)
-        if upright not in self._landing:
-            config = replace(self._config, edge=edge)
-            self._landing[upright] = Content(config, self.draw(config))
-        return self._landing[upright]
+        config = replace(self._config, edge=edge)
+        if config.upright not in self._landing:
+            self._landing[config.upright] = Content(config, self.draw(config))
+        return self._landing[config.upright]
 
-    def _landing_place(self, target: placement.Target) -> Rect | None:
-        """Exactly where a strip dropped now would dock, at its size there."""
-        if target.edge is None or self._view is None:
+    def _landing_place(self, target: placement.Target, pointer: QPointF) -> Rect | None:
+        """Exactly where a strip dropped now would be, at its size there. ``None`` if that is where it is dragged."""
+        if self._view is None:
             return None
+        if target.edge is None:
+            return self._floating_place(target.display, pointer) if self._turns_when_floating else None
         return self.places.landing(self, target, self._landing_content(target.edge)).rect
+
+    @property
+    def _turns_when_floating(self) -> bool:
+        return replace(self._config, edge=Edge.FLOAT).upright != self.vertical
+
+    def floating_size(self, work: Rect) -> tuple[int, int]:
+        """How large it would be if it floated on a display with this work area."""
+        fit = self._landing_content(Edge.FLOAT).alone(work)
+        return fit.width, fit.height
+
+    def _floating_place(self, display: Display, pointer: QPointF) -> Rect:
+        """Where it would float if it were dropped now."""
+        width, height = self.floating_size(display.work)
+        x, y = self.x(), self.y()
+        if self._turns_when_floating:  # keep the same part of it under the pointer
+            x = round(pointer.x() - self._grab.y() / self.height() * width)
+            y = round(pointer.y() - self._grab.x() / self.width() * height)
+        return placement.float_at(display, x - display.area.x, y - display.area.y, width, height)
 
     def release(self, pointer: QPointF) -> None:
         """Dock at the marked edge, or float where the strip was dropped."""
@@ -373,12 +452,7 @@ class Strip(GlassWindow):
         if not stayed:  # one that only slid stays on "the main display", whichever that is
             config = replace(config, display=display.identity)
         if edge is None:
-            fit = self._landing_content(Edge.FLOAT).alone(display.work)
-            x, y = self.x(), self.y()
-            if not self.vertical:  # it turns upright: keep the same part of it under the pointer
-                x = round(pointer.x() - self._grab.y() / self.height() * fit.width)
-                y = round(pointer.y() - self._grab.x() / self.width() * fit.height)
-            at = placement.float_at(display, x - display.area.x, y - display.area.y, fit.width, fit.height)
+            at = self._floating_place(display, pointer)
             config = replace(config, x=at.x - display.area.x, y=at.y - display.area.y)
         if config == self._config:
             self.refit()  # back to where it was
@@ -442,12 +516,16 @@ class Strip(GlassWindow):
     def mousePressEvent(self, e: QMouseEvent) -> None:
         if e.button() == Qt.MouseButton.LeftButton:
             self._second_click = False
+            self._only_raised = self.behind
+            self.come_forward()
             self.press(e.globalPosition())
 
     @override
     def mouseDoubleClickEvent(self, e: QMouseEvent) -> None:
+        raised = self._only_raised
         self.mousePressEvent(e)
         self._second_click = True
+        self._only_raised = self._only_raised or raised  # a double-click on a strip that was behind only raises it too
 
     @override
     def mouseMoveEvent(self, e: QMouseEvent) -> None:
@@ -456,6 +534,9 @@ class Strip(GlassWindow):
             return
         if self._pressed_at is not None:
             self.cancel_drag()
+        if self.behind:
+            self.passed_over.emit()
+            return
         self._point_at(e.position())
         self.pointed_at.emit(self.gadget_at(e.position()))
 
@@ -465,9 +546,12 @@ class Strip(GlassWindow):
             return
         dragged = self._dragging
         self.release(e.globalPosition())
-        if dragged:
+        if dragged or self.behind:  # it can have gone back while the button was held
             return
         self._point_at(e.position())
+        if self._only_raised:
+            self.pointed_at.emit(self.gadget_at(e.position()))  # what is under the pointer shows its pop-up now
+            return
         if spot := self.browsing.under_pointer:
             if isinstance(spot.action, date | OpenIn | Pin):
                 if not self._second_click:  # a double-click opens one page; on an arrow it turns two months
@@ -491,6 +575,9 @@ class Strip(GlassWindow):
 
     @override
     def wheelEvent(self, e: QWheelEvent) -> None:
+        if self.behind:
+            e.accept()
+            return
         steps, self._turned = wheel_steps(self._turned, e)
         gadget = self.gadget_at(e.position())
         if steps and gadget is not None:
@@ -510,6 +597,7 @@ class Strip(GlassWindow):
     @override
     def hideEvent(self, e) -> None:
         self._end_drag()
+        self.go_back()
         if not self.covered:
             self.takes_place = False
             self.refit()  # the others can have its place, and its reserved space is given back

@@ -363,7 +363,7 @@ def test_strip_moves_when_the_taskbar_does(desk, windows, qtbot):
 
 def test_floating_strip_is_never_asked_to_reserve(desk, windows):
     desk.start(edge=Edge.FLOAT, x=100, y=100)
-    for layer in (Layer.BEHIND, Layer.TOP):
+    for layer in (Layer.NORMAL, Layer.BEHIND, Layer.TOP):
         desk.controller.toolbar.clicked.emit(toolbar.LAYER)
         assert desk.saved[-1].layer is layer
     desk.start(edge=Edge.FLOAT, x=100, y=100, layer=Layer.RESERVE)

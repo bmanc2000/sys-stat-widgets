@@ -5,9 +5,9 @@ from datetime import UTC, timedelta
 
 import pytest
 
-from sys_stat_widgets.claude.details import gadget_details, limit_details, usage_details
-from sys_stat_widgets.claude.models import Split, Usage
-from sys_stat_widgets.config import CLAUDE_GADGETS
+from sys_stat_widgets.claude.details import gadget_details, limit_details, short_name, usage_details
+from sys_stat_widgets.claude.models import Caveats, Split, Usage
+from sys_stat_widgets.config import CLAUDE_GADGETS, ClaudeSplit
 from sys_stat_widgets.view import UNKNOWN
 from tests.claude.sample import TODAY, empty_limit, limit, usage, view
 
@@ -50,7 +50,7 @@ def test_limit_without_a_number():
 
 def test_usage():
     u = Usage(
-        Split(250_000, 750_000, 3_000_000, 46_000_000), Split(1, 15, 24, 10), by_family={"Opus": (50_000_000, 50)}
+        Split(250_000, 750_000, 3_000_000, 46_000_000), Split(1, 15, 24, 10), by_model={"Opus 5.6": (50_000_000, 50)}
     )
     d = usage_details("Today", u)
     assert d.table.header == ("", "Tokens", "of tokens", "Estimated cost", "of cost")
@@ -63,15 +63,70 @@ def test_usage():
     ]
     assert [r.swatch for r in d.table.rows] == ["load", "load", "out", "in", ""]
     assert [r.total for r in d.table.rows] == [False] * 4 + [True]
-    assert d.second is None
+    assert d.second.header == ("Model", "Tokens", "of tokens", "Estimated cost", "of cost")
+    assert cells(d.second) == [("Opus 5.6", "50.0M", "100%", "$50", "100%")]  # also if it is the only one
+    assert [r.swatch for r in d.second.rows] == [""]
     assert d.footnote == (
         "Estimated at API list prices. Not what your plan charges; how plan limits count cached tokens isn't published."
     )
 
 
-def test_usage_by_family():
-    d = usage_details("Today", usage(by_family={"Opus": (2_000_000, 5.0), "Other": (1_000, 0.0)}))
-    assert cells(d.second) == [("Opus", "2.0M", "$5.00"), ("Other", "1.0K", UNKNOWN)]
+def test_usage_by_model():
+    models = {"gpt-x": (1_000_000, 0.0), "Haiku 5.5": (2_000_000, 1.0), "Opus 5.6": (1_000_000, 4.0)}
+    assert cells(usage_details("Today", usage(by_model=models)).second) == [
+        ("Opus 5.6", "1.0M", "25%", "$4.00", "80%"),
+        ("Haiku 5.5", "2.0M", "50%", "$1.00", "20%"),
+        ("gpt-x", "1.0M", "25%", UNKNOWN, ""),
+    ]
+
+
+def test_many_models_are_cut_with_a_row_for_the_rest():
+    def rows(count):
+        models = {f"Opus {i}": (1_000_000, 100.0 - i) for i in range(count)}
+        return cells(usage_details("Today", usage(by_model=models)).second)
+
+    assert [c[0] for c in rows(8)] == [f"Opus {i}" for i in range(8)]
+    many = rows(12)
+    assert [c[0] for c in many] == [*(f"Opus {i}" for i in range(7)), "Other"]
+    assert many[-1][1:4] == ("5.0M", "42%", "$455")
+
+
+def test_a_long_unknown_id_is_shortened():
+    assert short_name("claude-opus-5-preview") == "claude-opus-5-preview"
+    short = short_name("arn:aws:bedrock:us-east-1:0:inference-profile/some-model-v7")
+    assert (len(short), short[:8], short[-9:]) == (28, "arn:aws:", "-model-v7")
+
+
+def test_models_of_a_limit():
+    models = {"Sonnet 5.6": (3_000_000, 2.0), "Opus 5.6": (1_000_000, 6.0)}
+    d = limit_details(replace(limit(), by_model=models), view(refresh_error="Couldn't refresh"), UTC)
+    assert len(d.table.rows) == 4
+    assert cells(d.second) == [
+        ("Opus 5.6", "1.0M", "25%", "$6.00", "75%"),
+        ("Sonnet 5.6", "3.0M", "75%", "$2.00", "25%"),
+    ]
+    note, error = d.footnote.splitlines()
+    assert "only Claude Code on this PC" in note
+    assert error == "Couldn't refresh"
+    d = limit_details(replace(limit(), by_model={}), view(), UTC)
+    assert (d.second, d.footnote[:9]) == (None, "No tokens")
+
+
+def test_colors_of_models_only_while_the_bars_have_them():
+    limits, periods, days = CLAUDE_GADGETS
+    models = {f"Opus {i}": (1_000_000, 10.0 - i) for i in range(6)}
+    v = view([replace(limit(), by_model=models)], [usage(by_model=models)])
+
+    def swatches(gadget, zone, split):
+        d = gadget_details(gadget, zone, replace(v, split=split), 14)
+        return [r.swatch for r in d.second.rows], {r.swatch for r in d.table.rows} - {""}
+
+    asked = ((limits, "five_hour"), (periods, "today"), (days, ""), (days, TODAY.isoformat()))
+    types = {"load", "out", "in"}
+    assert [swatches(*a, ClaudeSplit.TYPE) for a in asked] == [([""] * 6, t) for t in (set(), types, types, types)]
+    colors = ["model1", "model2", "model3", "model4", "dim", "dim"]
+    # The bars have no colors of types then, but the gadget of today still does.
+    assert [swatches(*a, ClaudeSplit.MODEL) for a in asked] == [(colors, t) for t in (set(), types, set(), set())]
 
 
 @pytest.mark.parametrize(
@@ -118,3 +173,13 @@ def test_which_gadget_says_what():
     assert gadget_details(limits, "", v, 14) is None
     assert gadget_details(days, "days:7", v, 14) is None  # a switch
     assert gadget_details(days, "2020-01-01", v, 14) is None
+
+
+def test_a_limit_says_what_its_cost_leaves_out_or_guesses():
+    caveats = Caveats(guessed_tokens=2_000, unpriced_tokens=3_000, untyped_tokens=4_000)
+    row = replace(limit(), by_model={"Opus 9": (9_000, 1.0)}, caveats=caveats)
+    assert limit_details(row, view(), UTC).footnote.splitlines()[1:] == [
+        "2.0K tokens are priced like a similar model.",
+        "3.0K tokens have no known price and are not in the cost.",
+        "4.0K older tokens have no known type, so no cost.",
+    ]

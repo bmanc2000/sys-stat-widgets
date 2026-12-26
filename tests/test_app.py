@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QSystemTrayIcon
 
 from sys_stat_widgets import autostart, groups, startup_error
@@ -15,9 +16,11 @@ from sys_stat_widgets.cli_tools import app as app_module
 from sys_stat_widgets.cli_tools import launcher
 from sys_stat_widgets.config import Config, ConfigFile, Design, Edge, GadgetId, Layer, StripConfig
 from sys_stat_widgets.groups import next_design
+from sys_stat_widgets.model import GpuFigures
 from sys_stat_widgets.placement import Display, Rect
 from sys_stat_widgets.service import Settings
 from sys_stat_widgets.ui import glass as ui_glass
+from sys_stat_widgets.ui.settings import Tab
 from sys_stat_widgets.ui.tray import Tray, make_icon
 from sys_stat_widgets.win32.zorder import FullScreen
 from tests import fake_pcs
@@ -83,6 +86,23 @@ def test_closing_the_app_saves_and_closes_the_settings_window(app):
     app.close()
     assert Settings().config.strips[0].second_hand
     assert not app.settings_window.isVisible()
+
+
+def test_a_color_that_is_only_tried_is_never_saved(app, qtbot):
+    app.settings.save(replace(app.settings.config, color_by_load=True))
+    app.set_shown(True)
+    app.open_settings()
+    colors = app.settings_window.performance.colors
+    app.settings_window.show_tab(Tab.PERFORMANCE)
+    colors.high.click()
+    colors._dialog.setCurrentColor(QColor("#00ff00"))
+    assert app.controller.view.colors.pair.high == "#00ff00"
+    app.settings.change_strip(replace(app.settings.config.strips[0], opacity=0.3))  # saves everything meanwhile
+    app.settings.flush()
+    assert Settings().config.color_high == "#ff5a4f"  # what is left if the app crashes now
+    app.close()
+    saved = Settings().config
+    assert (saved.color_high, saved.strips[0].opacity) == ("#ff5a4f", 0.3)
 
 
 def test_google_is_connected_from_the_settings(app, tmp_path):
@@ -311,7 +331,12 @@ def test_first_run_makes_groups(qtbot, monkeypatch, height, edges):
         assert names(a) == ["Performance", "Time"]
         assert [s.name for s in Settings().config.strips] == names(a)
         assert all(s.isVisible() for s in strips_of(a))
+        # How high they are is known once the graphics card has said how much there is to show.
+        qtbot.waitUntil(lambda: not a._just_made, timeout=3000)
         assert [s.edge for s in a.settings.config.strips] == edges
+        assert a.service._sampler.gpu_figures
+        a.set_shown(False)
+        assert not a.service._sampler.gpu_figures
     finally:
         a.close()
 
@@ -483,3 +508,42 @@ def test_a_group_that_is_gone_leaves_nothing(glasses, three, qapp):
     assert windows() == before
     assert [ref() for ref in gone] == [None] * 5
     three.service._tick()  # nobody calls a controller that is gone
+
+
+def test_groups_are_not_spread_before_the_shown_card_was_asked(qtbot, monkeypatch):
+    """How high the gadget is depends on it. A card that may be asleep is only asked once it works."""
+    pc = fake_pcs.two_gpus(integrated=0.0, dedicated=0.0)
+    pc.samples[0].gpu_engines.clear()
+    pc.figures = {fake_pcs.DEDICATED.luid: GpuFigures(temperature=50, clock=1e9)}
+    monkeypatch.setattr("sys_stat_widgets.sensors.source.WindowsSource", lambda: pc)
+    a = app_module.App(opener=lambda _path: None)
+    a._full_screen_beside = lambda _hwnd: None
+    try:
+        a.set_shown(True)
+        qtbot.wait(50)
+        a.service._tick()
+        assert a._view.reading.gpu.adapter == fake_pcs.DEDICATED
+        assert a._just_made  # still waiting
+        assert pc.figure_reads == []
+        pc.samples[0].gpu_engines[fake_pcs.engine(10, fake_pcs.DEDICATED.luid, 0)] = 60.0
+        a.service._tick()
+        assert a._view.reading.gpu.figures.temperature == 50
+        assert not a._just_made
+    finally:
+        a.close()
+
+
+def test_groups_do_not_wait_forever_for_a_card_that_sleeps(qtbot, monkeypatch):
+    pc = fake_pcs.two_gpus()
+    pc.samples[0].gpu_engines.clear()
+    monkeypatch.setattr("sys_stat_widgets.sensors.source.WindowsSource", lambda: pc)
+    a = app_module.App(opener=lambda _path: None)
+    a._full_screen_beside = lambda _hwnd: None
+    try:
+        a.set_shown(True)
+        assert a._just_made
+        a._waits_until = 0.0
+        a.service._tick()
+        assert not a._just_made
+    finally:
+        a.close()

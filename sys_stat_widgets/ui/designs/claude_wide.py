@@ -2,10 +2,10 @@
 
 from typing import TYPE_CHECKING
 
-from sys_stat_widgets.claude.details import format_day
+from sys_stat_widgets.claude.details import format_day, short_name
 from sys_stat_widgets.claude.models import Usage
-from sys_stat_widgets.claude.view import format_tokens
-from sys_stat_widgets.config import CLAUDE_DAYS, ClaudeMeasure
+from sys_stat_widgets.claude.view import OTHER_MODELS, format_tokens
+from sys_stat_widgets.config import CLAUDE_DAYS, ClaudeMeasure, ClaudeSplit
 from sys_stat_widgets.ui.designs import claude_parts as parts
 from sys_stat_widgets.ui.designs.base import Box, Drawing, Shape, Text, Zone
 from sys_stat_widgets.ui.theme import text_width
@@ -30,6 +30,8 @@ _TODAY_LEFT = 114
 
 _SWITCH_TOP, _SWITCH_HEIGHT = 18, 18
 _CHART_TOP = 44
+_LEGEND_HEIGHT = 14  # that it takes from the chart, so that the gadget keeps its size
+_SWATCH, _SWATCH_GAP, _LEGEND_GAP = 7, 4, 8
 
 
 # --- limits -----------------------------------------------------------------------------------
@@ -142,13 +144,17 @@ def days(view: ClaudeView, vertical: bool) -> Drawing:
     name, total = ("Estimated cost", parts.short_cost(whole)) if by_cost else ("Tokens", _tokens(whole.total_tokens))
     height = 146 if vertical else _FLAT_HEIGHT
     axis = height - 18
-    chart, zones = parts.day_chart(shown, view.measure, 0, _CHART_TOP, _INNER, axis - _CHART_TOP)
+    colors = view.model_colors
+    legend = _legend(view, colors)
+    top = _CHART_TOP + (_LEGEND_HEIGHT if legend else 0)
+    chart, zones = parts.day_chart(shown, view.measure, 0, top, _INNER, axis - top, colors)
     switches, switch_zones = _switches(view)
     shapes = [
         Text(0, 10, f"Last {view.chart_days} days", "dim"),
         Text(_INNER - text_width(total, 13, 600) - 6, 10, name, "dim", align="right"),
         Text(_INNER, 10, total, size=13, weight=600, align="right"),
         *switches,
+        *legend,
         *chart,
     ]
     if shown:
@@ -158,16 +164,20 @@ def days(view: ClaudeView, vertical: bool) -> Drawing:
 
 
 def _switches(view: ClaudeView) -> tuple[list[Shape], list[Zone]]:
-    """What the chart shows, on the left, and for how many days, on the right. ``claude.switched`` knows their keys."""
-    unit = "days"
-    end = _INNER - text_width(unit, 11) - 5
-    options = [(0, 34, "Cost", "measure:cost", view.measure is ClaudeMeasure.COST)]
-    options.append((38, 50, "Tokens", "measure:tokens", view.measure is ClaudeMeasure.TOKENS))
+    """What the bars show, what their colors stand for, and how many days, which the heading names.
+
+    ``claude.switched`` knows their keys.
+    """
+    options = [
+        (0, 32, "Cost", "measure:cost", view.measure is ClaudeMeasure.COST),
+        (34, 44, "Tokens", "measure:tokens", view.measure is ClaudeMeasure.TOKENS),
+        (91, 46, "By type", "split:type", view.split is ClaudeSplit.TYPE),
+        (139, 56, "By model", "split:model", view.split is ClaudeSplit.MODEL),
+    ]
     for i, days in enumerate(CLAUDE_DAYS):
-        left = end - 28 - 32 * (len(CLAUDE_DAYS) - 1 - i)
-        options.append((left, 28, str(days), f"days:{days}", view.chart_days == days))
+        options.append((208 + 26 * i, 24, str(days), f"days:{days}", view.chart_days == days))
     baseline = _SWITCH_TOP + 13
-    shapes: list[Shape] = [Text(_INNER, baseline, unit, "dim", align="right")]
+    shapes: list[Shape] = []
     zones = []
     for x, width, text, key, chosen in options:
         if chosen:
@@ -175,3 +185,31 @@ def _switches(view: ClaudeView) -> tuple[list[Shape], list[Zone]]:
         shapes.append(Text(x + width / 2, baseline, text, "ink" if chosen else "dim", align="center"))
         zones.append(Zone(x, _SWITCH_TOP, width, _SWITCH_HEIGHT, key, switch=True))
     return shapes, zones
+
+
+def _legend(view: ClaudeView, colors: dict[str, str]) -> list[Shape]:
+    """The models with a color of their own, and the others if there are any: the same whatever days are shown."""
+    entries = [(short_name(name), color) for name, color in colors.items()]
+    if any(name not in colors for d in view.usage_days for name in d.usage.by_model) and entries:
+        entries.append(("Other", OTHER_MODELS))
+    if not entries:
+        return []
+    # Long names share what the short ones leave.
+    room = _INNER - len(entries) * (_SWATCH + _SWATCH_GAP) - (len(entries) - 1) * _LEGEND_GAP
+    widths = sorted(text_width(name, 10) for name, _ in entries)
+    for i, width in enumerate(widths):
+        most = room / (len(widths) - i)
+        if width > most:
+            break
+        room -= width
+    else:
+        most = _INNER
+    shapes: list[Shape] = []
+    x, y = 0.0, _CHART_TOP + 6
+    for name, color in entries:
+        name = parts.shortened(name, most, 10)
+        shapes += [Box(round(x, 2), y - _SWATCH, _SWATCH, _SWATCH, color, 1, 2)]
+        x += _SWATCH + _SWATCH_GAP
+        shapes.append(Text(round(x, 2), y, name, "dim", 10))
+        x += text_width(name, 10) + _LEGEND_GAP
+    return shapes

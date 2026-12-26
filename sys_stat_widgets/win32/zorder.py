@@ -1,6 +1,10 @@
-"""Keep a window above all others, below all others or directly beneath one, and notice full-screen apps. No Qt here."""
+"""Keep a window above all others, below all others or directly beneath one, and notice full-screen apps. No Qt here.
+
+Also bring one to the front that is otherwise behind, and tell when the user has gone on to another window.
+"""
 
 import ctypes
+import functools
 import logging
 import os
 from ctypes import wintypes
@@ -12,10 +16,13 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 _BOTTOM, _TOPMOST, _NOT_TOPMOST = 1, -1, -2
-_GW_HWNDNEXT = 2
+_GW_HWNDNEXT, _GW_HWNDPREV = 2, 3
 _NO_SIZE, _NO_MOVE, _NO_ACTIVATE, _NO_OWNER = 0x1, 0x2, 0x10, 0x200
+_MOUSE_BUTTONS = (0x1, 0x2, 0x4)  # left, right and middle
+_DOWN, _PRESSED_SINCE = 0x8000, 0x1  # of GetAsyncKeyState: now, or since it was last asked
 
 
+@functools.cache
 def _load() -> ctypes.WinDLL | None:
     try:
         user32 = ctypes.WinDLL("user32", use_last_error=True)
@@ -23,8 +30,22 @@ def _load() -> ctypes.WinDLL | None:
         user32.IsWindow.restype = wintypes.BOOL
         user32.GetWindow.argtypes = (wintypes.HWND, wintypes.UINT)
         user32.GetWindow.restype = wintypes.HWND
+        user32.GetWindowLongW.argtypes = (wintypes.HWND, ctypes.c_int)
+        user32.GetWindowLongW.restype = ctypes.c_long
         user32.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, *(ctypes.c_int,) * 4, wintypes.UINT)
         user32.SetWindowPos.restype = wintypes.BOOL
+        user32.GetForegroundWindow.argtypes = ()
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.SetForegroundWindow.argtypes = (wintypes.HWND,)
+        user32.SetForegroundWindow.restype = wintypes.BOOL
+        user32.GetWindowThreadProcessId.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.DWORD))
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.GetAsyncKeyState.argtypes = (ctypes.c_int,)
+        user32.GetAsyncKeyState.restype = ctypes.c_short
+        user32.GetCursorPos.argtypes = (ctypes.POINTER(wintypes.POINT),)
+        user32.GetCursorPos.restype = wintypes.BOOL
+        user32.WindowFromPoint.argtypes = (wintypes.POINT,)
+        user32.WindowFromPoint.restype = wintypes.HWND
     except (OSError, AttributeError) as e:
         log.warning("The window layer can't be changed (%s)", e)
         return None
@@ -44,6 +65,64 @@ def set_on_top(hwnd: int, on_top: bool) -> bool:
     return True
 
 
+def bring_forward(hwnd: int) -> bool:
+    """Above all windows that are not kept on top, where others can cover it again. Never raises."""
+    user32 = _load()
+    if user32 is None or not hwnd or not user32.IsWindow(hwnd):
+        return False
+    flags = _NO_SIZE | _NO_MOVE | _NO_ACTIVATE | _NO_OWNER
+    # By way of the topmost ones: Windows does not let a program in the background put a window simply at the top.
+    return all(user32.SetWindowPos(hwnd, place, 0, 0, 0, 0, flags) for place in (_TOPMOST, _NOT_TOPMOST))
+
+
+class Front:
+    """A window of this app that a click has brought to the front, and whether the user is still with it.
+
+    It becomes the active window, as any window does that is clicked. Then a click on whatever was active before makes
+    that active again, which it would not if it had stayed so. ``left`` looks at how things are now instead of waiting
+    for Windows' events, so none can be missed or be about a window that was active only in passing.
+    """
+
+    def __init__(self, hwnd: int) -> None:
+        self._user32 = _load()
+        self._hwnd = hwnd if self._is_own(hwnd) else 0
+        self._stayed = 0  # the active window, if Windows refused to make ours active
+        if self._hwnd:
+            if self._user32.GetForegroundWindow() != hwnd:
+                bring_forward(hwnd)
+                self._user32.SetForegroundWindow(hwnd)
+            now = self._user32.GetForegroundWindow() or 0
+            self._stayed = 0 if self._is_own(now) else now
+            self._clicked_elsewhere()  # clicks from before do not count
+
+    def left(self) -> bool:
+        """Whether another program's window is active, or was clicked. This app's own windows are not others."""
+        if not self._hwnd:
+            return False
+        now = self._user32.GetForegroundWindow()
+        if not now:  # for a moment, while it changes
+            return False
+        if self._is_own(now):
+            self._stayed = 0
+            return False
+        return now != self._stayed or self._clicked_elsewhere()
+
+    def _is_own(self, hwnd: int | None) -> bool:
+        if self._user32 is None or not hwnd:
+            return False
+        process = wintypes.DWORD()
+        self._user32.GetWindowThreadProcessId(hwnd, process)
+        return process.value == os.getpid()
+
+    def _clicked_elsewhere(self) -> bool:
+        # All are asked, as asking is what makes Windows forget earlier clicks.
+        states = [self._user32.GetAsyncKeyState(button) for button in _MOUSE_BUTTONS]
+        at = wintypes.POINT()
+        if not any(state & (_DOWN | _PRESSED_SINCE) for state in states) or not self._user32.GetCursorPos(at):
+            return False
+        return not self._is_own(self._user32.WindowFromPoint(at))
+
+
 def place_below(hwnd: int, other: int) -> bool:
     """Put a window directly beneath another one of the same layer, unless it is there. Never raises."""
     user32 = _load()
@@ -52,6 +131,19 @@ def place_below(hwnd: int, other: int) -> bool:
     if user32.GetWindow(other, _GW_HWNDNEXT) == hwnd:
         return True
     return bool(user32.SetWindowPos(hwnd, other, 0, 0, 0, 0, _NO_SIZE | _NO_MOVE | _NO_ACTIVATE | _NO_OWNER))
+
+
+def window_above(hwnd: int) -> int:
+    """The window next to it on the way to the front, or 0 if there are only windows kept on top. Never raises.
+
+    A hidden window has a place among the others, too, and keeps it until it is shown.
+    """
+    user32 = _load()
+    if user32 is None or not hwnd or not user32.IsWindow(hwnd):
+        return 0
+    above = user32.GetWindow(hwnd, _GW_HWNDPREV) or 0
+    # Placed beneath one that is kept on top, it would be kept on top as well.
+    return 0 if above and user32.GetWindowLongW(above, _GWL_EXSTYLE) & _EX_TOPMOST else above
 
 
 def is_cloaked(hwnd: int) -> bool:

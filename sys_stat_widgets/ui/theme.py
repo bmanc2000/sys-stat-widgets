@@ -1,10 +1,11 @@
-"""Colours and fonts of the approved mockup."""
+"""Colors and fonts of the approved mockup."""
 
 import math
 from functools import lru_cache
 
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF
 
+from sys_stat_widgets.colors import on_light
 from sys_stat_widgets.config import Theme
 
 _FAMILIES = {
@@ -37,6 +38,12 @@ _PALETTES = {
         "outlook": "#5db2ff",
         "on_outlook": "#04182b",
         "late": "#ffb36b",
+        # Of Claude's largest models. Chosen by calculation, not by eye: at least 3:1 against the glass, and apart from
+        # each other, from gray and from the amber and red of limits, also with color blindness. A test checks that.
+        "model1": "#7c7af8",
+        "model2": "#1fb58f",
+        "model3": "#eb90ff",
+        "model4": "#6ff6fd",
     },
     Theme.LIGHT: {
         "tint": "#f4f8f9",
@@ -56,14 +63,22 @@ _PALETTES = {
         "outlook": "#0b62b8",
         "on_outlook": "#ffffff",
         "late": "#9a4300",
+        "model1": "#3e52fc",
+        "model2": "#0f3e02",
+        "model3": "#af25a9",
+        "model4": "#520360",
     },
 }
 
 
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=2048)
 def color(theme: Theme, name: str, opacity: float = 1) -> QColor:
-    """Treat the result as read-only: it is shared."""
-    text = _PALETTES[theme][name]
+    """One of the palette by its name, or one the user chose, as ``#rrggbb``, which is darker in the light theme if it
+    has to be. Treat the result as read-only: it is shared.
+    """
+    text = _PALETTES[theme].get(name, name)
+    if text is name and theme is Theme.LIGHT:
+        text = on_light(name)
     result = QColor(text[:7])
     alpha = int(text[7:], 16) / 255 if len(text) > 7 else 1.0
     result.setAlphaF(alpha * opacity)

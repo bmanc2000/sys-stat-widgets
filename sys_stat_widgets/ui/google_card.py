@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 _TEXTS = {
     Link.NO_CLIENT: "Show your Google events in the calendar pop-up. They are read, never changed.\n\n"
-    "This needs a key that you make in your own Google account. The setup steps show how. Then choose the file you "
+    "This needs a file that you make in your own Google account. The setup steps show how. Then choose the file you "
     "downloaded.",
     Link.READY: "Show your Google events in the calendar pop-up. They are read, never changed.",
     Link.SIGNING_IN: "Finish signing in on the Google page that opened in your browser.",

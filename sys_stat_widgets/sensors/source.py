@@ -4,10 +4,11 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from sys_stat_widgets.sensors import pdh, system, topology
+from sys_stat_widgets.model import GpuFigures
+from sys_stat_widgets.sensors import firmware, gpu, pdh, system, topology
 
 if TYPE_CHECKING:
-    from sys_stat_widgets.model import Core, GpuAdapter, Memory
+    from sys_stat_widgets.model import Core, GpuAdapter, Memory, MemoryModules
     from sys_stat_widgets.sensors.system import SystemState
     from sys_stat_widgets.sensors.topology import NetworkAdapter
 
@@ -27,6 +28,8 @@ COUNTERS = {
     "disk_idle": r"\LogicalDisk(*)\% Idle Time",
     "cpu_mhz": r"\Processor Information(_Total)\Actual Frequency",
     "memory_free": r"\Memory\Free & Zero Page List Bytes",
+    "memory_modified": r"\Memory\Modified Page List Bytes",
+    "memory_pages": r"\Memory\Pages/sec",
 }
 
 
@@ -45,13 +48,17 @@ class Counters:
     disk_idle: Values | None = None
     cpu_mhz: Values | None = None
     memory_free: Values | None = None
+    memory_modified: Values | None = None
+    memory_pages: Values | None = None
 
 
 class Source(Protocol):
     def counters(self) -> Counters | None: ...  # None: could not be collected this time
     def cores(self) -> tuple[Core, ...]: ...
     def gpus(self) -> tuple[GpuAdapter, ...]: ...
+    def gpu_figures(self, luid: int) -> GpuFigures: ...
     def memory(self) -> Memory | None: ...
+    def memory_modules(self) -> MemoryModules: ...
     def system(self) -> SystemState | None: ...
     def drive_letters(self) -> tuple[str, ...]: ...
     def removable(self, letter: str) -> bool: ...
@@ -66,6 +73,8 @@ class WindowsSource:
     def __init__(self) -> None:
         self._query: pdh.Query | None = None
         self._counters: dict[str, pdh.Counter | None] = {}
+        self._gpu_figures: gpu.FigureReader | None = None
+        self._no_figures = False
         try:
             self._query = pdh.Query()
         except (OSError, AttributeError) as e:
@@ -91,8 +100,20 @@ class WindowsSource:
     def gpus(self) -> tuple[GpuAdapter, ...]:
         return topology.read_gpus()
 
+    def gpu_figures(self, luid: int) -> GpuFigures:
+        if self._gpu_figures is None and not self._no_figures:
+            try:
+                self._gpu_figures = gpu.FigureReader()
+            except (OSError, AttributeError) as e:
+                log.warning("Windows does not say how warm graphics cards are (%s)", e)
+                self._no_figures = True
+        return self._gpu_figures(luid) if self._gpu_figures else GpuFigures()
+
     def memory(self) -> Memory | None:
         return topology.read_memory()
+
+    def memory_modules(self) -> MemoryModules:
+        return firmware.read_modules()
 
     def system(self) -> SystemState | None:
         return system.read_system()

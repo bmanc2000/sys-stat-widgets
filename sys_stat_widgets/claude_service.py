@@ -23,6 +23,7 @@ from sys_stat_widgets.claude.view import (
     REFRESH_FAILED_TEXT,
     ClaudeView,
     LastPoll,
+    assign_colors,
     build_view,
     current_limits,
     empty_view,
@@ -75,6 +76,7 @@ class ClaudeService(QObject):
         self._clock, self._ask, self._read_logs = clock, ask, read_logs
         self._config = Config()
         self.view: ClaudeView | None = None
+        self._colors: dict[str, str] = {}  # of models, kept while the app runs. Only the thread of the UI uses it.
         self._jobs: dict[str, threading.Thread] = {}
         self._look_again = False  # something changed since the look that is under way began
         self._closed = False
@@ -284,11 +286,13 @@ class ClaudeService(QObject):
             self._look()
 
     def _show(self, view: ClaudeView) -> None:
-        self.view = self._as_chosen(view)
+        self._colors = assign_colors(view.usage_days, self._colors) or self._colors  # kept if there is nothing to show
+        self.view = self._as_chosen(replace(view, assigned_colors=self._colors))
         self.updated.emit(self.view)
 
     def _as_chosen(self, view: ClaudeView) -> ClaudeView:
-        return replace(view, measure=self._config.claude_measure, chart_days=self._config.claude_days)
+        config = self._config
+        return replace(view, measure=config.claude_measure, split=config.claude_split, chart_days=config.claude_days)
 
     def _start_reading_logs(self) -> None:
         backfill = not self._backfilled

@@ -23,13 +23,16 @@ def draw_claude_details(details: Details, least_width: float = 0) -> Drawing:
     inner = _width(details.title, 600)
     y = TOP + LINE
     gap = 6
-    for table in (details.table, details.second):
-        if table is not None and (table.rows or table.header):
-            more, width, height = _draw_table(table, y + gap)
-            shapes += more
-            inner = max(inner, width)
-            y += gap + height
-            gap = _TABLE_GAP
+    tables = [t for t in (details.table, details.second) if t is not None and (t.rows or t.header)]
+    widths = [_widths(t) for t in tables]
+    if len({len(w) for w in widths}) == 1:  # the same columns, so they line up
+        widths = [[max(w) for w in zip(*widths, strict=True)]] * len(tables)
+    for table, columns in zip(tables, widths, strict=True):
+        more, width, height = _draw_table(table, columns, y + gap)
+        shapes += more
+        inner = max(inner, width)
+        y += gap + height
+        gap = _TABLE_GAP
     if details.footnote:
         y += _FOOTNOTE_GAP
         for line in wrap(details.footnote, _FOOTNOTE_WIDTH):
@@ -39,20 +42,29 @@ def draw_claude_details(details: Details, least_width: float = 0) -> Drawing:
     return Drawing(max(least_width, inner + 2 * LEFT), y + TOP, tuple(shapes))
 
 
-def _draw_table(table: Table, top: float) -> tuple[list[Shape], float, float]:
-    """Its shapes, width and height. The first column is on the left; the others line up on the right."""
-    # Cells, their color, weight and swatch
+def _lines(table: Table) -> list[tuple[tuple[str, ...], str, int, str]]:
+    """The cells of each line, their color, weight and swatch."""
     lines = [(table.header, "dim", 400, "")] if table.header else []
-    lines += [(r.cells, "ink", 600 if r.total else 400, r.swatch) for r in table.rows]
+    return lines + [(r.cells, "ink", 600 if r.total else 400, r.swatch) for r in table.rows]
+
+
+def _widths(table: Table) -> list[float]:
+    """Of its columns, with the gap before each."""
+    lines = _lines(table)
 
     def cell_width(column: int, text: str, weight: int, swatch: str) -> float:
         before = _COLUMN_GAP if column else (_SWATCH + _SWATCH_GAP if swatch else 0)
         return before + _width(text, weight)
 
-    widths = [
+    return [
         max(cell_width(i, text, weight, swatch) for text, (_, _, weight, swatch) in zip(column, lines, strict=True))
         for i, column in enumerate(zip_longest(*(cells for cells, *_ in lines), fillvalue=""))
     ]
+
+
+def _draw_table(table: Table, widths: list[float], top: float) -> tuple[list[Shape], float, float]:
+    """Its shapes, width and height. The first column is on the left; the others line up on the right."""
+    lines = _lines(table)
     whole = sum(widths)
     shapes: list[Shape] = []
     first_row = len(lines) - len(table.rows)

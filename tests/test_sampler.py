@@ -1,10 +1,11 @@
 import dataclasses
+import math
 
 import pytest
 
-from sys_stat_widgets.model import CoreKind, GpuAdapter, History, Reading, Topology
+from sys_stat_widgets.model import CoreKind, GpuAdapter, GpuFigures, History, MemoryModules, Reading, Topology
 from sys_stat_widgets.sensors import topology
-from sys_stat_widgets.sensors.sampler import DRIVE_SPACE_S, NETWORK_ADAPTERS_S, REMOVABLE_SPACE_S, Sampler
+from sys_stat_widgets.sensors.sampler import DRIVE_SPACE_S, IN_USE_S, NETWORK_ADAPTERS_S, REMOVABLE_SPACE_S, Sampler
 from sys_stat_widgets.sensors.system import SystemState, read_system
 from sys_stat_widgets.sensors.topology import NetworkAdapter
 from tests import fake_pcs
@@ -497,8 +498,89 @@ def test_engines_people_know(clock):
         },
     )
     integrated, dedicated = start(pc, clock)[0].sample().gpus
-    assert dict(dedicated.engines) == {"3D": 0.25, "Decode": 0.04}
+    assert dict(dedicated.engines) == {"3D": 0.25, "Decode": 0.04, "Copy": 0.9}
     assert dict(integrated.engines) == {"Video": 0.07}
+
+
+def test_new_figures_of_memory(clock):
+    pc = fake_pcs.two_gpus()
+    pc.system_now = SystemState(1, 38 * GB, 70 * GB, 9.0, kernel=2 * GB, page_size=4096)
+    pc.modules = MemoryModules("DDR5", 4800)
+    change(pc, memory_modified={"": 1.0 * GB}, memory_pages={"": 256.0})
+    sampler, _ = start(pc, clock)
+    m = sampler.sample().memory
+    assert (m.modified, m.paging, m.kernel) == (GB, 2**20, 2 * GB)
+    assert sampler.topology.modules == MemoryModules("DDR5", 4800)
+
+
+# --- what a graphics card says about itself ---------------------------------------------------
+
+HOT = GpuFigures(temperature=60, hottest=90, clock=2e9, power=0.5, fan=0)
+
+
+def one_gpu():
+    pc = fake_pcs.two_gpus()
+    pc.gpu_list = [DEDICATED, SOFTWARE]
+    pc.figures = {DEDICATED.luid: HOT}
+    return pc
+
+
+def test_figures_are_read_only_while_wanted_and_every_other_second(clock):
+    pc = one_gpu()
+    sampler, _ = start(pc, clock)
+    assert sampler.sample().gpu.figures is None
+    assert pc.figure_reads == []
+    sampler.gpu_figures = True
+    for _ in range(6):
+        clock.now += 1
+        assert sampler.sample().gpu.figures == HOT
+    assert pc.figure_reads == [DEDICATED.luid] * 3
+
+
+def test_a_figure_that_is_gone_is_unknown_rather_than_left_out(clock):
+    pc = one_gpu()
+    sampler, _ = start(pc, clock)
+    sampler.gpu_figures = True
+    sampler.sample()
+    pc.figures = {DEDICATED.luid: dataclasses.replace(HOT, clock=None)}
+    clock.now += 5
+    figures = sampler.sample().gpu.figures
+    assert math.isnan(figures.clock)
+    assert (figures.temperature, figures.memory_clock) == (60, None)
+
+
+def test_failure_of_the_figures_leaves_the_card(clock, caplog):
+    pc = one_gpu()
+    pc.gpu_figures = lambda _luid: 1 / 0
+    sampler, _ = start(pc, clock)
+    sampler.gpu_figures = True
+    gpu = sampler.sample().gpu
+    assert (gpu.figures, gpu.usage) == (GpuFigures(), 0.6)
+
+
+def test_a_card_that_can_sleep_is_not_asked_while_it_does_nothing(clock):
+    pc = fake_pcs.two_gpus(dedicated=0.0)
+    pc.samples[0].gpu_engines[engine(11, DEDICATED.luid, 5, "VideoDecode")] = 0.0
+    pc.figures = {DEDICATED.luid: HOT, INTEGRATED.luid: GpuFigures(clock=1e9)}
+    sampler, _ = start(pc, clock)
+    sampler.gpu_figures = True
+    sampler.pinned_gpu = "Dedicated"
+    for _ in range(5):
+        clock.now += 1
+        assert sampler.sample().gpu.figures is None  # not asked, which is not the same as giving nothing
+    assert pc.figure_reads == []
+    pc.samples[0].gpu_engines[engine(10, DEDICATED.luid, 0)] = 30.0  # it works now
+    clock.now += 1
+    assert sampler.sample().gpu.figures == HOT
+    pc.samples[0].gpu_engines[engine(10, DEDICATED.luid, 0)] = 0.0
+    clock.now += IN_USE_S + 1
+    asked = len(pc.figure_reads)
+    figures = sampler.sample().gpu.figures
+    assert math.isnan(figures.temperature)
+    assert len(pc.figure_reads) == asked
+    sampler.pinned_gpu = "Integrated"  # it draws the desktop, so it is awake anyway
+    clock.now += 1
+    assert sampler.sample().gpu.figures.clock == 1e9
 
 
 def adapter(name, received=None, sent=None, connected=True, kind="Ethernet", link=10**9):
@@ -569,3 +651,90 @@ def test_real_state_of_the_pc():
     assert state.processes > 10
     assert 0 < state.committed <= state.commit_limit
     assert state.up_time > 0
+
+
+def test_cards_can_sleep_beside_another_even_if_none_is_known_to_share_memory(clock):
+    pc = fake_pcs.two_gpus(dedicated=0.0)
+    pc.samples[0].gpu_engines[engine(11, DEDICATED.luid, 5, "VideoDecode")] = 0.0
+    pc.gpu_list = [dataclasses.replace(INTEGRATED, shares_memory=False), DEDICATED, SOFTWARE]
+    pc.figures = {DEDICATED.luid: HOT}
+    sampler, _ = start(pc, clock)
+    sampler.gpu_figures = True
+    sampler.pinned_gpu = "Dedicated"
+    for _ in range(3):
+        clock.now += 1
+        assert sampler.sample().gpu.figures is None
+    assert pc.figure_reads == []
+
+
+def test_only_card_of_a_pc_is_asked_while_it_does_nothing(clock):
+    pc = one_gpu()
+    pc.samples[0] = dataclasses.replace(pc.samples[0], gpu_engines={engine(10, DEDICATED.luid, 0): 0.0})
+    sampler, _ = start(pc, clock)
+    sampler.gpu_figures = True
+    clock.now += IN_USE_S + 1
+    assert sampler.sample().gpu.figures == HOT
+
+
+def test_other_cards_say_which_figures_they_have_given(clock):
+    pc = fake_pcs.two_gpus()
+    pc.figures = {DEDICATED.luid: HOT, INTEGRATED.luid: GpuFigures(clock=1e9)}
+    sampler, _ = start(pc, clock)
+    sampler.gpu_figures = True
+    sampler.pinned_gpu = "Integrated"
+    reading = sampler.sample()
+    assert [g.figures for g in reading.gpus] == [GpuFigures(clock=1e9), None]
+    sampler.pinned_gpu = "Dedicated"
+    clock.now += 1
+    reading = sampler.sample()
+    assert reading.gpus[1] is reading.gpu
+    sampler.pinned_gpu = "Integrated"
+    clock.now += 1
+    figures = sampler.sample().gpus[1].figures
+    assert math.isnan(figures.temperature)
+    assert figures.memory_clock is None  # that one it never gave
+
+
+def test_main_memory_of_a_card_missing_in_one_sample(clock):
+    pc = fake_pcs.two_gpus()
+    sampler, _ = start(pc, clock)
+    assert [g.shared for g in sampler.sample().gpus] == [None, GB]
+    change(pc, gpu_shared=None)
+    clock.now += 1
+    integrated, dedicated = sampler.sample().gpus
+    assert integrated.shared is None
+    assert math.isnan(dedicated.shared)
+    never, _ = start(pc, clock)
+    assert never.sample().gpus[1].shared is None
+
+
+FIGURES = {"memory_free": {"": 4.0 * GB}, "memory_modified": {"": 1.0 * GB}}
+
+
+def test_figures_of_the_memory_that_this_pc_gives(clock):
+    pc = fake_pcs.two_gpus()
+    change(pc, **FIGURES, memory_pages={"": 100.0})
+    pc.system_now = SystemState(1, 38 * GB, 70 * GB, 9.0)
+    whole = pc.samples[0]
+    sampler, first = start(pc, clock)
+    assert first.memory.paging is None
+    assert "paging" in first.memory_gives  # it is only a second away
+    known = sampler.sample()
+    assert known.memory.paging > 0
+    pc.samples = [dataclasses.replace(whole, memory_free=None, memory_modified=None, memory_pages=None)]
+    clock.now += 1
+    missing = sampler.sample()
+    assert (missing.memory.free, missing.memory.paging) == (None, None)
+    assert missing.memory_gives == known.memory_gives >= {"free", "modified", "paging"}
+
+
+def test_paging_that_windows_does_not_count_is_given_up(clock):
+    pc = fake_pcs.two_gpus()
+    change(pc, **FIGURES)
+    sampler, _ = start(pc, clock)
+    given = []
+    for _ in range(4):
+        given.append("paging" in sampler.sample().memory_gives)
+        clock.now += 1
+    assert given[-1] is False
+    assert given == sorted(given, reverse=True)

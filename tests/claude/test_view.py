@@ -1,14 +1,16 @@
 """Tests for the view model: database state plus the current time to what the UI shows."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from sys_stat_widgets.claude import store
-from sys_stat_widgets.claude.models import LimitSnapshot, MessageUsage, Split, Usage
+from sys_stat_widgets.claude.models import Caveats, DayUsage, LimitSnapshot, MessageUsage, Split, Usage
 from sys_stat_widgets.claude.view import (
     LastPoll,
+    assign_colors,
     bar_color,
     build_view,
     empty_view,
@@ -19,7 +21,7 @@ from sys_stat_widgets.claude.view import (
     share,
     window_label,
 )
-from sys_stat_widgets.config import Config
+from sys_stat_widgets.config import ClaudeSplit, Config
 
 TZ = ZoneInfo("America/Los_Angeles")
 NOW = datetime(2026, 12, 23, 9, 18, tzinfo=TZ).astimezone(UTC)  # a Wednesday
@@ -340,7 +342,7 @@ def test_usage_of_an_empty_database(conn):
     assert v.now == NOW
 
 
-def test_usage_cost_by_type_and_family(conn):
+def test_usage_cost_by_type_and_model(conn):
     m = 1_000_000
     store.upsert_messages(
         conn,
@@ -356,9 +358,11 @@ def test_usage_cost_by_type_and_family(conn):
     assert today.cost.output == pytest.approx(20 + 40)
     assert today.cost.cache_write == pytest.approx(5 + 8)
     assert today.cost.cache_read == pytest.approx(2)
-    assert list(today.by_family) == ["Opus", "Haiku"]
-    assert today.by_family["Opus"] == (15 * m, pytest.approx(79))
-    assert today.by_family["Haiku"] == (m, pytest.approx(1))
+    assert today.by_model == {
+        "Opus 5.6": (14 * m, pytest.approx(39)),
+        "Opus 5.5": (m, pytest.approx(40)),
+        "Haiku 4.5": (m, pytest.approx(1)),
+    }
     assert (today.untyped_tokens, today.unpriced_tokens, today.guessed_tokens) == (0, 0, 0)
 
 
@@ -392,14 +396,22 @@ def test_guessed_and_unpriced_tokens(conn):
     )
     today = view(conn).today
     assert (today.guessed_tokens, today.unpriced_tokens) == (10, 5)
-    assert today.by_family["Other"] == (1_000_005, pytest.approx(8))
+    assert today.by_model["gpt-x"] == (5, 0)
+    assert today.by_model["Mythos 5.2"] == (1_000_000, pytest.approx(8))
+
+
+def test_ids_of_the_same_model_are_one(conn):
+    ids = ("claude-haiku-4-5", "claude-haiku-4-5-20251001", "us.anthropic.claude-haiku-4-5-20251001-v1:0")
+    store.upsert_messages(conn, [usage_message(i, model, (1_000_000, 0, 0, 0)) for i, model in enumerate(ids)])
+    assert view(conn).today.by_model == {"Haiku 4.5": (3_000_000, pytest.approx(3))}
 
 
 def test_backfilled_days_have_tokens_without_types_or_cost(conn):
     day = date(2026, 12, 20)
     store.upsert_backfill(conn, {(day, "claude-sonnet-5-6"): 40, (day, "claude-opus-5-5"): 2})
     v = view(conn)
-    expected = Usage(untyped_tokens=42, by_family={"Opus": (2, 0.0), "Sonnet": (40, 0.0)})
+    caveats = {"Opus 5.5": Caveats(untyped_tokens=2), "Sonnet 5.6": Caveats(untyped_tokens=40)}
+    expected = Usage(untyped_tokens=42, by_model={"Opus 5.5": (2, 0.0), "Sonnet 5.6": (40, 0.0)}, caveats=caveats)
     assert v.usage_days[-4].day == day
     assert v.usage_days[-4].usage == v.week == v.month == expected
     assert v.week.total_tokens == 42
@@ -429,6 +441,99 @@ def test_today_begins_at_local_midnight(conn):
     assert [u.total_tokens for u in (v.today, v.week, v.month)] == [7, 107, 107]
 
 
+# --- models since a limit's window began ------------------------------------------------------
+
+
+def in_window(conn, key, resets_in):
+    store.save_limit_snapshots(conn, [snap(key, resets_in=resets_in)])
+    return row(conn, key).by_model
+
+
+@pytest.mark.parametrize(
+    ("key", "length", "resets_in"),
+    [
+        ("five_hour", timedelta(hours=5), timedelta(hours=2)),
+        ("five_hour", timedelta(hours=5), timedelta(minutes=1)),
+        ("seven_day", timedelta(days=7), timedelta(days=2, hours=3)),
+        ("seven_day", timedelta(days=7), timedelta(days=6, hours=23)),
+        ("seven_day", timedelta(days=7), timedelta(minutes=5)),
+    ],
+)
+def test_models_since_the_window_began(conn, key, length, resets_in):
+    since = length - resets_in
+    second = timedelta(seconds=1)
+    ages = [since + second, since, since - second, since / 2, timedelta(0)]
+    store.upsert_messages(
+        conn, [usage_message(i, "claude-opus-5-6", (10**i, 0, 0, 0), age) for i, age in enumerate(ages)]
+    )
+    assert in_window(conn, key, resets_in)["Opus 5.6"][0] == 11_110
+
+
+def test_a_window_from_before_midnight(conn):
+    """It is 9:18 AM; this one began at 11 PM. Whole days after the first are taken from what is known of them."""
+    now = datetime(2026, 12, 23, 3, 0, tzinfo=TZ).astimezone(UTC)
+    limit = LimitSnapshot("five_hour", 1.0, now + timedelta(hours=1), now, "api")
+    store.save_limit_snapshots(conn, [limit])
+    at = {1: timedelta(hours=4, minutes=1), 10: timedelta(hours=3, minutes=30), 100: timedelta(hours=1)}
+    store.upsert_messages(conn, [message(n, now - age, n) for n, age in at.items()])
+    rows = build_view(conn, now, Config(), None, tz=TZ).limits
+    assert rows[0].by_model["Opus 5.5"][0] == 110
+
+
+def test_a_weekly_limit_of_one_model_lists_its_family(conn):
+    ids = ("claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-mythos-5-2", "gpt-x")
+    store.upsert_messages(conn, [usage_message(i, model, (5, 0, 0, 0)) for i, model in enumerate(ids)])
+    day = timedelta(days=1)
+    assert set(in_window(conn, "seven_day_opus", day)) == {"Opus 5.6", "Opus 5.5"}
+    assert set(in_window(conn, "seven_day_mythos", day)) == {"Mythos 5.2"}
+    assert in_window(conn, "seven_day_haiku", day) == {}  # known, but not used
+    assert in_window(conn, "seven_day_oauth_apps", day) is None  # not a model
+    assert len(in_window(conn, "seven_day", day)) == 5
+
+
+@pytest.mark.parametrize(
+    ("key", "resets_in"),
+    [
+        ("five_hour", None),
+        ("five_hour", timedelta(minutes=-1)),
+        ("five_hour", timedelta(0)),
+        ("five_hour", timedelta(hours=6)),  # it can't have begun yet
+        ("seven_day", timedelta(minutes=-1)),
+        ("extra_usage", timedelta(hours=1)),  # nobody knows how long that is
+    ],
+)
+def test_no_models_without_a_known_window(conn, key, resets_in):
+    store.upsert_messages(conn, [usage_message(1, "claude-opus-5-6", (5, 0, 0, 0))])
+    assert in_window(conn, key, resets_in) is None
+
+
+def test_looking_up_the_window_uses_the_index(conn):
+    plan = conn.execute(f"EXPLAIN QUERY PLAN {store._USAGE_SQL}", (1, "a", "b")).fetchall()
+    assert "COVERING INDEX message_usage_ts" in plan[0]["detail"]
+
+
+# --- colors of models -------------------------------------------------------------------------
+
+
+def test_the_four_largest_models_have_colors(conn):
+    models = [("opus-5-6", 100, 0), ("sonnet-5-6", 100, 80), ("haiku-4-5", 100, 1), ("fable-5-2", 100, 50)]
+    messages = [
+        usage_message(i, f"claude-{m}", (n * 1000, 0, 0, 0), timedelta(days=d)) for i, (m, n, d) in enumerate(models)
+    ]
+    messages.append(usage_message(9, "gpt-x", (10**9, 0, 0, 0)))  # the most tokens, but without a price
+    store.upsert_messages(conn, messages)
+    v = view(conn)
+    assert v.model_colors == {}  # by type
+    colors = replace(v, split=ClaudeSplit.MODEL).model_colors
+    assert list(colors) == ["Fable 5.2", "Opus 5.6", "Sonnet 5.6", "Haiku 4.5"]
+    assert colors == {"Fable 5.2": "model1", "Haiku 4.5": "model2", "Opus 5.6": "model3", "Sonnet 5.6": "model4"}
+    for days in (7, 30, 90):
+        assert replace(v, split=ClaudeSplit.MODEL, chart_days=days).model_colors == colors
+    # Haiku overtakes Sonnet: both keep their colors.
+    store.upsert_messages(conn, [usage_message(10, "claude-haiku-4-5", (10**6, 0, 0, 0))])
+    assert replace(view(conn), split=ClaudeSplit.MODEL).model_colors == colors
+
+
 def test_plan_and_age_of_the_tokens(conn):
     v = view(conn, plan="Max", last_ingest=NOW - timedelta(seconds=75))
     assert (v.plan, v.tokens_read_at) == ("Max", NOW - timedelta(seconds=75))
@@ -449,3 +554,38 @@ def test_times_are_those_of_the_place_the_pc_is_in_now(conn, monkeypatch):
     built = build_view(conn, now, Config(), None)
     assert built.usage_days[-1].day == date(2026, 12, 24)
     assert short_resets(next(r for r in built.limits if r.key == "seven_day"), now)[0] == "Sat 5:30 AM"
+
+
+def test_a_limit_carries_what_its_cost_leaves_out_or_guesses(conn):
+    ids = ("claude-opus-9", "claude-sonnet-5-6", "gpt-x")
+    store.upsert_messages(conn, [usage_message(i, model, (10**i, 0, 0, 0)) for i, model in enumerate(ids)])
+    store.save_limit_snapshots(
+        conn,
+        [snap(key, resets_in=timedelta(days=1)) for key in ("seven_day", "seven_day_opus", "seven_day_sonnet")],
+    )
+    assert row(conn, "seven_day").caveats == Caveats(guessed_tokens=1, unpriced_tokens=100)
+    assert row(conn, "seven_day_opus").caveats == Caveats(guessed_tokens=1)  # only of its family
+    assert row(conn, "seven_day_sonnet").caveats == Caveats()
+
+
+def test_a_limit_counts_backfilled_tokens_but_not_those_of_its_first_day(conn):
+    today = date(2026, 12, 23)
+    first = today - timedelta(days=6)  # the window resets in a day, so it began 6 days ago
+    store.upsert_backfill(conn, {(first, "claude-opus-5-6"): 1, (first + timedelta(days=1), "claude-opus-5-6"): 20})
+    store.save_limit_snapshots(conn, [snap("seven_day", resets_in=timedelta(days=1))])
+    found = row(conn, "seven_day")
+    assert found.by_model == {"Opus 5.6": (20, 0.0)}
+    assert found.caveats == Caveats(untyped_tokens=20)
+
+
+def test_a_model_keeps_its_color_and_a_new_one_takes_the_free_one():
+    def days(**tokens):
+        return [DayUsage(date(2026, 12, 23), Usage(by_model={name: (n, 0.0) for name, n in tokens.items()}))]
+
+    before = assign_colors(days(b=50, c=40, d=30, e=20), {})
+    assert before == {"b": "model1", "c": "model2", "d": "model3", "e": "model4"}
+    # "a" comes first by name and takes the place of "c". By name alone every color would move.
+    after = assign_colors(days(a=60, b=50, d=30, e=20, c=1), before)
+    assert after == {"a": "model2", "b": "model1", "d": "model3", "e": "model4"}
+    assert list(after) == ["a", "b", "d", "e"]  # the largest first
+    assert before == {"b": "model1", "c": "model2", "d": "model3", "e": "model4"}  # not changed

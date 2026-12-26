@@ -165,6 +165,21 @@ def test_floating_strip_cannot_reserve_space(window):
     assert "docked" in window.groups.layer_note.text()
 
 
+def test_normal_window_and_direction_are_for_a_floating_strip(window):
+    page = window.groups
+    assert not page.layer.buttons[Layer.NORMAL].isEnabled()
+    assert not page.floating.isEnabled()
+    page.edge.buttons[Edge.FLOAT].click()
+    assert page.floating.isEnabled()
+    assert page.flat.buttons[False].isChecked()
+    page.flat.buttons[True].click()
+    page.layer.buttons[Layer.NORMAL].click()
+    assert (strip(window).flat, strip(window).layer) == (True, Layer.NORMAL)
+    page.edge.buttons[Edge.LEFT].click()
+    assert page.layer.buttons[Layer.TOP].isChecked()
+    assert (strip(window).flat, strip(window).layer) == (True, Layer.NORMAL)  # remembered
+
+
 def test_glass(window):
     window.tone.buttons[Theme.LIGHT].click()
     window.groups.transparency.setValue(95)
@@ -590,6 +605,23 @@ def test_group_is_dragged_in_the_map(two, mapped):
     assert (group, display, edge) == (0, "DELL/1", Edge.RIGHT)
     assert 0 < part <= 1
     assert two.saved[-1].strips[0].edge is Edge.RIGHT
+
+
+def test_map_shows_floating_groups_as_they_lie(two, mapped):
+    upright, flat = (replace(s, edge=Edge.FLOAT, flat=f) for s, f in zip(TWO.strips, (False, True), strict=True))
+    two.set_config(replace(TWO, strips=(upright, flat)))
+    places = (("DELL/1", Rect(640, 144, 64, 900)), ("LG/2", Rect(900, 720, 1600, 64)))
+    two.set_facts(replace(FACTS, places=places))
+    first, second = (b.geometry() for b in mapped.blocks)
+    assert first.height() > 26 == second.height()
+    assert second.width() > first.width() == 92
+    saved = len(two.saved)
+    grab = second.topLeft() + QPoint(10, 10)
+    pull(mapped.blocks[1], grab + QPoint(0, 8))  # it goes where it is put
+    (floated,) = (c.strips[1] for c in two.saved[saved:])
+    assert floated.flat
+    assert abs(floated.x - 900) < 20
+    assert abs(floated.y - 720 - 8 * 1440 / 120) < 20
 
 
 def test_group_dropped_in_the_middle_of_the_map_floats(two, mapped):

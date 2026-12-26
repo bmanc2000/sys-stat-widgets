@@ -10,7 +10,20 @@ from sys_stat_widgets import history
 from sys_stat_widgets.config import GRAPH_MINUTES, GadgetId
 from sys_stat_widgets.history import Trace, highest
 from sys_stat_widgets.ui import theme as themes
-from sys_stat_widgets.ui.designs.base import Box, Drawing, Line, Shape, Span, Spot, Text, baseline, load_color, runs
+from sys_stat_widgets.ui.designs.base import (
+    GUTTER,
+    Box,
+    Drawing,
+    Line,
+    Shape,
+    Span,
+    Spot,
+    Text,
+    baseline,
+    letters,
+    load_color,
+    runs,
+)
 from sys_stat_widgets.ui.tables import LEFT, LINE, SIZE, TOP, draw_table
 from sys_stat_widgets.view import (
     UNKNOWN,
@@ -27,6 +40,8 @@ from sys_stat_widgets.view import (
 if TYPE_CHECKING:
     from array import array
     from collections.abc import Callable
+
+    from sys_stat_widgets.colors import Paint
 
 GADGETS = (GadgetId.CPU, GadgetId.GPU, GadgetId.NETWORK)
 
@@ -58,7 +73,8 @@ def _cpu(view: View, minutes: int, room: tuple[float, float], under_pointer: Spo
     width = max(_WIDE, cores.width)
     shapes, spots = _head(f"CPU {percent(view.reading.cpu)}", width, minutes, under_pointer)
     y = TOP + _HEAD
-    shapes += plot(trace.last(history.CPU, seconds), LEFT, y, width, 44, 1, "load")
+    shapes += plot(trace.last(history.CPU, seconds), LEFT, y, width, 44, 1, view.paint(GadgetId.CPU))
+    pair = view.pair(GadgetId.CPU)
     y += 44 + 10
     for column, names in enumerate(cores.columns):
         x = LEFT + column * (cores.cell + _CORE_GAP)
@@ -67,7 +83,7 @@ def _cpu(view: View, minutes: int, room: tuple[float, float], under_pointer: Spo
             load, base = loads[i], baseline(top, LINE, SIZE)
             shapes.append(Text(x, base, name, "dim", SIZE))
             if cores.graph:
-                color = "load" if load is None else load_color(load)
+                color = "load" if load is None else load_color(load, pair)
                 at = top + (LINE - cores.tall) / 2
                 values = trace.last(history.core(i), seconds)
                 shapes += plot(values, x + cores.label, at, cores.graph, cores.tall, 1, color)
@@ -135,12 +151,12 @@ def _gpu(view: View, minutes: int, _room: tuple[float, float], under_pointer: Sp
     width = max(_NARROW, math.ceil(themes.text_width(label + amount, SIZE)) + 16)
     shapes, spots = _head(f"GPU {percent(gpu_load(view.reading))}", width, minutes, under_pointer)
     y = TOP + _HEAD
-    shapes += plot(trace.last(history.gpu(luid), seconds), LEFT, y, width, 56, 1, "load")
+    shapes += plot(trace.last(history.gpu(luid), seconds), LEFT, y, width, 56, 1, view.paint(GadgetId.GPU))
     y += 56 + 8
     base = baseline(y, LINE, SIZE)
     shapes += [Text(LEFT, base, label, "dim", SIZE), Text(LEFT + width, base, amount, size=SIZE, align="right")]
     y += LINE + 2
-    shapes += plot(trace.last(history.gpu_memory(luid), seconds), LEFT, y, width, 28, 1, "load")
+    shapes += plot(trace.last(history.gpu_memory(luid), seconds), LEFT, y, width, 28, 1, view.paint(GadgetId.GPU))
     return Drawing(width + 2 * LEFT, y + 28 + TOP, tuple(shapes), spots)
 
 
@@ -162,8 +178,10 @@ def _network(view: View, minutes: int, _room: tuple[float, float], under_pointer
     table, table_width, table_height = draw_table(rows, LEFT, y + _NETWORK_HEIGHT + 8)
     width = max(_NARROW, table_width)
     shapes, spots = _head("Network", width, minutes, under_pointer)
-    shapes += plot(down, LEFT, y, width, height, unit * height, "in")
-    shapes += plot(up, LEFT, y + height, width, below, unit * below, "out", hanging=True)
+    left, wide, most, paints = LEFT + GUTTER, width - GUTTER, unit * height, view.directions
+    shapes += letters(LEFT, y + height, height, below)
+    shapes += plot(down, left, y, wide, height, most, paints[0])
+    shapes += plot(up, left, y + height, wide, below, unit * below, paints[1], hanging=True, full=most)
     return Drawing(width + 2 * LEFT, y + _NETWORK_HEIGHT + 8 + table_height + TOP, (*shapes, *table), spots)
 
 
@@ -203,11 +221,14 @@ def plot(
     width: float,
     height: float,
     top: float,
-    color: str,
+    paint: Paint,
     hanging: bool = False,
+    full: float = 0,
 ) -> list[Shape]:
-    """A graph in a box with its corner at ``x``, ``y``, standing on its lower edge or hanging from its upper one."""
+    """A graph in a box with its corner at ``x``, ``y``, standing on its lower edge or hanging from its upper one.
+    ``full``: see ``runs``.
+    """
     base = y + 1 if hanging else y + height - 1
     tall = (height - 2) * (1 if hanging else -1)
     line = Line(x, base, x + width, base, "track", 1)
-    return [line, *runs(values, x, base, width / (len(values) - 1), tall, top, color)]
+    return [line, *runs(values, x, base, width / (len(values) - 1), tall, top, paint, full)]

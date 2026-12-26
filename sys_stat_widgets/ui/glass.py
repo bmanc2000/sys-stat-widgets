@@ -29,16 +29,18 @@ _MOUSE_LOST_MS = 50
 class Backing:
     """The blur behind one window, and the window's layer. Call ``follow`` after the window changed in any way."""
 
-    def __init__(self, window: QWidget) -> None:
-        self._window = window
+    def __init__(self, window: QWidget, ordinary: bool = False) -> None:
+        """An ``ordinary`` window is stacked by Windows alone."""
+        self._window, self._ordinary = window, ordinary
         self.panes: tuple[Shape, ...] = ()
         self.scale = 1.0
         self.wanted = True  # blur is on in the settings
-        self.on_top: bool | None = True  # None: like any other window
+        self.on_top: bool | None = True  # False: behind all others; None: like any other window
         self.concealed = False  # the window is there but fully transparent
         self._glass = native.Glass()
         self._refused = False  # Windows can't or may not blur now
-        self._layer: object = None
+        self._layer: object = None  # the one Windows was last asked for, and for which handle
+        self._hidden = True
         self._shapes: object = None
         self._rect: object = None
         self._showing = False
@@ -66,13 +68,16 @@ class Backing:
         """Make the glass match the window's place, size, scaling, visibility and layer."""
         hwnd = self.handle()
         if not self._window.isVisible() or self._window.isMinimized() or not hwnd:
-            self._layer = None  # showing a window again puts it in front
+            self._hidden = True
             self._hide()
             return
-        if self._layer != (hwnd, self.on_top):
-            self._layer = (hwnd, self.on_top)
-            if self.on_top is not None:
+        chosen, shown = self._layer != (hwnd, self.on_top), self._hidden
+        self._layer, self._hidden = (hwnd, self.on_top), False
+        if self.on_top is not None:
+            if chosen or shown:
                 zorder.set_on_top(hwnd, self.on_top)
+        elif chosen and not self._ordinary:
+            zorder.bring_forward(hwnd)
         if not self.wanted or self.concealed:
             self._hide()
             return
@@ -95,6 +100,32 @@ class Backing:
         self.restack()  # before it shows
         if not self._showing:
             self._showing = self._glass.show()
+
+    def above(self) -> int:
+        """While it is hidden: the window it belongs beneath when it shows again, or 0 if that does not matter.
+
+        Windows puts a window that is shown before all others. For one that is like any other window that is only right
+        if the user asked for it, not after a full-screen app has ended.
+        """
+        hwnd = self.handle()
+        kept = self.on_top is None and not self._ordinary and self._layer == (hwnd, None)
+        return zorder.window_above(hwnd) if kept else 0
+
+    def go_beneath(self, above: int) -> None:
+        zorder.place_below(self.handle(), above)
+        self.restack()
+
+    def rise(self) -> None:
+        """Before other windows, without making it the active one, if it is like any other window."""
+        if self.on_top is None and not self._ordinary and self._window.isVisible():
+            zorder.bring_forward(self.handle())
+            self.restack()
+
+    def come_forward(self) -> zorder.Front:
+        """Bring it before other windows and make it the active one. Only as the answer to a click: Windows allows it
+        then.
+        """
+        return zorder.Front(self.handle())
 
     def restack(self) -> None:
         """Go back directly beneath the window. Moving the glass sends the window no message, so this can't loop."""
@@ -148,7 +179,9 @@ class Backing:
 
 
 class GlassWindow(QWidget):
-    """A frameless window without a taskbar entry that never takes the keyboard focus, unless it is an ordinary one."""
+    """A frameless window without a taskbar entry that a click does not make the active one, unless it is an ordinary
+    one. A strip that is not kept on top asks for that itself.
+    """
 
     watches_display = False  # whether it wants to know when the display goes off or on
 
@@ -169,7 +202,8 @@ class GlassWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.theme = Theme.DARK
         self.opacity = 1.0
-        self.backing = Backing(self)
+        self.ordinary = ordinary
+        self.backing = Backing(self, ordinary)
         self._session_watched = 0  # the handle Windows reports locking and unlocking to
         self._display_watch = 0
         self._renew_timer = QTimer(self)
@@ -228,6 +262,14 @@ class GlassWindow(QWidget):
         self.move((pointer - grab).toPoint())
 
     @override
+    def setVisible(self, visible: bool) -> None:
+        # Qt sends its event before Windows shows the window, so its place can only be put right afterwards.
+        above = self.backing.above() if visible and not self.isVisible() else 0
+        super().setVisible(visible)
+        if above:
+            self.backing.go_beneath(above)
+
+    @override
     def event(self, e: QEvent) -> bool:
         handled = super().event(e)
         if e.type() in _FOLLOWED:
@@ -255,7 +297,8 @@ class GlassWindow(QWidget):
                 QTimer.singleShot(_MOUSE_LOST_MS, self, self._check_mouse)
         if event is not None:
             self.noticed(event)
-        return False, 0
+        # Only an ordinary window can be closed by the user. A strip that was clicked would get Alt+F4 too.
+        return event is Event.CLOSE and not self.ordinary, 0
 
     def noticed(self, event: Event) -> None:
         """Windows told this window about something. Called while Windows waits, so be quick."""

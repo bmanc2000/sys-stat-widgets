@@ -141,3 +141,16 @@ def test_cost_by_type():
 def test_ids_of_cloud_platforms_and_aliases(model, same_as):
     assert quote(model) == quote(same_as)
     assert not quote(model).guessed
+
+
+@pytest.mark.parametrize(
+    ("model", "same_as"),
+    [
+        ("anthropic/claude-opus-4.5", "claude-opus-4-5"),
+        ("claude-opus-4.1", "claude-opus-4-1"),
+        ("anthropic/claude-haiku-4.5", "claude-haiku-4-5"),
+    ],
+)
+def test_versions_with_a_dot(model, same_as):
+    assert quote(model) == quote(same_as)
+    assert not quote(model).guessed

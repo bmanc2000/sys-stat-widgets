@@ -47,7 +47,7 @@ class Content:
 
     def __init__(self, config: StripConfig, drawings: dict[GadgetId, Drawing]) -> None:
         self.drawings = drawings
-        self._design, self._vertical = get_design(config.design), placement.is_vertical(config.edge)
+        self._design, self._vertical = get_design(config.design), config.upright
         self._items = list(drawings.items())
         self._layouts: dict[int, Layout] = {}
 

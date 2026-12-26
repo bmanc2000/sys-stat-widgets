@@ -3,20 +3,21 @@
 ``tz`` arguments default to the zone the PC is in now (None).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import TYPE_CHECKING, Literal
 
 from sys_stat_widgets.claude import store
-from sys_stat_widgets.claude.models import FAMILIES, DayUsage, Split, Usage, model_family
+from sys_stat_widgets.claude.models import ByModel, Caveats, DayUsage, Split, Usage, model_family, model_name, ranked
 from sys_stat_widgets.claude.pace import CORE_WINDOWS, STALE_S
 from sys_stat_widgets.claude.pricing import quote
-from sys_stat_widgets.config import ClaudeMeasure
+from sys_stat_widgets.config import ClaudeMeasure, ClaudeSplit
 from sys_stat_widgets.view import UNKNOWN
 from sys_stat_widgets.win32 import localtime
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Mapping
 
     from sys_stat_widgets.claude.models import LimitSnapshot
     from sys_stat_widgets.config import Config
@@ -36,6 +37,8 @@ REFRESH_FAILED_TEXT = "Couldn't refresh, see sys-stat-widgets.log"
 _WEEK_DAYS = 7
 _MONTH_DAYS = 30
 _USAGE_DAYS = 90
+MODEL_COLORS = ("model1", "model2", "model3", "model4")  # of the largest models, by their names in the theme
+OTHER_MODELS = "dim"  # the color of all others together
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +55,8 @@ class LimitRow:
     source: str | None
     captured_at: datetime | None
     resets_at: datetime | None = None
+    by_model: ByModel | None = None  # since its window began; None if that, or which models count, is not known
+    caveats: Caveats = field(default_factory=Caveats)  # of the tokens in by_model
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +83,32 @@ class ClaudeView:
     tokens_read_at: datetime | None = None  # the last scan of the session logs since start
     refresh_error: str | None = None  # why these numbers could not be renewed
     measure: ClaudeMeasure = ClaudeMeasure.COST  # of the chart
+    split: ClaudeSplit = ClaudeSplit.TYPE
     chart_days: int = 30
+    assigned_colors: dict[str, str] = field(default_factory=dict)  # the colors the models had before
+
+    @property
+    def model_colors(self) -> dict[str, str]:
+        """The largest models of all 90 days with the colors of their bars, the largest first. Empty by type of token.
+
+        Neither the days shown nor cost or tokens change them.
+        """
+        if self.split is ClaudeSplit.TYPE:
+            return {}
+        return assign_colors(self.usage_days, self.assigned_colors)
+
+
+def assign_colors(days: list[DayUsage], previous: Mapping[str, str]) -> dict[str, str]:
+    """A color for each of the largest models of ``days``, the largest first.
+
+    A model that is still among them keeps its color of ``previous``. The others take the free colors, going by name,
+    so that the same models always get the same ones at the start.
+    """
+    largest = [name for name, *_ in ranked(_total(days).by_model)[: len(MODEL_COLORS)]]
+    colors = {name: previous[name] for name in largest if name in previous}
+    free = [color for color in MODEL_COLORS if color not in colors.values()]
+    colors.update(zip(sorted(set(largest) - colors.keys()), free, strict=False))
+    return {name: colors[name] for name in largest}
 
 
 def format_tokens(n: int) -> str:
@@ -224,23 +254,30 @@ def current_limits(snaps: dict[str, LimitSnapshot], last_poll: LastPoll | None) 
     }
 
 
-def _day_usage(rows: store.DayRows) -> DayUsage:
-    """One day's tokens with their estimated cost."""
+def _usage(messages: list[store.UsageRow], backfill: dict[str, int] | None = None) -> Usage:
+    """Tokens with their estimated cost."""
+    backfill = backfill or {}
     tokens, cost = Split(), Split()
     unpriced = guessed = 0
-    families: dict[str, tuple[int, float]] = {}
+    by_model: ByModel = {}
+    caveats: dict[str, Caveats] = {}
 
-    def add_family(model: str, count: int, dollars: float) -> None:
-        family = model_family(model)
-        so_far = families.get(family, (0, 0.0))
-        families[family] = (so_far[0] + count, so_far[1] + dollars)
+    def add_model(model: str, count: int, dollars: float, caveat: Caveats) -> None:
+        if count:
+            name = model_name(model)
+            so_far = by_model.get(name, (0, 0.0))
+            by_model[name] = (so_far[0] + count, so_far[1] + dollars)
+            if caveat != Caveats():
+                caveats[name] = caveats.get(name, Caveats()) + caveat
 
-    for r in rows.messages:
+    for r in messages:
         tokens += Split(r.input, r.output, r.cache_write, r.cache_read)
         row_cost = Split()
         found = quote(r.model, long_prompt=r.long_prompt, fast=r.fast)
+        caveat = Caveats()
         if found is None:
             unpriced += r.total
+            caveat = Caveats(unpriced_tokens=r.total)
         else:
             row_cost = found.price.cost(
                 input=r.input,
@@ -250,17 +287,67 @@ def _day_usage(rows: store.DayRows) -> DayUsage:
                 cache_read=r.cache_read,
             )
             cost += row_cost
-            guessed += r.total if found.guessed else 0
-        add_family(r.model, r.total, row_cost.total)
-    for model, count in rows.backfill.items():
-        add_family(model, count, 0.0)
-
-    by_family = {f: families[f] for f in FAMILIES if f in families and families[f][0]}
-    return DayUsage(rows.day, Usage(tokens, cost, sum(rows.backfill.values()), unpriced, guessed, by_family))
+            if found.guessed:
+                guessed += r.total
+                caveat = Caveats(guessed_tokens=r.total)
+        add_model(r.model, r.total, row_cost.total, caveat)
+    for model, count in backfill.items():
+        add_model(model, count, 0.0, Caveats(untyped_tokens=count))
+    return Usage(tokens, cost, sum(backfill.values()), unpriced, guessed, by_model, caveats)
 
 
 def _total(days: list[DayUsage]) -> Usage:
     return sum((d.usage for d in days), Usage())
+
+
+def _window_start(key: str, resets_at: datetime | None, now: datetime) -> datetime | None:
+    """When the current window of a limit began. None if that is not known, or the window has ended."""
+    if key == "five_hour":
+        length = timedelta(hours=5)
+    elif key == "seven_day" or key.startswith("seven_day_"):
+        length = timedelta(days=7)
+    else:
+        return None
+    if resets_at is None or not resets_at - length <= now < resets_at:
+        return None
+    return resets_at - length
+
+
+def _in_window(
+    conn: sqlite3.Connection, row: LimitRow, now: datetime, days: list[DayUsage], tz: tzinfo | None
+) -> Usage | None:
+    """What was used since the limit's window began; for a weekly limit of a single model only of its family.
+
+    Only ``by_model`` and ``caveats`` count for a family. The first day of the window is added up from its messages, so
+    what is known of it only from ``stats-cache.json`` is left out.
+    """
+    start = _window_start(row.key, row.resets_at, now)
+    if start is None:
+        return None
+    # Only the rest of the first day is asked for; the days after it are added up already.
+    first = localtime.in_zone(start, tz).date()
+    rest = store.usage_between(conn, start, localtime.midnight(first + timedelta(days=1), tz))
+    used = _usage(rest) + _total([d for d in days if d.day > first])
+    only = row.key.removeprefix("seven_day_") if row.key.startswith("seven_day_") else ""
+    if not only:
+        return used
+    family = model_family(only)
+    if family != "Other":
+        names = {name for name in used.by_model if model_family(name) == family}
+    else:  # a family that is not known here, or no model at all, such as "oauth_apps"
+        names = {name for name in used.by_model if only in name.lower()}
+        if not names:
+            return None
+    return Usage(
+        by_model={name: amounts for name, amounts in used.by_model.items() if name in names},
+        caveats={name: caveat for name, caveat in used.caveats.items() if name in names},
+    )
+
+
+def _with_window(row: LimitRow, used: Usage | None) -> LimitRow:
+    if used is None:
+        return row
+    return replace(row, by_model=used.by_model, caveats=sum(used.caveats.values(), Caveats()))
 
 
 def empty_view(now: datetime, tz: tzinfo | None = None) -> ClaudeView:
@@ -291,7 +378,8 @@ def build_view(
 
     today = localtime.in_zone(now, tz).date()
     day_rows = store.usage_by_day(conn, today - timedelta(days=_USAGE_DAYS - 1), today, tz)
-    usage_days = [_day_usage(rows) for rows in day_rows]
+    usage_days = [DayUsage(d.day, _usage(d.messages, d.backfill)) for d in day_rows]
+    rows = [_with_window(row, _in_window(conn, row, now, usage_days, tz)) for row in rows]
     usage_today, week, month = (_total(usage_days[-n:]) for n in (1, _WEEK_DAYS, _MONTH_DAYS))
 
     return ClaudeView(
@@ -305,5 +393,6 @@ def build_view(
         now=now,
         tokens_read_at=last_ingest,
         measure=cfg.claude_measure,
+        split=cfg.claude_split,
         chart_days=cfg.claude_days,
     )

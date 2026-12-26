@@ -47,6 +47,7 @@ class Tab(StrEnum):
 
 class SettingsWindow(FrostedWindow):
     changed = Signal(object)  # a Config
+    colors_tried = Signal(object)  # settings by name that are shown while the user tries them, and not saved
     file_requested = Signal()
     start_at_login_toggled = Signal(bool)
     arrange_requested = Signal()  # replace the groups, which the user has confirmed
@@ -66,6 +67,7 @@ class SettingsWindow(FrostedWindow):
 
         self.performance = PerformancePage()
         self.performance.changed.connect(self._apply)
+        self.performance.colors_tried.connect(self.colors_tried)
         self.claude = ClaudePage()
         self.claude.changed.connect(lambda values: self._change(**values))
         self.pages: dict[Tab, Page] = {

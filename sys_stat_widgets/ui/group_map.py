@@ -118,7 +118,7 @@ class GroupMap(QWidget):
                 groups = there.get((cell.identity, edge), [])
                 if edge is Edge.FLOAT:
                     for n in groups:
-                        self.blocks[n].setGeometry(self._floating(n, cell, inner, across))
+                        self.blocks[n].setGeometry(self._floating(n, cell, inner))
                 elif placement.is_vertical(edge):
                     x = inner.left() if edge is Edge.LEFT else inner.right() + 1 - across
                     for n, at, length in self._row(groups, cell, inner.top(), inner.height(), upright=True):
@@ -155,13 +155,19 @@ class GroupMap(QWidget):
         begins = placement.spread(wishes, start, start + room)
         return [(n, at, length) for (_, _, n), at, length in zip(found, begins, lengths, strict=True)]
 
-    def _floating(self, group: int, cell: _Cell, inner: QRect, across: int) -> QRect:
+    def _floating(self, group: int, cell: _Cell, inner: QRect) -> QRect:
+        """As thick as those at an edge, so that its name can be read, and as long as it is."""
         place = self._places[group]
         strip = self._strips[group]
+        whole, room = (cell.work.height, inner.height()) if strip.upright else (cell.work.width, inner.width())
+        length = (place[1].height if strip.upright else place[1].width) if place else whole // 5
+        across = min(_ACROSS, inner.width() // 3)
+        length = min(max(round(length / whole * room), _LEAST if strip.upright else across), room)
+        width, height = (across, length) if strip.upright else (length, _LEAST)
         x, y = (place[1].x - cell.work.x, place[1].y - cell.work.y) if place else (strip.x, strip.y)
         left = inner.left() + round(min(max(x / cell.work.width, 0), 1) * inner.width())
         top = inner.top() + round(min(max(y / cell.work.height, 0), 1) * inner.height())
-        return QRect(min(left, inner.right() + 1 - across), min(top, inner.bottom() + 1 - _LEAST), across, _LEAST)
+        return QRect(min(left, inner.right() + 1 - width), min(top, inner.bottom() + 1 - height), width, height)
 
     # --- dragging -----------------------------------------------------------------------------
 
@@ -190,6 +196,9 @@ class GroupMap(QWidget):
         across = part(at.x() - inner.x(), inner.width() - at.width())
         down = part(at.y() - inner.y(), inner.height() - at.height())
         if edge is Edge.FLOAT:
+            # Of the whole display, as ``_floating`` shows it. At its far end is where the block can't go further.
+            across = across if across == 1 else part(at.x() - inner.x(), inner.width())
+            down = down if down == 1 else part(at.y() - inner.y(), inner.height())
             self.floated.emit(block.number, cell.identity, across, down)
         else:
             self.docked.emit(block.number, cell.identity, edge, down if placement.is_vertical(edge) else across)

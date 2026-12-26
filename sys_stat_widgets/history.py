@@ -8,7 +8,7 @@ import math
 from array import array
 from typing import TYPE_CHECKING
 
-from sys_stat_widgets.view import download, upload
+from sys_stat_widgets.view import download, memory_load, upload
 
 if TYPE_CHECKING:
     from sys_stat_widgets.model import Reading, Topology
@@ -16,9 +16,9 @@ if TYPE_CHECKING:
 SECONDS = 300
 _UNKNOWN = math.nan
 
-type Key = str | tuple[str, int]  # CPU, DOWNLOAD, UPLOAD, or one of the kinds below with its number
+type Key = str | tuple[str, int]  # CPU, MEMORY, DOWNLOAD, UPLOAD, or one of the kinds below with its number
 
-CPU, DOWNLOAD, UPLOAD = "cpu", "download", "upload"
+CPU, MEMORY, DOWNLOAD, UPLOAD = "cpu", "memory", "download", "upload"
 
 
 def core(index: int) -> Key:
@@ -45,6 +45,7 @@ class Trace:
         self._last = reading.time
         values: dict[Key, float | None] = {
             CPU: reading.cpu,
+            MEMORY: memory_load(reading),
             DOWNLOAD: download(reading),
             UPLOAD: upload(reading),
         }
