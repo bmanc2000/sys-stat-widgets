@@ -96,9 +96,10 @@
 
     function Get-AppProcess {
         # Only what runs from the installed sys-stat-widgets, not one started from a source folder.
+        # The path is read once, here and below: it is gone as soon as the program ends, and an error would end the step halfway.
         $folder = "$Installed\"
         Get-Process sys-stat-widgets, pythonw -ErrorAction SilentlyContinue |
-            Where-Object { $_.Path -and ($_.Path.StartsWith($folder, 'OrdinalIgnoreCase') -or $_.Path -eq $Command) }
+            Where-Object { $path = $_.Path; $path -and ($path.StartsWith($folder, 'OrdinalIgnoreCase') -or $path -eq $Command) }
     }
 
     function Get-UnknownApp {
@@ -121,8 +122,8 @@
         # Claude Code runs sys-stat-widgets-statusline, which starts the python.exe of the installed sys-stat-widgets.
         $folder = "$Installed\"
         Get-Process sys-stat-widgets-statusline, sys-stat-widgets-claude-setup, python -ErrorAction SilentlyContinue |
-            Where-Object { $_.Path -and ($_.Path.StartsWith($folder, 'OrdinalIgnoreCase') -or
-                (($_.Name -ne 'python') -and $_.Path.StartsWith("$Bin\", 'OrdinalIgnoreCase'))) }
+            Where-Object { $path = $_.Path; $path -and ($path.StartsWith($folder, 'OrdinalIgnoreCase') -or
+                (($_.Name -ne 'python') -and $path.StartsWith("$Bin\", 'OrdinalIgnoreCase'))) }
     }
 
     function Suspend-StatusLine {
@@ -165,8 +166,8 @@
     function Get-FormerProcess {
         $folder = "$Former\"
         Get-Process winfo, pythonw, python, winfo-statusline, winfo-claude-setup -ErrorAction SilentlyContinue |
-            Where-Object { $_.Path -and ($_.Path.StartsWith($folder, 'OrdinalIgnoreCase') -or
-                ($_.Name -like 'winfo*' -and $_.Path.StartsWith("$Bin\", 'OrdinalIgnoreCase'))) }
+            Where-Object { $path = $_.Path; $path -and ($path.StartsWith($folder, 'OrdinalIgnoreCase') -or
+                ($_.Name -like 'winfo*' -and $path.StartsWith("$Bin\", 'OrdinalIgnoreCase'))) }
     }
 
     function Close-Former {

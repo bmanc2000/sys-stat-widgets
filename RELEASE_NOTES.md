@@ -19,6 +19,9 @@
 - The network graphs mark downloads with a D and uploads with a U. In Wide uploads now hang beneath downloads, on the same scale
 - The steps for connecting Google Calendar are shorter. They use Google's Personal mode, for apps that only you use
 
+## Fixed
+- Installing, updating or uninstalling could stop halfway if a program, such as Claude Code's status line, ended at that moment
+
 # 1.0.1
 
 ## Changed
