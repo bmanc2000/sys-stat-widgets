@@ -214,7 +214,7 @@ and the steps were rewritten for it. What is still to be confirmed is in [TODO.m
   9. A clock that was set back held up renewals, and also questions to the backup source and reading the logs, which was older
 - [x] Second review of steps 58 and 59, of the fixes (1 plausible finding; fixed, with a test)
   1. Where a company's settings give Claude Code another way to pay, a renewal that changed nothing was repeated, and billed, every hour
-- [ ] Test with a sign-in that has really expired
+- [x] Test with a sign-in that has really expired (confirmed by the user on 2026-12-27, on a work PC)
 - [x] Release 1.0.5
 - [x] 60. **Claude page** (asked for by the user on 2026-12-27): *Check now* says when it was checked last, by date and time. The History
   section is gone; what is wrong with the history is still said
