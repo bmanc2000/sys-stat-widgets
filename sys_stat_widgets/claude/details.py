@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 
 from sys_stat_widgets.claude.models import Caveats, Usage, ranked
 from sys_stat_widgets.claude.view import (
+    MONTHS,
     OTHER_MODELS,
     SOURCE_NAMES,
     WEEKDAYS,
@@ -24,7 +25,6 @@ if TYPE_CHECKING:
     from sys_stat_widgets.claude.models import ByModel
     from sys_stat_widgets.claude.view import ClaudeView, LimitRow
 
-_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 # Name, field of a ``Split``, and color.
 _TYPES = (
     ("Input", "input", "load"),
@@ -92,7 +92,7 @@ def gadget_details(
 
 def format_day(day: date) -> str:
     """``Thu, Dec 24``. By hand, because names must not follow the locale."""
-    return f"{WEEKDAYS[day.weekday()]}, {_MONTHS[day.month - 1]} {day.day}"
+    return f"{WEEKDAYS[day.weekday()]}, {MONTHS[day.month - 1]} {day.day}"
 
 
 def limit_details(row: LimitRow, view: ClaudeView, tz: tzinfo | None = None) -> Details:

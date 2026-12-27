@@ -95,10 +95,10 @@ def test_check_now_on_the_page(app, qtbot):
     assert not page.check_button.isEnabled()
     app.set_shown(True)
     assert page.check_button.isEnabled()
-    qtbot.waitUntil(lambda: page.check_note.text() == "Checked just now", timeout=5000)
+    qtbot.waitUntil(lambda: page.check_note.text().startswith("Last checked: "), timeout=5000)
     page.check_button.click()
     assert page.check_note.text().startswith("Checking")
-    qtbot.waitUntil(lambda: page.check_note.text() == "Checked just now", timeout=5000)
+    qtbot.waitUntil(lambda: page.check_note.text().startswith("Last checked: "), timeout=5000)
     assert len(asked) == 2
     app.set_shown(False)
     assert not page.check_button.isEnabled()

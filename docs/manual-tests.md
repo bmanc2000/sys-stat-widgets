@@ -108,7 +108,7 @@ Where Claude Code is used. Compare with claude-usage if that is installed.
 - [ ] *Connect* on the Claude page: Claude Code shows sys-stat-widgets' line, and the pop-up of a limit says "status line". *Disconnect* takes it
       out, and nothing else in `settings.json` has changed.
 - [ ] With the status line disconnected, limits come from Anthropic; with *Ask Anthropic when that is old* off, they get dim.
-- [ ] *Check now* on the Claude page says "Checked just now", or what is wrong. With every Claude gadget hidden it is disabled and
+- [ ] *Check now* on the Claude page says "Last checked:" with the date and time, and what is wrong if it failed. With every Claude gadget hidden it is disabled and
       says why.
 - [ ] With a sign-in that has really expired and *Renew Claude Code's sign-in when it expires* off, the pop-up of a limit says so. Turned
       on, the limits are new after some seconds, no window appears, and no session is added to Claude Code's history.

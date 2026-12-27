@@ -1,4 +1,8 @@
-# 1.0.6-dev0
+# 1.0.6
+
+## Changed
+- Settings, *Claude*: below *Check now* is the date and time of the last check
+- Settings, *Claude*: the *History* section is gone. A problem with the history is still shown
 
 # 1.0.5
 

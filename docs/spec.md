@@ -137,7 +137,7 @@ claude-usage, whose history they share if it is on this PC.
   is still expired, sys-stat-widgets does not try again by itself until that sign-in changes, as every try could be billed in another way. If it did not work
   the pop-up says why. After 120 s, not counting time asleep, Claude Code is ended. When sys-stat-widgets ends before that, Claude Code
   goes on by itself, as it may just be saving its new sign-in.
-- *Check now* on the Claude page asks Anthropic at once and says what came of it. It and *read now* in the toolbar may also renew the
+- *Check now* on the Claude page asks Anthropic at once and says when it was checked last, and what went wrong if it failed. It and *read now* in the toolbar may also renew the
   sign-in before the hour is over, if that is turned on. While no Claude gadget can be seen, or without Claude Code's folder, *Check
   now* is disabled and says why.
 - A limit turns amber at 60% and red at 85%, or as set. A number older than 15 minutes is dim, with an amber dot. After the time
