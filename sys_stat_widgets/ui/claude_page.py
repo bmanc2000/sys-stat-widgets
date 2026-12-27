@@ -76,7 +76,7 @@ class ClaudePage(QWidget):
         self.renew.toggled.connect(lambda on: self._change(claude_renew_sign_in=on))
         self.check_button, self.check_note = Button("Check now"), note("")
         self.check_button.clicked.connect(self.check_wanted)
-        self.history = note("")
+        self.history = note("")  # only what is wrong with it
 
         self._columns = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
         self._columns.setContentsMargins(0, 0, 0, 0)
@@ -93,8 +93,8 @@ class ClaudePage(QWidget):
         right.addWidget(self.backup)
         right.addWidget(self.renew)
         right.addWidget(self.check_button, 0, Qt.AlignmentFlag.AlignLeft)
-        for widget in (self.check_note, heading("History"), self.history):
-            right.addWidget(widget)
+        right.addWidget(self.check_note)
+        right.addWidget(self.history)
         right.addStretch()
         self._columns.addLayout(left, 1)
         self._columns.addLayout(right, 1)
@@ -146,11 +146,10 @@ class ClaudePage(QWidget):
             )
         elif status.newer:
             history = "A newer claude-usage keeps the history on this PC. It is only read. Update sys-stat-widgets."
-        elif status.shared:
-            history = "Uses the history of claude-usage on this PC."
         else:
-            history = "Keeps token counts from Claude Code's logs on this PC, never what you or Claude wrote."
+            history = ""
         self.history.setText(history)
+        self.history.setVisible(bool(history))
         self._show_check()
 
     def _show_check(self) -> None:
@@ -164,7 +163,7 @@ class ClaudePage(QWidget):
         elif status.checking:
             text = "Checking\N{HORIZONTAL ELLIPSIS}"
         elif status.checked:
-            text = f"Checked {status.checked}" + (f". {status.check_problem}" if status.check_problem else "")
+            text = f"Last checked: {status.checked}" + (f". {status.check_problem}" if status.check_problem else "")
         else:
             text = ""
         # Not disabled while it checks, which can be at any time: it would lose the keyboard's focus.

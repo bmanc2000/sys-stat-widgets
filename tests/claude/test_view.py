@@ -16,6 +16,7 @@ from sys_stat_widgets.claude.view import (
     empty_view,
     format_age,
     format_cost,
+    format_moment,
     format_reset,
     format_tokens,
     share,
@@ -108,6 +109,11 @@ def test_format_cost(dollars, s):
 )
 def test_share(part, whole, s):
     assert share(part, whole) == s
+
+
+def test_format_moment():
+    assert format_moment(NOW, TZ) == "Dec 23, 2026, 9:18 AM"
+    assert format_moment(datetime(2027, 1, 2, 0, 5, tzinfo=TZ), TZ) == "Jan 2, 2027, 12:05 AM"
 
 
 @pytest.mark.parametrize(

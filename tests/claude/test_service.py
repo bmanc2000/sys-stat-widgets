@@ -15,7 +15,7 @@ from sys_stat_widgets.claude import ingest, limits_api, paths, renew, store
 from sys_stat_widgets.claude.models import LimitSnapshot, MessageUsage
 from sys_stat_widgets.claude.renew import MESSAGES, Renewal
 from sys_stat_widgets.claude.setup import Line
-from sys_stat_widgets.claude.view import REFRESH_FAILED_TEXT
+from sys_stat_widgets.claude.view import REFRESH_FAILED_TEXT, format_moment
 from sys_stat_widgets.claude_service import ASK, LOOK, RENEW, ClaudeService
 from sys_stat_widgets.config import ClaudeMeasure, ClaudeSplit, Config
 
@@ -335,7 +335,7 @@ def test_expired_sign_in_is_renewed_and_the_backup_asked_again(expiring, run):
     assert error_shown(service) is None
     assert service.views[-1].limits[0].used_pct == 10
     status = service.status()
-    assert (status.checked, status.check_problem, status.checking) == ("just now", "", False)
+    assert (status.checked, status.check_problem, status.checking) == (format_moment(NOW), "", False)
 
 
 @pytest.mark.parametrize("config", [Config(), NO_BACKUP, replace(NO_BACKUP, claude_renew_sign_in=True)])
@@ -586,14 +586,14 @@ def test_status_of_a_check(qtbot, make, run):
     assert (service.status().running, service.status().checked) == (False, "")
     run(service)
     service.now[0] += timedelta(minutes=3)
-    assert (service.status().running, service.status().checked) == (True, "3 min ago")
+    assert (service.status().running, service.status().checked) == (True, format_moment(NOW))
     told = []
     service.status_changed.connect(lambda: told.append((service.status().checking, service.status().checked)))
     go_on.clear()
     service.refresh()
     go_on.set()
     wait_for_jobs(qtbot, service)
-    assert (told[0], told[-1]) == ((True, "3 min ago"), (False, "just now"))
+    assert (told[0], told[-1]) == ((True, format_moment(NOW)), (False, format_moment(NOW + timedelta(minutes=3))))
 
 
 # --- failures ---------------------------------------------------------------------------------

@@ -31,6 +31,7 @@ _LABELS = {
 }
 SOURCE_NAMES = {"statusline": "status line", "api": "backup"}
 WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _EMPTY_TEXT = "No data yet · open Claude Code"
 _RESET_TEXT = "Has reset, waiting for new data"
 REFRESH_FAILED_TEXT = "Couldn't refresh, see sys-stat-widgets.log"
@@ -165,6 +166,12 @@ def format_reset(resets_at: datetime, now: datetime, tz: tzinfo | None) -> str:
     hours, minutes = divmod(int(left.total_seconds()) // 60, 60)
     duration = f"{hours}h {minutes}m" if hours else f"{minutes}m"
     return f"Resets in {duration} · {_clock(local)}"
+
+
+def format_moment(at: datetime, tz: tzinfo | None = None) -> str:
+    """A date and time: ``Dec 27, 2026, 9:05 AM``."""
+    local = localtime.in_zone(at, tz)
+    return f"{MONTHS[local.month - 1]} {local.day}, {local.year}, {_clock(local)}"
 
 
 def format_age(seconds: float) -> str:

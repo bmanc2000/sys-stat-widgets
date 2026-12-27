@@ -28,7 +28,7 @@ from sys_stat_widgets.claude.view import (
     build_view,
     current_limits,
     empty_view,
-    format_age,
+    format_moment,
 )
 from sys_stat_widgets.config import Config
 
@@ -196,7 +196,7 @@ class ClaudeService(QObject):
             newer=self._newer,
             running=self.running,
             checking=ASK in self._jobs or RENEW in self._jobs,
-            checked="" if answered is None else format_age(_seconds(answered, self._clock())),
+            checked="" if answered is None else format_moment(answered),
             check_problem=self._answer.problem,
         )
 

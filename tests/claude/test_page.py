@@ -11,6 +11,8 @@ from sys_stat_widgets.ui.claude_page import ClaudePage
 from sys_stat_widgets.ui.frosted import FrostedWindow
 from sys_stat_widgets.ui.settings import Facts, SettingsWindow, Tab
 
+CHECKED = "Dec 27, 2026, 9:05 AM"
+
 
 @pytest.fixture
 def page(qtbot):
@@ -86,7 +88,7 @@ def test_buttons_only_ask(page):
 
 
 def test_renewal_and_check_belong_to_the_backup(page):
-    page.set_status(ClaudeStatus(Line.OURS, running=True, checked="just now"))
+    page.set_status(ClaudeStatus(Line.OURS, running=True, checked=CHECKED))
     for on in (False, True):
         page.set_config(Config(claude_backup_source=on))
         assert page.renew.isEnabled() == on
@@ -102,7 +104,7 @@ def test_check_now(page):
         page.set_status(ClaudeStatus(Line.OURS, **status))
         return page.check_note.text(), page.check_button.isEnabled()
 
-    text, enabled = show(checked="just now")
+    text, enabled = show(checked=CHECKED)
     assert "only while a Claude gadget can be seen" in text
     assert not enabled
     page.check_button.click()
@@ -114,21 +116,21 @@ def test_check_now(page):
     page.check_button.click()
     assert asked == [1]
     assert show(running=True, checking=True) == ("Checking\N{HORIZONTAL ELLIPSIS}", True)
-    assert show(running=True, checked="just now") == ("Checked just now", True)
+    assert show(running=True, checked=CHECKED) == (f"Last checked: {CHECKED}", True)
     problem = "Offline or unreachable"
-    assert show(running=True, checked="3 min ago", check_problem=problem)[0] == f"Checked 3 min ago. {problem}"
+    assert show(running=True, checked=CHECKED, check_problem=problem)[0] == f"Last checked: {CHECKED}. {problem}"
 
 
-def test_history(page):
+def test_only_problems_with_the_history_are_shown(page):
     def text(**status):
         page.set_status(ClaudeStatus(Line.OURS, **status))
+        assert page.history.isHidden() == (not page.history.text())
         return page.history.text()
 
-    assert "on this PC, never what you" in text()
-    assert text(shared=True) == "Uses the history of claude-usage on this PC."
+    assert text() == text(shared=True) == ""
     assert "only read" in text(shared=True, newer=True)
     assert "is damaged" in text(shared=True, damaged=True)
-    assert "damaged" not in text(damaged=True)  # sys-stat-widgets' own is made again
+    assert text(damaged=True) == ""  # sys-stat-widgets' own is made again
 
 
 @pytest.mark.parametrize(("width", "beside"), [(390, False), (560, True)])
