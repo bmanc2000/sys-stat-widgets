@@ -1,4 +1,4 @@
-# 1.0.6-dev0
+# 1.0.6
 
 ## Changed
 - Settings, *Claude*: below *Check now* is the date and time of the last check

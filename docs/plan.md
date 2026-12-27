@@ -218,6 +218,8 @@ and the steps were rewritten for it. What is still to be confirmed is in [TODO.m
 - [x] Release 1.0.5
 - [x] 60. **Claude page** (asked for by the user on 2026-12-27): *Check now* says when it was checked last, by date and time. The History
   section is gone; what is wrong with the history is still said
+- [x] Independent review of step 60 (no findings)
+- [x] Release 1.0.6
 
 ### Agreed between the parts
 

@@ -2,7 +2,7 @@
 
 from hatchling.metadata.plugin.interface import MetadataHookInterface
 
-build_version = "1.0.6-dev0"
+build_version = "1.0.6"
 
 
 class DynamicVersionMetadataHook(MetadataHookInterface):
