@@ -1,4 +1,16 @@
-# 1.0.5-dev0
+# 1.0.5
+
+## Added
+- Settings, *Claude*: *Renew Claude Code's sign-in when it expires*. sys-stat-widgets then runs Claude Code in the background with a
+  tiny message, so that the limits go on without a terminal. That uses a little of your plan and can start a 5-hour window, so it
+  is off by default
+- Settings, *Claude*: *Check now* asks Anthropic for the limits and says what came of it
+
+## Changed
+- When Claude Code's sign-in has expired, the pop-up says what to do about it
+
+## Fixed
+- After the PC's clock was set back, Claude's limits and logs were not read until it had caught up
 
 # 1.0.4
 

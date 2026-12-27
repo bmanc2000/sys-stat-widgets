@@ -24,6 +24,11 @@ def _ago(seconds):
         (3 * 3600, 20, None, False, True),
         (20, None, None, False, True),
         (3 * 3600, 20, 100, False, False),
+        # Times in the future: the PC's clock was set back.
+        (700, 700, -5000, False, True),
+        (60, 60, -5000, True, True),
+        (-5000, 20, None, False, True),
+        (-5000, 20, 100, False, False),
     ],
 )
 def test_when_the_backup_is_asked(five_hour, seven_day, since_try, model, expected):

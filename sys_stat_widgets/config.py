@@ -211,6 +211,7 @@ class Config:
     claude_warn: float = 60.0  # percent
     claude_critical: float = 85.0
     claude_backup_source: bool = True
+    claude_renew_sign_in: bool = False  # only while the backup source is on
     strips: tuple[StripConfig, ...] = (StripConfig(),)
 
 
@@ -235,6 +236,7 @@ _HELP = {
     "claude_warn": "Claude's limits turn amber at this percentage (0 to 100, at most claude_critical)",
     "claude_critical": "Claude's limits turn red at this percentage (0 to 100)",
     "claude_backup_source": "Ask Anthropic for the limits when Claude Code's status line has not told them lately",
+    "claude_renew_sign_in": "Run Claude Code in the background with a tiny message when its sign-in has expired",
     "design": "sliver, dials, panels or wide",
     "display": "Which display, by hardware identity. Empty: the main display",
     "edge": "left, right, top, bottom or float",

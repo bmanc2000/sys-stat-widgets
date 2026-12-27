@@ -33,6 +33,8 @@ Connected with a real account on 2026-12-25, by way of Google's Personal mode. T
 
 - [ ] Real limits: connect the status line and compare with `/usage` in Claude Code, also after a reset.
 - [ ] Limits asked from Anthropic while Claude Code is closed. The real address was never called in a test.
+- [ ] Confirm that *Renew Claude Code's sign-in when it expires* works with a sign-in that has really expired. So far only made-up
+  programs were run.
 - [ ] sys-stat-widgets beside a running claude-usage, with one history.
 
 - [ ] A limit that Anthropic raises or resets early shows only after sys-stat-widgets has asked Anthropic, about 10 minutes later, or

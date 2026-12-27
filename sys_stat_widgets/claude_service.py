@@ -17,7 +17,8 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
-from sys_stat_widgets.claude import ingest, pace, paths, setup, store
+from sys_stat_widgets.claude import ingest, pace, paths, renew, setup, store
+from sys_stat_widgets.claude.renew import Renewal
 from sys_stat_widgets.claude.setup import ClaudeStatus, Line
 from sys_stat_widgets.claude.view import (
     REFRESH_FAILED_TEXT,
@@ -27,6 +28,7 @@ from sys_stat_widgets.claude.view import (
     build_view,
     current_limits,
     empty_view,
+    format_age,
 )
 from sys_stat_widgets.config import Config
 
@@ -36,9 +38,11 @@ if TYPE_CHECKING:
 
     from sys_stat_widgets.claude.models import LimitSnapshot
 
-    type Ask = Callable[[sqlite3.Connection, Path, datetime], list[LimitSnapshot]]
+    type Ask = Callable[[sqlite3.Connection, Path, datetime], list[LimitSnapshot]]  # can raise SignInExpired
+    # The event is set when sys-stat-widgets ends; the function tells if the credentials file may still be opened.
+    type Renew = Callable[[Path, threading.Event, Callable[[], bool]], Renewal]
 
-LOOK, READ_LOGS, ASK = "look", "read the logs", "ask the backup source"
+LOOK, READ_LOGS, ASK, RENEW = "look", "read the logs", "ask the backup source", "renew the sign-in"
 _FAILURES_SHOWN = 3  # looks that failed in a row before the gadgets say so
 _LAST_JOBS_S = 2  # when sys-stat-widgets ends; what is not saved by then is read again the next time
 
@@ -54,10 +58,25 @@ class _Seen:
     ask: bool  # the backup source is due
 
 
+@dataclass(frozen=True, slots=True)
+class _Answer:
+    """What came of asking the backup source."""
+
+    poll: LastPoll | None = None  # if it worked
+    problem: str = ""
+    expired: bool = False  # Claude Code's sign-in
+
+
 def ask_anthropic(conn: sqlite3.Connection, credentials: Path, now: datetime) -> list[LimitSnapshot]:
     from sys_stat_widgets.claude import limits_api  # brings Python's encryption along
 
     return limits_api.poll(conn, credentials, now)
+
+
+def anthropic_reachable() -> bool:
+    from sys_stat_widgets.claude import limits_api
+
+    return limits_api.reachable()
 
 
 class ClaudeService(QObject):
@@ -70,11 +89,15 @@ class ClaudeService(QObject):
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
         ask: Ask = ask_anthropic,
         read_logs: Callable[[sqlite3.Connection, Path], object] = ingest.ingest_all,
+        renew_sign_in: Renew = renew.renew_sign_in,
+        reachable: Callable[[], bool] = anthropic_reachable,
         parent: QObject | None = None,
     ) -> None:
         super().__init__(parent)
         self._clock, self._ask, self._read_logs = clock, ask, read_logs
+        self._renew, self._reachable = renew_sign_in, reachable
         self._config = Config()
+        self._configured = False  # by the first ``set_config``, which is no change by the user
         self.view: ClaudeView | None = None
         self._colors: dict[str, str] = {}  # of models, kept while the app runs. Only the thread of the UI uses it.
         self._jobs: dict[str, threading.Thread] = {}
@@ -94,6 +117,13 @@ class ClaudeService(QObject):
         # Kept here too, because an attempt that fails on the database is never recorded there.
         self._asked: datetime | None = None
         self._last_poll: LastPoll | None = None  # the last that worked
+        self._answered: datetime | None = None  # when the backup source was last done, whatever came of it
+        self._answer = _Answer()
+        self._by_hand = False  # the user wants to know now, so a renewal need not wait for its hour
+        # The other is the stamp of a credentials file with which Claude Code ran, but did not renew its sign-in.
+        self._renewed, self._useless = renew.last_try()
+        self._renew_problem = ""  # why that failed, for as long as the sign-in stays expired
+        self._ending = threading.Event()  # tells a renewal under way
         self._timer = QTimer(self)
         self._timer.setInterval(pace.LOOK_S * 1000)
         self._timer.timeout.connect(self._tick)
@@ -110,6 +140,7 @@ class ClaudeService(QObject):
 
     def set_config(self, config: Config) -> None:
         before, self._config = self._config, config
+        configured, self._configured = self._configured, True
         if self.view is not None:
             chosen = self._as_chosen(self.view)
             if chosen != self.view:  # at once, as the user has just clicked
@@ -119,6 +150,11 @@ class ClaudeService(QObject):
         if any(getattr(before, name) != getattr(config, name) for name in limits):
             self._plan_wanted = True
             self._look()
+        if configured and before.claude_renew_sign_in != config.claude_renew_sign_in:
+            self._renewed, self._useless, self._renew_problem = None, "", ""  # turned on, it may be tried at once
+            renew.save_last_try(None)
+            if self._answer.expired:
+                self._start_asking()
 
     def start(self) -> None:
         if not self.running and not self._closed:
@@ -137,10 +173,13 @@ class ClaudeService(QObject):
         self._start_reading_logs()
         if self._config.claude_backup_source:
             self._start_asking()
+            self._by_hand = ASK in self._jobs  # not during a renewal, which is what it would allow
+            self.status_changed.emit()
 
     def close(self) -> None:
         self.stop()
         self._closed = True
+        self._ending.set()
         until = time.monotonic() + _LAST_JOBS_S
         for thread in tuple(self._jobs.values()):
             thread.join(max(until - time.monotonic(), 0))
@@ -148,12 +187,17 @@ class ClaudeService(QObject):
     # --- Claude Code's status line ------------------------------------------------------------
 
     def status(self) -> ClaudeStatus:
+        answered = self._answered
         return ClaudeStatus(
             setup.line_state(),
             self._problem,
             shared=paths.db_path() != paths.own_db_path(),
             damaged=bool(self._damaged),
             newer=self._newer,
+            running=self.running,
+            checking=ASK in self._jobs or RENEW in self._jobs,
+            checked="" if answered is None else format_age(_seconds(answered, self._clock())),
+            check_problem=self._answer.problem,
         )
 
     def connect_line(self) -> None:
@@ -171,7 +215,8 @@ class ClaudeService(QObject):
 
     def _tick(self) -> None:
         self._look()
-        if self._logs_started is None or _seconds(self._logs_started, self._clock()) >= pace.READ_LOGS_S:
+        started, now = self._logs_started, self._clock()
+        if started is None or not 0 <= _seconds(started, now) < pace.READ_LOGS_S:
             self._start_reading_logs()
 
     def _start(self, kind: str, job: Callable[[], object]) -> bool:
@@ -203,7 +248,7 @@ class ClaudeService(QObject):
         if kind in self._failed:  # said already; it is tried again and again
             return
         # What went wrong while asking could quote the sign-in, in its text or its traceback: the kind of error only.
-        detail = type(error).__name__ if kind == ASK else f"{type(error).__name__}: {error}"
+        detail = type(error).__name__ if kind in (ASK, RENEW) else f"{type(error).__name__}: {error}"
         log.error("Claude: could not %s (%s)", kind, detail)
 
     def _begin_anew(self) -> bool:
@@ -228,16 +273,32 @@ class ClaudeService(QObject):
         (self._damaged.add if damaged else self._damaged.discard)(kind)
         if bool(self._damaged) != before:
             self.status_changed.emit()
-        if kind == ASK and result:  # there is nothing in it if asking failed, and always a core window if not
-            self._last_poll = result
+        if kind == ASK:
+            self._answered = self._clock()
+            self._answer = result if worked else _Answer(problem=REFRESH_FAILED_TEXT)
+            self._last_poll = self._answer.poll or self._last_poll
+            if worked and not self._answer.expired:
+                self._renew_problem = ""
+        if kind == RENEW:
+            self._renewal_ended(result if worked else Renewal.FAILED)
         if kind == READ_LOGS and worked and result is not None:
             self._logs_read = result
-        if not self.running:
-            return
-        if kind == LOOK:
-            self._looked(result if worked else None)
-        else:
-            self._look()
+        by_hand = self._by_hand
+        if kind == ASK:
+            self._by_hand = False
+        if self.running:
+            if kind == LOOK:
+                self._looked(result if worked else None)
+            else:
+                if kind == ASK and self._answer.expired:
+                    self._start_renewing(by_hand)
+                elif kind == RENEW and (result is Renewal.WORKED or not self._config.claude_renew_sign_in):
+                    # Once: its answer starts no other renewal before the hour is over. Without the setting it only
+                    # says again that the sign-in has expired, in place of what came of renewing it.
+                    self._start_asking()
+                self._look()
+        if kind in (ASK, RENEW):
+            self.status_changed.emit()
 
     def _look(self) -> None:
         if self._start(LOOK, self._look_job()):
@@ -256,16 +317,18 @@ class ClaudeService(QObject):
             with closing(store.connect(paths.db_path())) as conn:
                 view = build_view(conn, now, config, plan, last_ingest=self._logs_read, last_poll=last_poll)
                 newer = store.is_newer(conn)
-                due = config.claude_backup_source and not newer and self._backup_due(conn, now, last_poll)
+                due = config.claude_backup_source and not newer and self._backup_due(conn, last_poll)
                 return _Seen(view, newer, due)
 
         return look
 
-    def _backup_due(self, conn: sqlite3.Connection, now: datetime, last_poll: LastPoll | None) -> bool:
+    def _backup_due(self, conn: sqlite3.Connection, last_poll: LastPoll | None) -> bool:
         snaps = current_limits(store.latest_limits(conn), last_poll)
         core = {key: snaps[key].captured_at if key in snaps else None for key in pace.CORE_WINDOWS}
         models = any(key.startswith("seven_day_") for key in snaps)
         tries = [t for t in (store.get_api_status(conn).last_attempt, self._asked) if t is not None]
+        now = self._clock()  # after all that was read, or what was just saved would seem to be from the future
+        tries = [t for t in tries if t <= now]
         return pace.should_ask_backup(now, core, max(tries, default=None), models)
 
     def _looked(self, seen: _Seen | None) -> None:
@@ -280,7 +343,7 @@ class ClaudeService(QObject):
                 self._newer = seen.newer
                 self.status_changed.emit()
             self._show(seen.view)
-            if seen.ask and self._config.claude_backup_source:
+            if seen.ask:
                 self._start_asking()
         if self._look_again:
             self._look()
@@ -311,17 +374,78 @@ class ClaudeService(QObject):
             self._logs_started = self._clock()
 
     def _start_asking(self) -> None:
-        now = self._clock()
+        """If the user lets it, and not during a renewal, after which it is asked anyway."""
+        if not self._config.claude_backup_source or RENEW in self._jobs:
+            return
+        now, renew_problem = self._clock(), self._renew_problem
 
-        def ask() -> LastPoll | None:
+        def ask() -> _Answer:
+            from sys_stat_widgets.claude.limits_api import SignInExpired
+
             with closing(store.connect(paths.db_path())) as conn:
                 if store.is_newer(conn):
-                    return None
-                snaps = self._ask(conn, paths.credentials_path(), now)
-                return LastPoll(now, frozenset(s.window for s in snaps)) if snaps else None
+                    return _Answer(problem="A newer claude-usage keeps the history")
+                try:
+                    snaps = self._ask(conn, paths.credentials_path(), now)
+                except SignInExpired as e:
+                    if renew_problem:  # says more than that it has expired
+                        store.record_api_status(conn, now, renew_problem)
+                    return _Answer(problem=renew_problem or str(e), expired=True)
+                if snaps:
+                    return _Answer(LastPoll(now, frozenset(s.window for s in snaps)))
+                return _Answer(problem=store.get_api_status(conn).last_error or "")
 
         if self._start(ASK, ask):
             self._asked = now
+
+    def _start_renewing(self, by_hand: bool) -> None:
+        """Have Claude Code renew its expired sign-in, if the user wants that and it was not tried lately."""
+        if not self._renewing_wanted():
+            return
+        lately = self._renewed is not None and 0 <= _seconds(self._renewed, self._clock()) < pace.RENEW_S
+        # Claude Code may have paid in another way, and would every hour. Only a new sign-in changes that.
+        useless = self._useless and self._useless == renew.stamp(paths.credentials_path())
+        if (lately or useless) and not by_hand:
+            return
+
+        def try_it() -> Renewal:
+            if not self._reachable():  # Claude Code could do nothing. Not counted as a try.
+                return Renewal.OFFLINE
+            if self._ending.is_set() or not self._renewing_wanted():
+                return Renewal.LEFT
+            self._note_try()
+            credentials, useless = paths.credentials_path(), ""
+            try:
+                result = self._renew(credentials, self._ending, lambda: self._config.claude_backup_source)
+                if result is Renewal.USELESS:
+                    useless = renew.stamp(credentials)
+                return result
+            finally:
+                self._note_try(useless)  # the hour counts from its end
+
+        def run() -> Renewal:
+            result = try_it()
+            if result in renew.MESSAGES and self._renewing_wanted():
+                # For the pop-ups. If it can't be saved now, the next question to the backup source does it.
+                unsaved = contextlib.suppress(sqlite3.Error, store.NewerDatabaseError)
+                with unsaved, closing(store.connect(paths.db_path())) as conn:
+                    store.record_api_status(conn, self._clock(), renew.MESSAGES[result])
+            return result
+
+        self._start(RENEW, run)
+
+    def _renewing_wanted(self) -> bool:
+        return self._config.claude_backup_source and self._config.claude_renew_sign_in
+
+    def _note_try(self, useless: str = "") -> None:
+        self._renewed, self._useless = self._clock(), useless
+        renew.save_last_try(self._renewed, useless)  # so that a restart does not start another
+
+    def _renewal_ended(self, result: Renewal) -> None:
+        problem = renew.MESSAGES.get(result, "") if self._renewing_wanted() else ""
+        self._renew_problem = "" if result is Renewal.OFFLINE else problem  # that can be over the next time
+        if problem:
+            self._answer = replace(self._answer, problem=problem)
 
 
 def _plan_name() -> str | None:

@@ -11,16 +11,18 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from sys_stat_widgets.claude import ingest, limits_api, paths, store
+from sys_stat_widgets.claude import ingest, limits_api, paths, renew, store
 from sys_stat_widgets.claude.models import LimitSnapshot, MessageUsage
+from sys_stat_widgets.claude.renew import MESSAGES, Renewal
 from sys_stat_widgets.claude.setup import Line
 from sys_stat_widgets.claude.view import REFRESH_FAILED_TEXT
-from sys_stat_widgets.claude_service import ASK, LOOK, ClaudeService
+from sys_stat_widgets.claude_service import ASK, LOOK, RENEW, ClaudeService
 from sys_stat_widgets.config import ClaudeMeasure, ClaudeSplit, Config
 
 NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
 CORE = ("five_hour", "seven_day")
 NO_BACKUP = Config(claude_backup_source=False)
+RENEWING = Config(claude_renew_sign_in=True)
 
 
 @pytest.fixture
@@ -32,6 +34,7 @@ def make(qtbot, claude_dir):
         now = [NOW]
         asked = []
         kwargs.setdefault("ask", lambda _conn, _credentials, at: asked.append(at) or [])
+        kwargs.setdefault("reachable", lambda: True)
         service = ClaudeService(lambda: now[0], **kwargs)
         service.set_config(config or Config())
         service.now, service.asked, service.views = now, asked, []
@@ -280,6 +283,317 @@ def test_model_row_that_anthropic_stops_returning_goes(polling):
 
 def test_failed_backup_keeps_the_model_rows(polling):
     assert polling({"unexpected": True}, 900) == [*CORE, "seven_day_opus"]
+
+
+# --- an expired sign-in -----------------------------------------------------------------------
+
+
+@pytest.fixture
+def expiring(qtbot, make, run):
+    """A service with a sign-in that has expired until a made-up Claude Code renews it."""
+
+    def build(config=RENEWING, result=Renewal.WORKED, holds=True, renew_sign_in=None, **kwargs):
+        state = {"expired": True}
+        renewals = []
+
+        def ask(conn, _credentials, at):
+            service.asked.append(at)
+            if state["expired"]:
+                error = limits_api.SignInExpired()
+                store.record_api_status(conn, at, str(error))
+                raise error
+            snaps = [LimitSnapshot(w, 10.0, None, at, "api") for w in CORE]
+            store.save_limit_snapshots(conn, snaps)
+            store.record_api_status(conn, at, None)
+            return snaps
+
+        def made_up(_credentials, _stop, _wanted):
+            renewals.append(service.now[0])
+            state["expired"] = not (result is Renewal.WORKED and holds)
+            return result
+
+        service = make(config, ask=ask, renew_sign_in=renew_sign_in or made_up, **kwargs)
+        service.state, service.renewals = state, renewals
+        return service
+
+    return build
+
+
+def wait_for_jobs(qtbot, service):
+    qtbot.waitUntil(lambda: not service._jobs, timeout=5000)
+
+
+def error_shown(service):
+    return service.views[-1].backup_error
+
+
+def test_expired_sign_in_is_renewed_and_the_backup_asked_again(expiring, run):
+    service = expiring()
+    run(service)
+    assert service.renewals == [NOW]
+    assert service.asked == [NOW, NOW]
+    assert error_shown(service) is None
+    assert service.views[-1].limits[0].used_pct == 10
+    status = service.status()
+    assert (status.checked, status.check_problem, status.checking) == ("just now", "", False)
+
+
+@pytest.mark.parametrize("config", [Config(), NO_BACKUP, replace(NO_BACKUP, claude_renew_sign_in=True)])
+def test_nothing_is_renewed_unless_both_settings_are_on(qtbot, expiring, run, config):
+    service = expiring(config)
+    run(service)
+    service.refresh()
+    wait_for_jobs(qtbot, service)
+    assert service.renewals == []
+    if config.claude_backup_source:
+        assert "has expired; send it a message" in error_shown(service)
+
+
+def test_nothing_is_renewed_while_the_status_line_reports(expiring, run):
+    save(*fresh_core())
+    service = expiring()
+    run(service)
+    assert (service.asked, service.renewals) == ([], [])
+
+
+@pytest.mark.parametrize("error", ["Login rejected (HTTP 401)", "Offline or unreachable", "No Claude login found"])
+def test_other_errors_renew_nothing(make, run, error):
+    def ask(conn, _credentials, at):
+        store.record_api_status(conn, at, error)
+        return []
+
+    service = make(RENEWING, ask=ask, renew_sign_in=lambda *_: pytest.fail("renewed"))
+    run(service)
+    assert RENEW not in service._failed
+    assert service.status().check_problem == error
+
+
+@pytest.mark.parametrize("result", [Renewal.NOT_FOUND, Renewal.FAILED])
+def test_failed_renewal_says_why_and_waits_an_hour(expiring, run, result):
+    service = expiring(result=result)
+    run(service)
+    assert len(service.asked) == 1  # nothing new to ask about
+    assert error_shown(service) == service.status().check_problem == MESSAGES[result]
+    run(service, 1800)
+    assert len(service.asked) == 2
+    assert error_shown(service) == MESSAGES[result]  # still, and not only that it has expired
+    run(service, 1799)
+    assert service.renewals == [NOW]
+    run(service, 301)
+    assert len(service.renewals) == 2
+
+
+def test_renewal_that_breaks_counts_as_failed(expiring, run, caplog):
+    def broken(*_):
+        raise RuntimeError("secret-token")
+
+    service = expiring(renew_sign_in=broken)
+    run(service)
+    assert service.status().check_problem == MESSAGES[Renewal.FAILED]
+    assert "RuntimeError" in caplog.text
+    assert "secret-token" not in caplog.text
+
+
+def test_a_sign_in_that_does_not_last_is_not_renewed_in_a_loop(expiring, run):
+    service = expiring(holds=False)
+    run(service)
+    assert (len(service.asked), len(service.renewals)) == (2, 1)
+    run(service, 1800)
+    assert (len(service.asked), len(service.renewals)) == (3, 1)
+    run(service, 1800)
+    assert (len(service.asked), len(service.renewals)) == (5, 2)
+
+
+def test_turning_renewal_on_tries_at_once(qtbot, expiring, run):
+    service = expiring(Config())
+    run(service)
+    assert service.renewals == []
+    service.set_config(RENEWING)
+    wait_for_jobs(qtbot, service)
+    assert service.renewals == [NOW]
+    assert service.status().check_problem == ""
+
+
+def test_turning_renewal_off_takes_its_message_away(qtbot, expiring, run):
+    service = expiring(result=Renewal.NOT_FOUND)
+    run(service)
+    service.set_config(Config())
+    wait_for_jobs(qtbot, service)
+    assert "has expired; send it a message" in error_shown(service)
+    assert len(service.renewals) == 1
+
+
+def test_a_check_by_hand_renews_before_the_hour_is_over_but_never_twice_at_once(qtbot, expiring, run):
+    go_on, calls = threading.Event(), []
+
+    def slow(*_):
+        calls.append(1)
+        go_on.wait(5)
+        return Renewal.FAILED
+
+    service = expiring(renew_sign_in=slow)
+    service.start()
+    qtbot.waitUntil(lambda: RENEW in service._jobs, timeout=5000)
+    service.refresh()
+    assert ASK not in service._jobs
+    assert service.status().checking
+    go_on.set()
+    wait_for_jobs(qtbot, service)
+    assert len(calls) == 1
+    service.refresh()
+    wait_for_jobs(qtbot, service)
+    assert len(calls) == 2
+    run(service, 300)  # by itself it still waits
+    assert len(calls) == 2
+
+
+def test_nothing_follows_a_renewal_after_stopping(qtbot, expiring):
+    go_on = threading.Event()
+    service = expiring(renew_sign_in=lambda *_: go_on.wait(5) and Renewal.WORKED)
+    service.start()
+    qtbot.waitUntil(lambda: RENEW in service._jobs, timeout=5000)
+    service.stop()
+    go_on.set()
+    wait_for_jobs(qtbot, service)
+    assert len(service.asked) == 1
+
+
+def test_closing_does_not_wait_for_a_renewal(qtbot, expiring):
+    ended = []
+    service = expiring(renew_sign_in=lambda _path, stop, _wanted: ended.append(stop.wait(30)) or Renewal.FAILED)
+    service.start()
+    qtbot.waitUntil(lambda: RENEW in service._jobs, timeout=5000)
+    before = time.monotonic()
+    service.close()
+    assert time.monotonic() - before < 1.5
+    assert ended == [True]
+
+
+def test_offline_nothing_is_renewed_and_the_hour_not_used_up(expiring, run):
+    online = [False]
+    service = expiring(reachable=lambda: online[0])
+    run(service)
+    assert service.renewals == []
+    assert error_shown(service) == service.status().check_problem == "Offline or unreachable"
+    assert renew.last_try() == (None, "")
+    online[0] = True
+    run(service, 299)
+    assert service.renewals == []
+    run(service, 1)  # as the backup source is asked anyway
+    assert len(service.renewals) == 1
+    assert error_shown(service) is None
+
+
+def during_a_renewal(qtbot, expiring, change, result):
+    """Change the settings while one is under way, which then ends."""
+    go_on, wanted = threading.Event(), []
+
+    def slow(_credentials, _stop, still_wanted):
+        go_on.wait(5)
+        wanted.append(still_wanted())
+        return result if wanted[-1] else Renewal.LEFT
+
+    service = expiring(renew_sign_in=slow)
+    service.start()
+    qtbot.waitUntil(lambda: RENEW in service._jobs, timeout=5000)
+    service.set_config(change)
+    go_on.set()
+    wait_for_jobs(qtbot, service)
+    return service, wanted
+
+
+@pytest.mark.parametrize("result", [Renewal.WORKED, Renewal.FAILED])
+def test_backup_turned_off_during_a_renewal(qtbot, expiring, monkeypatch, result):
+    off = replace(RENEWING, claude_backup_source=False)
+    service, wanted = during_a_renewal(qtbot, expiring, off, result)
+    assert wanted == [False]
+    assert service.asked == [NOW]  # and not again
+    with closing(store.connect(paths.db_path())) as conn:
+        assert "send it a message" in store.get_api_status(conn).last_error
+
+
+def test_renewal_turned_off_during_one_that_fails(qtbot, expiring):
+    service, wanted = during_a_renewal(qtbot, expiring, Config(), Renewal.FAILED)
+    assert wanted == [True]
+    assert service._renew_problem == ""
+    assert "send it a message" in service.status().check_problem
+    assert "send it a message" in error_shown(service)
+
+
+def test_the_hour_goes_on_after_a_restart(expiring, run):
+    first = expiring(result=Renewal.FAILED)
+    run(first)
+    assert len(first.renewals) == 1
+    first.close()
+    second = expiring(result=Renewal.FAILED)
+    run(second, 1800)
+    assert (len(second.asked), second.renewals) == (1, [])
+    second.close()
+    third = expiring()
+    run(third, 3600)
+    assert len(third.renewals) == 1
+
+
+def test_a_useless_renewal_is_not_repeated_until_the_sign_in_changes(qtbot, expiring, run):
+    """Claude Code was content, so it may have been paid for in another way, and would be every hour."""
+    paths.credentials_path().write_text("old", encoding="utf-8")
+    first = expiring(result=Renewal.USELESS)
+    run(first)
+    run(first, 7200)
+    assert (len(first.asked), len(first.renewals)) == (2, 1)
+    assert error_shown(first) == MESSAGES[Renewal.USELESS]
+    first.close()
+    second = expiring(result=Renewal.USELESS)
+    run(second, 14400)  # also after a restart
+    assert (len(second.asked), second.renewals) == (1, [])
+    second.refresh()  # unless the user wants it
+    wait_for_jobs(qtbot, second)
+    assert len(second.renewals) == 1
+    run(second, 7200)
+    assert len(second.renewals) == 1
+    paths.credentials_path().write_text("another", encoding="utf-8")
+    run(second, 300)
+    assert len(second.renewals) == 2
+
+
+@pytest.mark.parametrize("result", [Renewal.FAILED, Renewal.USELESS])
+def test_turning_renewal_off_and_on_forgets_the_last_try(qtbot, expiring, run, result):
+    paths.credentials_path().write_text("old", encoding="utf-8")
+    service = expiring(result=result)
+    run(service)
+    service.set_config(Config())
+    wait_for_jobs(qtbot, service)
+    assert renew.last_try() == (None, "")
+    service.set_config(RENEWING)
+    wait_for_jobs(qtbot, service)
+    assert len(service.renewals) == 2
+
+
+def test_a_clock_that_was_set_back_blocks_nothing(expiring, run):
+    read = []
+    service = expiring(result=Renewal.FAILED, read_logs=lambda *_: read.append(1))
+    run(service)
+    run(service, -86400)
+    assert (len(service.asked), len(service.renewals), len(read)) == (2, 2, 2)
+    run(service, 30)
+    assert (len(service.asked), len(service.renewals), len(read)) == (2, 2, 2)
+
+
+def test_status_of_a_check(qtbot, make, run):
+    go_on = threading.Event()
+    go_on.set()
+    service = make(ask=lambda *_: go_on.wait(5) and [])
+    assert (service.status().running, service.status().checked) == (False, "")
+    run(service)
+    service.now[0] += timedelta(minutes=3)
+    assert (service.status().running, service.status().checked) == (True, "3 min ago")
+    told = []
+    service.status_changed.connect(lambda: told.append((service.status().checking, service.status().checked)))
+    go_on.clear()
+    service.refresh()
+    go_on.set()
+    wait_for_jobs(qtbot, service)
+    assert (told[0], told[-1]) == ((True, "3 min ago"), (False, "just now"))
 
 
 # --- failures ---------------------------------------------------------------------------------

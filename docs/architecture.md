@@ -73,7 +73,7 @@ sys_stat_widgets/
   colors.py         pairs of colors, those between them, and which gadgets have them
   updates.py        the latest release at GitHub, and its installer
   view.py           what a drawing is made from: readings and the time, turned into series, marks and texts
-  claude/           limits, logs, prices, database, status line and what is said about them; ported from claude-usage
+  claude/           limits, logs, prices, database, status line, renewing the sign-in and what is said about them; ported from claude-usage
   win32/
     glass.py        blurred panes behind a window
     messages.py     lock, sleep, display, taskbar and settings messages; whether anybody can see the desktop
@@ -81,6 +81,7 @@ sys_stat_widgets/
     appbar.py       reserve and release screen space
     zorder.py       on top, behind, brought to the front by a click; full-screen detection
     monitors.py     which output a display is connected to
+    job.py          a program that can be ended together with everything it started
     dispatch.py     automation of other programs (COM), used by the Outlook helper
     protect.py      encryption for this Windows user only (DPAPI)
   ui/
@@ -291,8 +292,8 @@ While the pop-up is open it decides what is read, and Wide shows what it had.
 
 ## Claude
 
-`ClaudeService` runs three kinds of jobs, each on a thread and a connection of its own and never two of a kind at once: look at the
-database (every 30 s), read the logs (60 s), ask the backup source (when due). It runs only while a group with a
+`ClaudeService` runs four kinds of jobs, each on a thread and a connection of its own and never two of a kind at once: look at the
+database (every 30 s), read the logs (60 s), ask the backup source (when due), have an expired sign-in renewed (if turned on). It runs only while a group with a
 Claude gadget can be seen. Its `ClaudeView` is a field of `View`. Switches change `Config` and the last view at once, without a new look.
 
 - **Database:** `claude.db` beside the settings if it is there already, else `usage.db` in claude-usage's folder, else a new
@@ -313,8 +314,27 @@ Claude gadget can be seen. Its `ClaudeView` is a field of `View`. Switches chang
   `settings.json.bak-sys-stat-widgets-<time>` for each change), then a new file in place of the old, unless that changed meanwhile. Nothing is
   written if any other value would not come back exactly as it was, such as a number with too many digits. claude-usage's own status line serves sys-stat-widgets as well and is left alone.
 - **Backup source:** `limits_api.py` alone knows the undocumented `GET /api/oauth/usage` and the sign-in. Redirects don't get the
-  sign-in, and of an error only its kind is logged. An expired sign-in is said, never renewed. A limit of a single model goes when
+  sign-in, and of an error only its kind is logged. An expired sign-in is raised as `SignInExpired`, so that the service can tell it from other errors. A limit of a single model goes when
   the last good answer no longer has it; the two main limits always stay.
+- **Renewing the sign-in:** `renew.py` runs Claude Code itself (`claude -p`, the smallest model, no tools, settings or session log), so
+  the app never uses the refresh token or writes the credentials file. Whether it worked is judged only by the file: it has to hold a
+  token that has not expired. It is not opened if the backup source was turned off meanwhile.
+  - *Program:* from an absolute folder on the PATH or from `~/.local/bin`, never from the current folder. npm's `claude.cmd` is run by
+    the system folder's `cmd.exe` with its path always in quotes; one with a % in its path is passed over, as cmd.exe would change it.
+  - *Ending it:* it runs in a job object (`win32/job.py`), which is ended only after 120 s awake. Killed at the wrong moment, Claude
+    Code can lose its sign-in: the old refresh token is used up and the new one not saved. So it goes on when sys-stat-widgets ends or
+    crashes, what it leaves running goes on too, and its automatic update is turned off for this run.
+  - *Environment:* of the variables for Claude Code only a few go along, so that it can't use an API key or another provider from
+    there. Proxies and certificates in the `env` of the user's `settings.json` are added by name, as `--setting-sources ""` leaves
+    them out. By its documentation Claude Code can fall back to a profile of `ant auth login`, billed to that organization, when its
+    own sign-in has expired; `ANTHROPIC_CONFIG_DIR` points to an empty folder, so that it finds none. Not prevented: an API key that
+    `/login` itself saved, and a provider or gateway that a company's managed settings prescribe.
+  - *Folder:* the empty folder `renew` beside the settings, always the same one.
+  - *When:* `ClaudeService` starts it after an answer that the sign-in has expired, if `limits_api.reachable` finds Anthropic, and
+    then asks once more. The next try by itself is an hour later at the earliest (`pace.RENEW_S`). `claude-renewal.txt` keeps the time
+    over a restart; it is not in the database, whose schema is shared with claude-usage. *Check now*, the toolbar's *read now* and
+    turning the setting off and on need not wait. After exit code 0 with a sign-in that is still expired, the file also keeps time and
+    size of the credentials file, and nothing is tried by itself until these change. A time in the future, after the clock was set back, never holds anything up.
 - **Prices** are a table in `pricing.py`, with the date they were checked.
 - **Models** go by the name that `model_name` makes of an id, so that all ids of one model add up. Names and prices strip an id
   in the same way (`bare_id`). For a limit only the rest of the day in which its window began is asked of the database; the days

@@ -109,7 +109,14 @@ installed; after an update from 0.1.0 turn them on in settings, in a group of yo
 - **Limits** come from Claude Code's status line. Click *Connect* on the Claude page of the settings, or run `sys-stat-widgets-claude-setup --add`
   (`--remove` takes it out). This only adds sys-stat-widgets' line to Claude Code's `settings.json`, after keeping a copy each time
   (`settings.json.bak-sys-stat-widgets...`), and never replaces another program's. When it is not connected, or was quiet for 10 minutes, sys-stat-widgets asks Anthropic, with Claude Code's own sign-in.
-  Turn that off with *Ask Anthropic when that is old*.
+  Turn that off with *Ask Anthropic when that is old*. *Check now* below it asks at once, while a Claude gadget is shown.
+- **Expired sign-in:** Claude Code's sign-in expires after some hours without use, and sys-stat-widgets can't ask with it any more. Send Claude
+  Code a message, or turn on *Renew Claude Code's sign-in when it expires*. sys-stat-widgets then runs Claude Code in the background with a
+  tiny message, at most once an hour by itself, and Claude Code renews its sign-in. *Check now*, the toolbar's *read now* and turning
+  the setting off and on may do so sooner. That uses a little of your plan and can start a
+  5-hour window, so it is off by default. If it keeps failing, or you have signed out, run
+  `claude` and type `/login`. API keys and other providers in environment variables, and profiles of `ant auth login`, are kept out of
+  this; an API key that `/login` saved, or what your company's managed settings prescribe, is not.
 - **Tokens** are counted from Claude Code's logs on this PC. The cost is an estimate at API prices, not what your plan charges.
   Point at a gadget to see both for each model, such as Opus 5.6; for a limit, since its window began. The bars of the chart can
   have a color for each model.
@@ -155,6 +162,7 @@ sys-stat-widgets runs. The log `sys-stat-widgets.log` is in the same folder.
 | Chart (or the switches in Wide) | `claude_measure`, `claude_split`, `claude_days` | `cost` or `tokens`; the colors of the bars by `type` of token or by `model`; and `7`, `30` or `90` days |
 | Amber, Red | `claude_warn`, `claude_critical` | From how many percent on a limit has this color |
 | Ask Anthropic when that is old | `claude_backup_source` | On by default, see [Claude](#claude) |
+| Renew Claude Code's sign-in when it expires | `claude_renew_sign_in` | Off by default. Runs Claude Code in the background with a tiny message, see [Claude](#claude). Needs the setting above |
 | Start sys-stat-widgets at login | (a shortcut in the Startup folder) | Off by default. If it is turned off in Task Manager's Startup apps, turn it on there |
 
 ## Outlook calendar by a link

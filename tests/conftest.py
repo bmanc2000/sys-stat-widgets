@@ -53,6 +53,18 @@ def no_real_update(monkeypatch):
     monkeypatch.setattr(updates, "start", _no_installer)
 
 
+@pytest.fixture(autouse=True)
+def no_real_claude(monkeypatch):
+    """No test may run the Claude Code of this PC."""
+    from sys_stat_widgets.claude import renew
+
+    monkeypatch.setattr(renew, "find_program", _no_claude)
+
+
+def _no_claude():
+    raise AssertionError("a test must bring its own Claude Code")
+
+
 def _no_request(_address, _most):
     raise AssertionError("a test must not ask GitHub")
 

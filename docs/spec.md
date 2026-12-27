@@ -129,6 +129,17 @@ claude-usage, whose history they share if it is on this PC.
   settings, or with `sys-stat-widgets-claude-setup --add` and `--remove`; nothing else changes it, and another program's status line is never
   replaced. When it has said nothing for 10 minutes, sys-stat-widgets asks Anthropic instead, at most every 5 minutes. That can be turned off.
   Weekly limits of single models are known only from there, and asked for every 15 minutes while there are any.
+- *Expired sign-in:* the pop-up says that Claude Code's sign-in has expired and that a message to Claude Code renews it. With
+  *Renew Claude Code's sign-in when it expires* (off by default) sys-stat-widgets runs Claude Code hidden with a tiny message, which uses a
+  little of the plan and can start a 5-hour window, and then asks Anthropic again. It does so only when Anthropic was to be asked,
+  the sign-in has expired and Anthropic can be reached; offline it is not tried and does not count. By itself it does so at most once
+  an hour, whether it worked or not, also after a restart. Turning the setting off and on allows a try at once. If Claude Code ran well but its sign-in
+  is still expired, sys-stat-widgets does not try again by itself until that sign-in changes, as every try could be billed in another way. If it did not work
+  the pop-up says why. After 120 s, not counting time asleep, Claude Code is ended. When sys-stat-widgets ends before that, Claude Code
+  goes on by itself, as it may just be saving its new sign-in.
+- *Check now* on the Claude page asks Anthropic at once and says what came of it. It and *read now* in the toolbar may also renew the
+  sign-in before the hour is over, if that is turned on. While no Claude gadget can be seen, or without Claude Code's folder, *Check
+  now* is disabled and says why.
 - A limit turns amber at 60% and red at 85%, or as set. A number older than 15 minutes is dim, with an amber dot. After the time
   of its reset a limit has no number until there is a new one.
 - *Tokens* come from Claude Code's logs, read every minute. *Cost* is an estimate at the list prices of Anthropic's API, not what
@@ -299,9 +310,17 @@ folder (`.claude`), and keeps when, with which model, in which project folder an
 What the user or Claude wrote is not kept and never in sys-stat-widgets' log. The status line command keeps only the limits that Claude Code
 hands it. All of this stays on this PC, in `claude.db` or in the database of claude-usage.
 
-The only request about Claude is the backup for the limits, to `api.anthropic.com`. It carries Claude Code's own sign-in, which
-sys-stat-widgets reads from Claude Code's file each time, sends nowhere else, and never keeps, renews, logs or shows. With *Ask Anthropic when
+The only request about Claude that sys-stat-widgets makes with a sign-in is the backup for the limits, to `api.anthropic.com`. It carries Claude Code's own sign-in, which
+sys-stat-widgets reads from Claude Code's file each time, sends nowhere else, and never keeps, logs or shows. With *Ask Anthropic when
 that is old* turned off, that file is not even opened; the name of the plan, which is in it, is then not shown.
+
+sys-stat-widgets never renews that sign-in itself: it does not use the refresh token and never writes the file. If the user turns on *Renew Claude
+Code's sign-in when it expires*, sys-stat-widgets starts the Claude Code of this PC, which renews its own sign-in and sends Anthropic the
+message "Reply with: ok", with nothing about the user or the PC added by sys-stat-widgets. It runs in an empty folder, without tools and
+without keeping the session. What it prints is discarded; the log says only whether it worked, or the kind of error. Before that a
+request without the sign-in finds out whether `api.anthropic.com` can be reached. From Claude Code's `settings.json` sys-stat-widgets takes the
+proxies and certificates for it, which are only handed on, never kept or logged. The time of the last try is kept in
+`claude-renewal.txt`.
 
 ## Must never happen
 

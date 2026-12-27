@@ -24,12 +24,15 @@ _NOT_CONNECTED = (
     "Claude Code status line: not connected\n\nIt shows your limits in Claude Code and tells them to sys-stat-widgets. "
     "Connecting adds sys-stat-widgets-statusline to Claude Code's settings.json, after keeping a copy."
 )
+_NO_FOLDER = "Claude Code's folder was not found on this PC, so there is no sign-in to ask Anthropic with."
+_NOT_RUNNING = "Anthropic is asked only while a Claude gadget can be seen. Show one to check now."
 
 
 class ClaudePage(QWidget):
     changed = Signal(object)  # the settings the user changed, by their names in Config
     line_wanted = Signal()
     line_unwanted = Signal()
+    check_wanted = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -65,6 +68,14 @@ class ClaudePage(QWidget):
         self.backup = CheckBox("Ask Anthropic when that is old")
         self.backup.setToolTip("With Claude Code's own sign-in, which is sent to Anthropic only")
         self.backup.toggled.connect(lambda on: self._change(claude_backup_source=on))
+        self.renew = CheckBox("Renew Claude Code's sign-in when it expires")
+        self.renew.setToolTip(
+            "Runs Claude Code in the background with a tiny message. That uses a little of your plan "
+            "and can start a 5-hour window."
+        )
+        self.renew.toggled.connect(lambda on: self._change(claude_renew_sign_in=on))
+        self.check_button, self.check_note = Button("Check now"), note("")
+        self.check_button.clicked.connect(self.check_wanted)
         self.history = note("")
 
         self._columns = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
@@ -79,7 +90,10 @@ class ClaudePage(QWidget):
         right = _column(heading("Where limits come from"), self.line, self.problem)
         for button in (self.connect_button, self.disconnect_button):
             right.addWidget(button, 0, Qt.AlignmentFlag.AlignLeft)
-        for widget in (self.backup, heading("History"), self.history):
+        right.addWidget(self.backup)
+        right.addWidget(self.renew)
+        right.addWidget(self.check_button, 0, Qt.AlignmentFlag.AlignLeft)
+        for widget in (self.check_note, heading("History"), self.history):
             right.addWidget(widget)
         right.addStretch()
         self._columns.addLayout(left, 1)
@@ -103,7 +117,7 @@ class ClaudePage(QWidget):
     def _fill(self) -> None:
         """Show the settings as they are, without taking that for a change by the user."""
         config = self._config
-        blockers = [QSignalBlocker(widget) for widget in (self.warn, self.critical, self.backup)]
+        blockers = [QSignalBlocker(widget) for widget in (self.warn, self.critical, self.backup, self.renew)]
         self.measure.set_value(config.claude_measure)
         self.split.set_value(config.claude_split)
         self.days.set_value(config.claude_days)
@@ -113,7 +127,10 @@ class ClaudePage(QWidget):
             f"Limits turn amber at {config.claude_warn:.0f}%, red at {config.claude_critical:.0f}%"
         )
         self.backup.setChecked(config.claude_backup_source)
+        self.renew.setChecked(config.claude_renew_sign_in)
+        self.renew.setEnabled(config.claude_backup_source)
         del blockers
+        self._show_check()
 
     def _show_status(self) -> None:
         status = self._status
@@ -134,6 +151,28 @@ class ClaudePage(QWidget):
         else:
             history = "Keeps token counts from Claude Code's logs on this PC, never what you or Claude wrote."
         self.history.setText(history)
+        self._show_check()
+
+    def _show_check(self) -> None:
+        """What came of asking Anthropic, or why that is not possible now."""
+        status = self._status
+        possible = status.running and status.line is not Line.NO_CLAUDE
+        if status.line is Line.NO_CLAUDE:
+            text = _NO_FOLDER
+        elif not status.running:
+            text = _NOT_RUNNING
+        elif status.checking:
+            text = "Checking\N{HORIZONTAL ELLIPSIS}"
+        elif status.checked:
+            text = f"Checked {status.checked}" + (f". {status.check_problem}" if status.check_problem else "")
+        else:
+            text = ""
+        # Not disabled while it checks, which can be at any time: it would lose the keyboard's focus.
+        self.check_button.setEnabled(possible)
+        self.check_button.setAccessibleDescription(text)
+        self.check_button.setVisible(self._config.claude_backup_source)
+        self.check_note.setText(text)
+        self.check_note.setVisible(bool(text) and self._config.claude_backup_source)
 
     @override
     def resizeEvent(self, e: QResizeEvent) -> None:

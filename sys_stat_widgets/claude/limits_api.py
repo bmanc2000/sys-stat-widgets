@@ -27,8 +27,9 @@ USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 BETA_HEADER = "oauth-2025-04-20"
 USER_AGENT = "sys-stat-widgets"
 
+_HOST = "https://api.anthropic.com/"
 _NO_LOGIN = "No Claude login found"
-_EXPIRED = "Login token expired; open Claude Code to refresh it"
+_EXPIRED = "Claude Code's sign-in has expired; send it a message to renew it"
 _OFFLINE = "Offline or unreachable"
 _BAD_FORMAT = "Unexpected response format"
 
@@ -37,6 +38,13 @@ log = logging.getLogger(__name__)
 
 class BackupError(Exception):
     """The backup source failed. The message is shown to the user and never contains the token."""
+
+
+class SignInExpired(BackupError):
+    """The access token is there, but too old. Claude Code renews it the next time it is used."""
+
+    def __init__(self) -> None:
+        super().__init__(_EXPIRED)
 
 
 def _read_oauth(cred_path: Path) -> dict:
@@ -52,7 +60,7 @@ def _read_oauth(cred_path: Path) -> dict:
 
 
 def read_token(cred_path: Path, now: datetime) -> str:
-    """The current access token. Raises ``BackupError`` if there is none or it has expired."""
+    """The current access token. Raises ``BackupError`` if there is none, ``SignInExpired`` if it is too old."""
     oauth = _read_oauth(cred_path)
     token = oauth.get("accessToken")
     # Anything but printable ASCII would make http.client raise an error that quotes the header.
@@ -60,7 +68,7 @@ def read_token(cred_path: Path, now: datetime) -> str:
         raise BackupError(_NO_LOGIN)
     expires_ms = oauth.get("expiresAt")
     if isinstance(expires_ms, int | float) and expires_ms <= now.timestamp() * 1000:
-        raise BackupError(_EXPIRED)
+        raise SignInExpired
     return token
 
 
@@ -85,6 +93,24 @@ def fetch_usage(token: str, timeout: float = 10, urlopen: Callable = urllib.requ
     request.add_unredirected_header("Authorization", f"Bearer {token}")
     with urlopen(request, timeout=timeout) as response:
         return json.loads(response.read())
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_: object) -> None:
+        return None
+
+
+def reachable(timeout: float = 10, urlopen: Callable | None = None) -> bool:
+    """Whether Anthropic answers, whatever it says. Takes the same way as ``fetch_usage``, without the sign-in."""
+    request = urllib.request.Request(_HOST, headers={"User-Agent": USER_AGENT}, method="HEAD")
+    try:
+        with (urlopen or urllib.request.build_opener(_NoRedirect).open)(request, timeout=timeout):
+            return True
+    except HTTPError as e:
+        e.close()
+        return True
+    except OSError, http.client.HTTPException:
+        return False
 
 
 def _parse_window(name: str, value: object, now: datetime) -> LimitSnapshot | None:
@@ -126,9 +152,15 @@ def _http_message(code: int) -> str:
 def poll(
     conn: sqlite3.Connection, cred_path: Path, now: datetime, fetch: Callable[[str], dict] = fetch_usage
 ) -> list[LimitSnapshot]:
-    """Read the limits once and record how it went. On failure returns [] and leaves saved data alone."""
+    """Read the limits once and record how it went. On failure returns [] and leaves saved data alone.
+
+    An expired sign-in is recorded too, and then raised as ``SignInExpired``, as something can be done about it.
+    """
+    expired = None
     try:
         snaps = parse_usage(fetch(read_token(cred_path, now)), now)
+    except SignInExpired as e:
+        error, expired = str(e), e
     except BackupError as e:
         error = str(e)
     except HTTPError as e:  # before OSError, which it subclasses
@@ -143,4 +175,6 @@ def poll(
         return snaps
     log.warning("Backup source failed: %s", error)
     store.record_api_status(conn, now, error)
+    if expired is not None:
+        raise expired
     return []
