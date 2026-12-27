@@ -600,6 +600,9 @@ def test_claude_settings():
     assert Config().claude_split is ClaudeSplit.TYPE
     assert _load('claude_measure = "euro"\nclaude_days = 8\nclaude_warn = true\nclaude_backup_source = 0') == Config()
     assert _load('claude_split = "color"') == Config()
+    assert not Config().claude_renew_sign_in
+    assert _load("claude_renew_sign_in = true").claude_renew_sign_in
+    assert _load("claude_renew_sign_in = 1") == Config()
 
 
 def test_limits_that_cross_get_their_usual_values(caplog):

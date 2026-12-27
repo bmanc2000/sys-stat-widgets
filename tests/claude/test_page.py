@@ -30,6 +30,7 @@ def test_settings_are_shown_without_changing_them(page):
             claude_warn=72.5,
             claude_critical=90,
             claude_backup_source=False,
+            claude_renew_sign_in=True,
         )
     )
     assert page.measure.buttons[ClaudeMeasure.TOKENS].isChecked()
@@ -38,6 +39,7 @@ def test_settings_are_shown_without_changing_them(page):
     assert (page.warn.value(), page.critical.value()) == (72, 90)
     assert page.limits_title.text() == "Limits turn amber at 72%, red at 90%"
     assert not page.backup.isChecked()
+    assert page.renew.isChecked()
     assert page.changes == []
 
 
@@ -45,11 +47,13 @@ def test_changes(page):
     page.measure.buttons[ClaudeMeasure.TOKENS].click()
     page.split.buttons[ClaudeSplit.MODEL].click()
     page.days.buttons[90].click()
+    page.renew.click()
     page.backup.click()
     assert page.changes == [
         {"claude_measure": ClaudeMeasure.TOKENS},
         {"claude_split": ClaudeSplit.MODEL},
         {"claude_days": 90},
+        {"claude_renew_sign_in": True},
         {"claude_backup_source": False},
     ]
 
@@ -79,6 +83,40 @@ def test_buttons_only_ask(page):
     page.connect_button.click()
     page.disconnect_button.click()
     assert asked == ["on", "off"]
+
+
+def test_renewal_and_check_belong_to_the_backup(page):
+    page.set_status(ClaudeStatus(Line.OURS, running=True, checked="just now"))
+    for on in (False, True):
+        page.set_config(Config(claude_backup_source=on))
+        assert page.renew.isEnabled() == on
+        assert page.check_button.isHidden() == page.check_note.isHidden() == (not on)
+    assert not page.renew.isChecked()
+
+
+def test_check_now(page):
+    asked = []
+    page.check_wanted.connect(lambda: asked.append(1))
+
+    def show(**status):
+        page.set_status(ClaudeStatus(Line.OURS, **status))
+        return page.check_note.text(), page.check_button.isEnabled()
+
+    text, enabled = show(checked="just now")
+    assert "only while a Claude gadget can be seen" in text
+    assert not enabled
+    page.check_button.click()
+    assert asked == []
+    page.set_status(ClaudeStatus(Line.NO_CLAUDE, running=True))
+    assert "folder was not found" in page.check_note.text()
+    assert not page.check_button.isEnabled()
+    assert show(running=True) == ("", True)
+    page.check_button.click()
+    assert asked == [1]
+    assert show(running=True, checking=True) == ("Checking\N{HORIZONTAL ELLIPSIS}", True)
+    assert show(running=True, checked="just now") == ("Checked just now", True)
+    problem = "Offline or unreachable"
+    assert show(running=True, checked="3 min ago", check_problem=problem)[0] == f"Checked 3 min ago. {problem}"
 
 
 def test_history(page):

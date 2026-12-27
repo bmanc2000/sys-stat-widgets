@@ -217,7 +217,7 @@ def settings_window(tab: Tab, theme: Theme = Theme.DARK) -> SettingsWindow:
             outlooks=Outlooks(classic=True),
             google=GoogleStatus(Link.CONNECTED, "sam@example.com", calendars),
             link=LinkStatus(LinkState.CONNECTED, "Work"),
-            claude=ClaudeStatus(Line.OURS),
+            claude=ClaudeStatus(Line.OURS, running=True, checked="just now"),
         )
     )
     window.show_tab(tab)

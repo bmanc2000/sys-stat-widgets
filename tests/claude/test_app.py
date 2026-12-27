@@ -85,6 +85,25 @@ def test_status_line_is_connected_from_the_page(app, monkeypatch):
     assert not page.connect_button.isHidden()
 
 
+def test_check_now_on_the_page(app, qtbot):
+    asked = []
+    app.claude._ask = lambda _conn, _credentials, at: asked.append(at) or []
+    app.open_settings()
+    page = app.settings_window.claude
+    config = Config(strips=(StripConfig(order=CLAUDE_GADGETS),))
+    app.settings.change(config)
+    assert not page.check_button.isEnabled()
+    app.set_shown(True)
+    assert page.check_button.isEnabled()
+    qtbot.waitUntil(lambda: page.check_note.text() == "Checked just now", timeout=5000)
+    page.check_button.click()
+    assert page.check_note.text().startswith("Checking")
+    qtbot.waitUntil(lambda: page.check_note.text() == "Checked just now", timeout=5000)
+    assert len(asked) == 2
+    app.set_shown(False)
+    assert not page.check_button.isEnabled()
+
+
 def test_any_group_that_is_seen_has_claude_read(app):
     usual, claude = StripConfig(), StripConfig(name="Claude", order=CLAUDE_GADGETS)
     app.settings.change(Config(claude_backup_source=False, strips=(usual, claude)))

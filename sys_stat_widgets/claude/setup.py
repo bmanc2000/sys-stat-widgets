@@ -49,6 +49,10 @@ class ClaudeStatus:
     shared: bool = False  # with claude-usage
     damaged: bool = False  # that database can't be read
     newer: bool = False  # the database is of a later claude-usage, so sys-stat-widgets only reads it
+    running: bool = False  # a Claude gadget can be seen, so that Anthropic can be asked
+    checking: bool = False  # Anthropic is being asked, or Claude Code is renewing its sign-in
+    checked: str = ""  # how long ago Anthropic was asked last, such as "just now"; empty: not yet
+    check_problem: str = ""  # why that did not work
 
 
 def line_state() -> Line:

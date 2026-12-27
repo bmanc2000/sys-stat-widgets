@@ -437,6 +437,7 @@ class App(QObject):
             self.service.start()  # which can find a full-screen app and call this again
         else:
             self.service.stop()
+        claude_ran = self.claude.running
         self._follow_claude()
         wanted = any(self._wanted(c) for c in self.controllers)
         if wanted and not away and not self.service.running:
@@ -446,6 +447,8 @@ class App(QObject):
         with self.places.held():
             for controller in self.controllers:
                 controller.show_as(self._wanted(controller), self._cover_of(controller).covered)
+        if self.claude.running != claude_ran:  # whether Anthropic can be asked now
+            self._inform_settings_window()
 
     # --- full-screen apps -----------------------------------------------------------------------
 
@@ -547,6 +550,7 @@ class App(QObject):
             window.updates.update_wanted.connect(self.updates.update)
             window.claude.line_wanted.connect(self.claude.connect_line)
             window.claude.line_unwanted.connect(self.claude.disconnect_line)
+            window.claude.check_wanted.connect(self.claude.refresh)
             window.set_config(self.settings.config)
         window = self.settings_window
         window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)

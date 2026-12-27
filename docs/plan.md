@@ -198,6 +198,23 @@ and the steps were rewritten for it. What is still to be confirmed is in [TODO.m
   3. A module that only a download needs added a little to the startup
   4. Four behaviors had no test
 - [x] Release 1.0.4
+- [x] 58. **Renew the sign-in** (asked for by the user on 2026-12-27): when Claude Code's sign-in has expired, sys-stat-widgets runs Claude
+  Code hidden with a tiny message, so that Claude Code renews it. Off by default; at most once an hour by itself
+- [x] 59. **Check now** (asked for by the user on 2026-12-27): a button on the Claude page asks Anthropic and says what came of it
+- [x] Independent review of steps 58 and 59 (9 findings; all fixed, each with a test)
+  1. Ending Claude Code when sys-stat-widgets ends could lose its sign-in or cut off an update. Now only the time limit ends it, after 120 s
+     awake
+  2. Offline, a renewal was started all the same, blamed on the sign-in, and used up the hour
+  3. With the backup turned off during a renewal the credentials file was still opened and Anthropic asked
+  4. Proxies and certificates in Claude Code's own settings were left out
+  5. The hour was forgotten at a restart
+  6. `claude.cmd` did not run from a folder such as `R&D` or `p(1)`, and part of the path could be run instead
+  7. The message of a failed renewal stayed when the setting had been turned off meanwhile
+  8. *Check now* did nothing, and did not say so, without Claude Code's folder
+  9. A clock that was set back held up renewals, and also questions to the backup source and reading the logs, which was older
+- [x] Second review of steps 58 and 59, of the fixes (1 plausible finding; fixed, with a test)
+  1. Where a company's settings give Claude Code another way to pay, a renewal that changed nothing was repeated, and billed, every hour
+- [ ] Test with a sign-in that has really expired
 
 ### Agreed between the parts
 
@@ -211,7 +228,7 @@ and the steps were rewritten for it. What is still to be confirmed is in [TODO.m
   the table of today, 7 and 30 days), `CLAUDE_DAYS = "claude_days"` (chart). Gadgets a file does not mention are off, not added to
   the user's groups; only a file of 0.1.0 gets the usual ones. Claude gadgets are offered only when Claude Code's folder exists.
 - **Settings of the whole app** (`Config`): Claude: `claude_measure` (cost, tokens), `claude_days` (7, 30, 90), `claude_warn`,
-  `claude_critical`, `claude_backup_source`. Processes: `top_processes` (0, 5, 10), `pinned_processes` (names, at most 5).
+  `claude_critical`, `claude_backup_source`, `claude_renew_sign_in`. Processes: `top_processes` (0, 5, 10), `pinned_processes` (names, at most 5).
 - **Claude data:** if `%LOCALAPPDATA%\claude-usage\usage.db` exists, and sys-stat-widgets has no `claude.db` yet, sys-stat-widgets uses it where it is, so history and the status line go
   on working beside claude-usage. Otherwise sys-stat-widgets keeps `claude.db` in its own folder. The schema stays version 3.
 - **Secrets** (the calendar link, Google, Claude's token) never appear in config.toml, logs, errors or pictures. The link is kept

@@ -108,6 +108,12 @@ Where Claude Code is used. Compare with claude-usage if that is installed.
 - [ ] *Connect* on the Claude page: Claude Code shows sys-stat-widgets' line, and the pop-up of a limit says "status line". *Disconnect* takes it
       out, and nothing else in `settings.json` has changed.
 - [ ] With the status line disconnected, limits come from Anthropic; with *Ask Anthropic when that is old* off, they get dim.
+- [ ] *Check now* on the Claude page says "Checked just now", or what is wrong. With every Claude gadget hidden it is disabled and
+      says why.
+- [ ] With a sign-in that has really expired and *Renew Claude Code's sign-in when it expires* off, the pop-up of a limit says so. Turned
+      on, the limits are new after some seconds, no window appears, and no session is added to Claude Code's history.
+- [ ] The same without a network: the page says "Offline or unreachable", and the limits are back some minutes after the network is.
+- [ ] The same after `/logout` in Claude Code: nothing is started, and the page says that there is no login.
 - [ ] *By model* in Wide colors the bars of every group by model, with a legend, and the pop-ups show the same colors. The colors stay
       when the days or cost and tokens change, and can be told apart on your own wallpaper, dark and light.
 - [ ] The pop-up of a limit lists the models used on this PC since its window began. Right after a reset the list is short or gone.

@@ -1,5 +1,6 @@
 """Tests for the backup limits source. No test touches the network or the real profile."""
 
+import contextlib
 import http.client
 import io
 import json
@@ -17,10 +18,12 @@ from sys_stat_widgets.claude.limits_api import (
     BETA_HEADER,
     USAGE_URL,
     BackupError,
+    SignInExpired,
     fetch_usage,
     parse_usage,
     plan_name,
     poll,
+    reachable,
     read_token,
 )
 from sys_stat_widgets.claude.models import LimitSnapshot
@@ -113,7 +116,7 @@ def test_read_token_ok():
 
 
 def test_read_token_expired():
-    with pytest.raises(BackupError, match="Login token expired; open Claude Code to refresh it"):
+    with pytest.raises(SignInExpired, match="Claude Code's sign-in has expired; send it a message to renew it"):
         read_token(cred("expired"), NOW)
 
 
@@ -187,6 +190,26 @@ def test_token_not_forwarded_on_redirect():
     assert not any(SECRET in v for _, v in redirected.header_items())
 
 
+def test_reachable_is_any_answer_and_no_token_is_sent():
+    seen = []
+
+    def answer(request, timeout):
+        seen.append(request)
+        return io.BytesIO(b"")
+
+    assert reachable(urlopen=answer)
+    assert seen[0].host == "api.anthropic.com"
+    assert {name.lower() for name, _ in seen[0].header_items()} == {"user-agent"}
+    for code in (302, 401, 404, 500):
+        assert reachable(urlopen=lambda *_, code=code, **__: raise_(http_error(code)))
+    for error in (URLError("x"), TimeoutError(), http.client.BadStatusLine("x")):
+        assert not reachable(urlopen=lambda *_, error=error, **__: raise_(error))
+
+
+def raise_(error):
+    raise error
+
+
 def test_poll_success_saves_snapshots_and_status(conn):
     snaps = poll(conn, cred("ok"), NOW, fetch=lambda token: load("api_usage_ok.json"))
     assert {s.window for s in snaps} == {"five_hour", "seven_day"}
@@ -218,6 +241,12 @@ def test_poll_records_error_and_keeps_data(conn, exc, msg):
     assert store.latest_limits(conn) == {"five_hour": old}
 
 
+def test_poll_records_an_expired_sign_in_and_tells_it_apart(conn):
+    with pytest.raises(SignInExpired) as info:
+        poll(conn, cred("expired"), NOW, fetch=raising(AssertionError("must not fetch")))
+    assert store.get_api_status(conn).last_error == str(info.value)
+
+
 def test_token_never_in_logs_or_errors(conn, tmp_path, caplog):
     caplog.set_level(logging.DEBUG)
     good = write_cred(tmp_path, oauth())
@@ -233,7 +262,8 @@ def test_token_never_in_logs_or_errors(conn, tmp_path, caplog):
         poll(conn, good, NOW, fetch=raising(exc))
         errors.append(store.get_api_status(conn).last_error)
     for content in ["{" + SECRET, oauth(expiresAt=0), oauth(accessToken=SECRET + "\n")]:
-        poll(conn, write_cred(tmp_path, content), NOW, fetch=raising(AssertionError("must not fetch")))
+        with contextlib.suppress(SignInExpired):
+            poll(conn, write_cred(tmp_path, content), NOW, fetch=raising(AssertionError("must not fetch")))
         errors.append(store.get_api_status(conn).last_error)
     poll(conn, write_cred(tmp_path, oauth()), NOW, fetch=lambda token: {"echo": token})
     errors.append(store.get_api_status(conn).last_error)
