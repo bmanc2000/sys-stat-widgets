@@ -1,4 +1,4 @@
-# 1.0.5-dev0
+# 1.0.5
 
 ## Added
 - Settings, *Claude*: *Renew Claude Code's sign-in when it expires*. sys-stat-widgets then runs Claude Code in the background with a

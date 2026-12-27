@@ -215,6 +215,7 @@ and the steps were rewritten for it. What is still to be confirmed is in [TODO.m
 - [x] Second review of steps 58 and 59, of the fixes (1 plausible finding; fixed, with a test)
   1. Where a company's settings give Claude Code another way to pay, a renewal that changed nothing was repeated, and billed, every hour
 - [ ] Test with a sign-in that has really expired
+- [x] Release 1.0.5
 
 ### Agreed between the parts
 
