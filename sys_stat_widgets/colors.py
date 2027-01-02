@@ -60,6 +60,11 @@ class Colors:
         return cls(Pair(config.color_low, config.color_high), frozenset(config.color_gadgets), config.network_colors)
 
 
+def of_limits(config: Config) -> Pair | None:
+    """The colors of Claude's limits by how much of them is used, if the settings say so."""
+    return Pair(config.claude_color_low, config.claude_color_high) if config.claude_color_by_load else None
+
+
 def luminance(color: str) -> float:
     """As WCAG counts it, from 0 to 1."""
     return sum(part * c for part, c in zip((0.2126, 0.7152, 0.0722), _linear_parts(color), strict=True))

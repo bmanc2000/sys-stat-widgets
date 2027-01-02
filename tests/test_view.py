@@ -102,7 +102,7 @@ def test_marks_are_grouped_by_core_type():
 def test_clock_details(hour, text):
     now = datetime(2026, 12, 24, hour, 7)  # noqa: DTZ001
     d = details(GadgetId.CLOCK, view_of(fake_pcs.four_threads_no_gpu(), now=now))
-    assert (d.title, d.text) == (text, "Thursday, December 24")
+    assert (d.title, d.text) == (text, "Thursday, December 24\nWeek 52")
 
 
 def test_cores_are_labelled_by_type():

@@ -69,7 +69,7 @@ def _limit(row: LimitRow, view: ClaudeView) -> Drawing:
     if percent:
         color = "dim" if row.state == "stale" else "ink"
         shapes.append(Text(_INNER, 10, percent, color, weight=600, align="right"))
-    shapes += parts.limit_bar(row, 16, _INNER)
+    shapes += parts.limit_bar(row, view, 16, _INNER)
     shapes.append(Text(0, 34, parts.shortened(row.reset_text, _INNER - 12, 10), "dim", 10))
     if parts.is_dated(row, view):
         shapes.append(parts.stale_dot(_INNER - 4, 30.5))

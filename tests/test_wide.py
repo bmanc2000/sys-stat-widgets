@@ -101,7 +101,7 @@ def test_sizes_are_those_of_the_mockup():
         "calendars": (column(event("a")), column(event("b"), kind=Kind.OUTLOOK)),
     }
     drawings = [(g, draw(g, change=change, drives=3)) for g in USUAL_GADGETS]
-    assert [(d.width, d.height) for _, d in drawings] == [(284, h) for h in (84, 196, 264, 154, 107, 89, 120)]
+    assert [(d.width, d.height) for _, d in drawings] == [(284, h) for h in (112, 196, 264, 154, 107, 89, 120)]
     layout = WIDE.arrange(drawings, True)
     assert layout.width == WIDE.thickness == 300
     assert {p.radius for p in layout.panes} == {8}
@@ -141,8 +141,8 @@ def test_gadgets_without_anything_to_show_are_left_out():
 
 def test_clock():
     d = WIDE.draw(GadgetId.CLOCK, True, reading(make_view(), up_time=76 * 3600 + 59))
-    assert texts(d) == ["3:07 PM", "Thursday, December 24", "Week 52, PC on for 3 d 4 h"]
-    assert texts(draw(GadgetId.CLOCK))[2] == "Week 52"
+    assert texts(d) == ["3:07", "PM", "Thursday", "December 24", "Week 52, PC on for 3 d 4 h"]
+    assert texts(draw(GadgetId.CLOCK))[-1] == "Week 52"
     assert draw(GadgetId.CLOCK) == draw(GadgetId.CLOCK, now=NOW.replace(second=50))
 
 

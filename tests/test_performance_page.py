@@ -107,7 +107,13 @@ def test_card_and_network(page):
 
 def test_plain_leaves_nothing_else_to_choose(page):
     colors = page.colors
-    controls = (*colors.presets.values(), colors.low, colors.high, *colors.gadgets.values(), colors.network)
+    controls = (
+        *colors.pair.presets.values(),
+        colors.pair.low,
+        colors.pair.high,
+        *colors.gadgets.values(),
+        colors.network,
+    )
     assert colors.mode.buttons[False].isChecked()
     assert not any(c.isEnabled() for c in controls)
     colors.mode.buttons[True].click()
@@ -131,15 +137,15 @@ def test_choice_can_be_seen_while_it_does_not_apply(page):
 
 def test_color_pairs(page):
     page.set_config(Config(color_by_load=True))
-    presets = page.colors.presets
+    presets = page.colors.pair.presets
     assert [n for n, b in presets.items() if b.isChecked()] == ["Blue to red"]
     presets["Mint to blue"].click()
     assert (page.saved[-1].color_low, page.saved[-1].color_high) == PRESETS["Mint to blue"]
     assert [n for n, b in presets.items() if b.isChecked()] == ["Mint to blue"]
     page.set_config(replace(page.saved[-1], color_low="#123456"))
     assert not any(b.isChecked() for b in presets.values())
-    assert page.colors.low.accessibleName() == "Low color, #123456"
-    for button in (*presets.values(), page.colors.low, page.colors.high):
+    assert page.colors.pair.low.accessibleName() == "Low color, #123456"
+    for button in (*presets.values(), page.colors.pair.low, page.colors.pair.high):
         assert button.focusPolicy() & Qt.FocusPolicy.TabFocus
         assert button.accessibleName() or button.text()
 
@@ -159,9 +165,9 @@ def asking(page, qtbot):
     """The page while a color is being chosen."""
     page.set_config(Config(color_by_load=True))
     page.holder.show()
-    page.colors.high.setFocus()
-    qtbot.keyClick(page.colors.high, Qt.Key.Key_Space)
-    dialog = page.colors._dialog
+    page.colors.pair.high.setFocus()
+    qtbot.keyClick(page.colors.pair.high, Qt.Key.Key_Space)
+    dialog = page.colors.pair.dialog
     assert dialog.isVisible()
     return dialog
 
@@ -172,23 +178,23 @@ def test_a_color_applies_while_it_is_tried(page, asking):
     assert asking.windowHandle().transientParent() is page.holder.windowHandle()
     asking.setCurrentColor(QColor("#00ff00"))
     assert page.tried == [{"color_high": "#00ff00"}]
-    assert page.colors.high.color == "#00ff00"
+    assert page.colors.pair.high.color == "#00ff00"
     assert page.saved == []
     asking.accept()
     assert page.saved == [Config(color_by_load=True, color_high="#00ff00")]
     assert page.tried[-1] == {}
-    assert page.colors._dialog is None
+    assert page.colors.pair.dialog is None
 
 
 def test_cancel_brings_the_color_back(page, asking, qtbot):
     asking.setCurrentColor(QColor("#00ff00"))
     qtbot.keyClick(asking, Qt.Key.Key_Escape)
-    assert (page.saved, page.tried[-1], page.colors.high.color) == ([], {}, "#ff5a4f")
-    assert page.colors._dialog is None
+    assert (page.saved, page.tried[-1], page.colors.pair.high.color) == ([], {}, "#ff5a4f")
+    assert page.colors.pair.dialog is None
 
 
 def test_closing_the_window_closes_the_dialog(page, asking):
     asking.setCurrentColor(QColor("#00ff00"))
     page.holder.close()
-    assert page.colors._dialog is None
+    assert page.colors.pair.dialog is None
     assert (page.saved, page.tried[-1]) == ([], {})

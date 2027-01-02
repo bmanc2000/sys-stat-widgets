@@ -311,7 +311,7 @@ def test_sliding_does_not_touch_the_reserved_space(desk, windows, edge):
 def test_layer_button_goes_round_and_gives_the_space_back(desk, windows):
     desk.start()
     desk.controller.show_toolbar()
-    for layer, reserved in ((Layer.BEHIND, 0), (Layer.RESERVE, 1), (Layer.TOP, 0)):
+    for layer, reserved in ((Layer.NORMAL, 0), (Layer.RESERVE, 1), (Layer.TOP, 0)):
         desk.controller.toolbar.clicked.emit(toolbar.LAYER)
         assert desk.saved[-1].layer is layer
         assert len(windows.bars) == reserved
@@ -363,7 +363,7 @@ def test_strip_moves_when_the_taskbar_does(desk, windows, qtbot):
 
 def test_floating_strip_is_never_asked_to_reserve(desk, windows):
     desk.start(edge=Edge.FLOAT, x=100, y=100)
-    for layer in (Layer.NORMAL, Layer.BEHIND, Layer.TOP):
+    for layer in (Layer.NORMAL, Layer.TOP):
         desk.controller.toolbar.clicked.emit(toolbar.LAYER)
         assert desk.saved[-1].layer is layer
     desk.start(edge=Edge.FLOAT, x=100, y=100, layer=Layer.RESERVE)

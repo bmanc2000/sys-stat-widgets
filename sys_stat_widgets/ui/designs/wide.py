@@ -6,6 +6,7 @@ beside: the next events, the list of processes, and more than four drives.
 
 import calendar
 import math
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
@@ -45,7 +46,6 @@ from sys_stat_widgets.view import (
     bit_rate,
     core_summary,
     download,
-    duration,
     engine_loads,
     gigabytes,
     gives_memory,
@@ -56,21 +56,25 @@ from sys_stat_widgets.view import (
     memory_words,
     most_figures,
     number,
+    other_day,
     percent,
     short_gpu_name,
     size,
     upload,
+    week,
     whole,
 )
 
 if TYPE_CHECKING:
     from array import array
     from collections.abc import Sequence
+    from datetime import datetime
 
     from sys_stat_widgets.colors import Paint, Pair
     from sys_stat_widgets.events import Column
     from sys_stat_widgets.model import Gpu, Memory, MemoryModules
     from sys_stat_widgets.processes import Programs
+    from sys_stat_widgets.zones import ZoneTime
 
 _WIDTH = 284
 _PADDING, _RADIUS = 8, 8
@@ -131,23 +135,67 @@ def _seconds(view: View) -> tuple[Trace, int]:
 # --- gadgets ----------------------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True)
+class _ClockSizes:
+    """Of the clock: its height, which its face fills, and the lines beside that, as baseline and size."""
+
+    height: int
+    gap: int  # between the face and the text
+    time: tuple[float, int]
+    weekday: tuple[float, int]
+    day: tuple[float, int]
+    week: tuple[float, int]
+    # With other time zones
+    small_time: tuple[float, int]
+    short_day: tuple[float, int]
+    rule: float
+    zone: float
+    pitch: float
+
+
+_CLOCK = _ClockSizes(112, 12, (39, 38), (60, 15), (78, 14), (96, 11), (32, 34), (48, 12), 57, 73.5, 16.5)
+_CLOCK_FLAT = _ClockSizes(_FLAT, 14, (48, 42), (73, 16), (92, 15), (112, 11), (42, 38), (62, 13), 74, 94, 18)
+
+
 def _clock(view: View, vertical: bool, _browsing: Browsing) -> Drawing:
-    now, tall = view.now, 84 if vertical else _FLAT
-    top = (tall - 56.95) / 2
-    day = f"{calendar.day_name[now.weekday()]}, {calendar.month_name[now.month]} {now.day}"
-    week = f"Week {now.isocalendar().week}"
-    if view.reading.up_time is not None:
-        week += f", PC on for {duration(view.reading.up_time)}"
-    return Drawing(
-        _WIDTH,
-        tall,
-        (
-            *clock_face(now, 42, tall / 2, 40.5, view.second_hand),
-            Text(98, baseline(top, 28.6, 26), clock(now), size=26, weight=600),
-            Text(98, baseline(top + 28.6, _LINE, 11), day),
-            Text(98, baseline(top + 28.6 + _LINE, _SMALL, 10), week, "dim", 10),
-        ),
-    )
+    now, s = view.now, _CLOCK if vertical else _CLOCK_FLAT
+    left = s.height + s.gap
+    hours, half = clock(now).split()
+    weekday, day = calendar.day_name[now.weekday()], f"{calendar.month_name[now.month]} {now.day}"
+    y, size_ = s.small_time if view.zones else s.time
+    shapes = [
+        *clock_face(now, s.height / 2, s.height / 2, s.height / 2 - 1, view.second_hand),
+        Text(left, y, hours, size=size_, weight=600),
+        Text(_WIDTH, y, half, "dim", 13, 600, "right"),
+    ]
+    if view.zones:
+        shapes += [
+            Text(left, s.short_day[0], f"{weekday[:3]}, {day}", size=s.short_day[1]),
+            Box(left, s.rule, _WIDTH - left, 1, "edge"),
+        ]
+        for n, zone in enumerate(view.zones):
+            shapes += _zone(zone, now, left, s.zone + n * s.pitch)
+    else:
+        words, size_ = week(view), s.week[1]
+        if themes.text_width(words, size_) > _WIDTH - left:
+            words = words.replace("PC on for", "on")  # the pop-up says it in full
+        shapes += [
+            Text(left, s.weekday[0], weekday, size=s.weekday[1], weight=600),
+            Text(left, s.day[0], day, size=s.day[1]),
+            Text(left, s.week[0], shortened(words, _WIDTH - left, size_), "dim", size_),
+        ]
+    return Drawing(_WIDTH, s.height, tuple(shapes))
+
+
+def _zone(zone: ZoneTime, now: datetime, left: float, y: float) -> list[Shape]:
+    """What a place is called and the time there, with the weekday if that is another one."""
+    time, day = clock(zone.at), other_day(zone, now)
+    right = _WIDTH - themes.text_width(time, 12, 600) - 6
+    shapes: list[Shape] = [Text(_WIDTH, y, time, size=12, weight=600, align="right")]
+    if day:
+        shapes.append(Text(right, y, day, "dim", 11, align="right"))
+        right -= themes.text_width(day, 11) + 6
+    return [Text(left, y, shortened(zone.name, right - left, 12), "dim", 12), *shapes]
 
 
 _COLUMN, _ROW, _WEEKS = _WIDTH / 7, 20, 100  # the days always take the room of five weeks

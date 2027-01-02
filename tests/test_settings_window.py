@@ -22,7 +22,7 @@ from sys_stat_widgets.config import (
     Theme,
 )
 from sys_stat_widgets.google import Calendar
-from sys_stat_widgets.placement import Display, Rect
+from sys_stat_widgets.placement import Display, Rect, part_of
 from sys_stat_widgets.ui.settings import Facts, SettingsWindow, Tab
 from sys_stat_widgets.updates import UpdateState, UpdateStatus
 from sys_stat_widgets.version import __version__
@@ -85,8 +85,7 @@ def test_showing_settings_changes_nothing(window):
     window.set_config(everything)
     assert window.saved == []
     assert window.groups.design.buttons[Design.DIALS].isChecked()
-    assert window.groups.display.currentData() == "LG/2"
-    assert window.groups.edge.buttons[Edge.TOP].isChecked()
+    assert window.groups.floating.isHidden()
     assert window.groups.layer.buttons[Layer.RESERVE].isChecked()
     assert window.tone.buttons[Theme.LIGHT].isChecked()
     assert window.groups.transparency.value() == 75
@@ -110,76 +109,35 @@ def test_designs_show_their_widths(window):
     assert strip(window).design is Design.PANELS
 
 
-def test_place(window):
-    assert entries(window.groups.display) == ["Main display", "1: DELL U3818DW, 3840 x 2160", "2: LG/2, 2560 x 1440"]
-    choose(window.groups.display, "LG/2")
-    assert strip(window).display == "LG/2"
-    window.groups.edge.buttons[Edge.TOP].click()
-    assert strip(window).edge is Edge.TOP
-    window.groups.edge.buttons[Edge.FLOAT].click()
-    assert strip(window) == StripConfig(edge=Edge.FLOAT, display="DELL/1", x=300, y=200)
-
-
-def test_place_along_the_edge(window):
-    def names():
-        return [button.text() for button in window.groups.align.buttons.values()]
-
-    assert names() == ["Top", "Middle", "Bottom"]
-    window.groups.align.buttons[Align.END].click()
-    assert strip(window).align is Align.END
-    window.groups.edge.buttons[Edge.BOTTOM].click()
-    assert names() == ["Left", "Middle", "Right"]
-    assert strip(window).align is Align.END
-    window.groups.edge.buttons[Edge.FLOAT].click()
-    assert not window.groups.align.isEnabled()
-
-
-def test_position_along_the_edge_by_keyboard(window):
-    assert window.groups.along.value() == 50
-    QTest.keyClick(window.groups.along, Qt.Key.Key_Right)
-    assert (strip(window).align, strip(window).along) == (Align.FREE, 0.51)
-    assert not any(b.isChecked() for b in window.groups.align.buttons.values())
-    QTest.keyClick(window.groups.along, Qt.Key.Key_Left)
-    assert strip(window).align is Align.MIDDLE
-    assert window.groups.align.buttons[Align.MIDDLE].isChecked()
-    QTest.keyClick(window.groups.along, Qt.Key.Key_Home)
-    assert strip(window).align is Align.START
-    window.set_config(Config(strips=(StripConfig(align=Align.FREE, along=0.337),)))
-    assert window.groups.along.value() == 34
-    window.second_hand.click()
-    assert strip(window).along == 0.337  # not rounded by looking at it
-    window.groups.align.buttons[Align.END].click()
-    assert (strip(window).align, window.groups.along.value()) == (Align.END, 100)
-
-
-def test_display_that_is_not_connected_stays_chosen(window):
-    window.set_config(Config(strips=(StripConfig(display="gone"),)))
-    assert window.groups.display.currentText() == "Another display, not connected now"
-    assert window.saved == []
-
-
 def test_floating_strip_cannot_reserve_space(window):
-    window.groups.layer.buttons[Layer.RESERVE].click()
-    assert strip(window).layer is Layer.RESERVE
-    window.groups.edge.buttons[Edge.FLOAT].click()
-    assert not window.groups.layer.buttons[Layer.RESERVE].isEnabled()
-    assert window.groups.layer.buttons[Layer.TOP].isChecked()
-    assert "docked" in window.groups.layer_note.text()
-
-
-def test_normal_window_and_direction_are_for_a_floating_strip(window):
     page = window.groups
-    assert not page.layer.buttons[Layer.NORMAL].isEnabled()
-    assert not page.floating.isEnabled()
-    page.edge.buttons[Edge.FLOAT].click()
-    assert page.floating.isEnabled()
+    assert all(b.isEnabled() for b in page.layer.buttons.values())
+    page.layer.buttons[Layer.RESERVE].click()
+    assert strip(window).layer is Layer.RESERVE
+    window.set_config(Config(strips=(replace(strip(window), edge=Edge.FLOAT),)))
+    assert not page.layer.buttons[Layer.RESERVE].isEnabled()
+    assert page.layer.buttons[Layer.TOP].isChecked()
+    assert "docked" in page.layer_note.text()
+    window.set_config(Config(strips=(replace(strip(window), edge=Edge.LEFT),)))
+    assert page.layer.buttons[Layer.RESERVE].isChecked()  # remembered
+
+
+@pytest.mark.parametrize("edge", [Edge.LEFT, Edge.FLOAT])
+def test_normal_window_is_for_every_strip(window, edge):
+    window.set_config(Config(strips=(StripConfig(edge=edge),)))
+    window.groups.layer.buttons[Layer.NORMAL].click()
+    assert (strip(window).layer, strip(window).effective_layer) == (Layer.NORMAL, Layer.NORMAL)
+    assert window.groups.layer.buttons[Layer.NORMAL].isChecked()
+
+
+def test_direction_shows_only_for_a_floating_strip(window):
+    page = window.groups
+    assert page.floating.isHidden()
+    window.set_config(Config(strips=(StripConfig(edge=Edge.FLOAT),)))
+    assert not page.floating.isHidden()
     assert page.flat.buttons[False].isChecked()
     page.flat.buttons[True].click()
-    page.layer.buttons[Layer.NORMAL].click()
-    assert (strip(window).flat, strip(window).layer) == (True, Layer.NORMAL)
-    page.edge.buttons[Edge.LEFT].click()
-    assert page.layer.buttons[Layer.TOP].isChecked()
-    assert (strip(window).flat, strip(window).layer) == (True, Layer.NORMAL)  # remembered
+    assert strip(window).flat
 
 
 def test_glass(window):
@@ -272,13 +230,14 @@ def wheel_on(window, widget):
 
 
 def test_wheel_scrolls_the_page_and_changes_nothing(window, monkeypatch):
+    window.set_config(TWO)
     window.resize(window.width(), 330)
     window.show()
-    boxes = {window.groups.display, window.groups.transparency, window.groups.along}
+    boxes = {window.groups.others, window.groups.transparency}
     assert not {w for w in (*boxes, window.performance.gpu) if w.focusPolicy() & Qt.FocusPolicy.WheelFocus & ~STRONG}
     page, bar = window.groups, window.groups.verticalScrollBar()
     assert bar.maximum() > 60
-    for kind in (type(page.display), type(page.transparency)):
+    for kind in (type(page.others), type(page.transparency)):
         monkeypatch.setattr(kind, "hasFocus", lambda _self: False)
     for widget in boxes:
         page.ensureWidgetVisible(widget)
@@ -672,3 +631,105 @@ def test_group_dropped_in_the_middle_of_the_map_floats(two, mapped):
     assert 0 < floated.x < 2560
     assert 0 < floated.y < 1440
     assert two.groups.group == 1  # and it is chosen
+
+
+# --- the map by keyboard ----------------------------------------------------------------------
+
+LEFT, RIGHT, UP, DOWN = Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down
+CTRL = Qt.KeyboardModifier.ControlModifier
+
+
+@pytest.fixture
+def steer(two, mapped):
+    """Gives a group a place, presses keys on it in the map, and gives its settings then."""
+
+    def press(keys, held=Qt.KeyboardModifier.NoModifier, **place):
+        if place:
+            two.set_config(replace(TWO, strips=(replace(TWO.strips[0], **place), TWO.strips[1])))
+        for key in keys:
+            QTest.keyClick(mapped.blocks[0], key, held)
+        return two.groups._config.strips[0]
+
+    return press
+
+
+def test_arrow_keys_slide_a_group_along_its_edge(steer):
+    moved = steer([UP], edge=Edge.LEFT)
+    assert (moved.edge, moved.align, moved.along) == (Edge.LEFT, Align.FREE, 0.45)
+    assert steer([DOWN]).align is Align.MIDDLE
+    assert steer([DOWN] * 10).align is Align.END
+    moved = steer([LEFT, LEFT], edge=Edge.BOTTOM, align=Align.FREE, along=0.337)
+    assert (moved.edge, moved.along) == (Edge.BOTTOM, 0.237)
+
+
+@pytest.mark.parametrize(
+    ("edge", "align", "key", "expected"),
+    [
+        (Edge.LEFT, Align.START, UP, (Edge.TOP, 0)),
+        (Edge.LEFT, Align.END, DOWN, (Edge.BOTTOM, 0)),
+        (Edge.RIGHT, Align.START, UP, (Edge.TOP, 1)),
+        (Edge.TOP, Align.START, LEFT, (Edge.LEFT, 0)),
+        (Edge.BOTTOM, Align.END, RIGHT, (Edge.RIGHT, 1)),
+    ],
+)
+def test_arrow_keys_go_round_a_corner(steer, edge, align, key, expected):
+    moved = steer([key], edge=edge, align=align)
+    assert (moved.edge, part_of(moved)) == expected
+    assert moved.display == ""  # the main one, as before
+
+
+def test_arrow_keys_cross_the_displays(steer):
+    moved = steer([RIGHT], edge=Edge.LEFT, align=Align.START)
+    assert (moved.edge, moved.display, part_of(moved)) == (Edge.RIGHT, "", 0)
+    moved = steer([RIGHT])
+    assert (moved.edge, moved.display, part_of(moved)) == (Edge.LEFT, "LG/2", 0)
+    steer([RIGHT])
+    last = steer([RIGHT])
+    assert (last.edge, last.display) == (Edge.RIGHT, "LG/2")
+    assert steer([RIGHT]) == last  # there is none beyond
+    assert steer([LEFT, LEFT]).display == "DELL/1"
+    top = steer([UP], edge=Edge.TOP)
+    assert top.edge is Edge.TOP  # the map has nothing above
+    assert steer([DOWN]).edge is Edge.BOTTOM
+
+
+def test_arrow_keys_move_a_floating_group_and_dock_it_at_the_edge(steer):
+    moved = steer([RIGHT, DOWN], edge=Edge.FLOAT, x=640, y=144)
+    assert (moved.edge, moved.x, moved.y) == (Edge.FLOAT, 640 + 128, 144 + 72)
+    assert steer([UP] * 2).edge is Edge.FLOAT
+    moved = steer([UP])
+    assert moved.edge is Edge.TOP
+    assert part_of(moved) == pytest.approx(768 / (2560 - 64), abs=0.001)
+    assert steer([RIGHT] * 20, edge=Edge.FLOAT, x=640, y=144).edge is Edge.RIGHT
+
+
+def test_ctrl_with_an_arrow_key_undocks(steer):
+    moved = steer([RIGHT], CTRL, edge=Edge.LEFT)
+    assert (moved.edge, moved.display, moved.x, moved.y) == (Edge.FLOAT, "DELL/1", 300, 200)
+    assert steer([RIGHT], CTRL).x == 300 + 128  # one that floats already just moves
+
+
+def test_keys_choose_the_group_they_move(two, mapped):
+    QTest.keyClick(mapped.blocks[1], UP)
+    assert two.groups.group == 1
+    assert [b.isChecked() for b in mapped.blocks] == [False, True]
+    assert [s.along for s in two.saved[-1].strips] == [0.5, 0.45]
+    saved = len(two.saved)
+    QTest.keyClick(mapped.blocks[1], Qt.Key.Key_Left, Qt.KeyboardModifier.AltModifier)
+    assert len(two.saved) == saved
+
+
+def test_tab_reaches_every_group_in_the_map(two, mapped, qtbot):
+    two.activateWindow()
+    qtbot.waitUntil(lambda: QApplication.focusWidget() is not None)
+    mapped.blocks[0].setFocus()
+    QTest.keyClick(mapped.blocks[0], Qt.Key.Key_Tab)
+    assert two.focusWidget() is mapped.blocks[1]
+    assert mapped.blocks[0].isChecked()  # looking does not choose
+    QTest.keyClick(mapped.blocks[1], Qt.Key.Key_Space)
+    assert two.groups.group == 1
+    QTest.keyClick(mapped.blocks[1], Qt.Key.Key_Space)
+    assert mapped.blocks[1].isChecked()
+    assert "arrow keys" in mapped.blocks[1].accessibleDescription()
+    QTest.keyClick(mapped.blocks[1], Qt.Key.Key_Tab)
+    assert two.focusWidget() is two.groups.new

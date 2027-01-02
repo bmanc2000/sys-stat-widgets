@@ -1,21 +1,21 @@
-"""The map in the settings window: every display with the groups on it, to choose one and to drag it elsewhere."""
+"""The map in the settings window: every display with the groups on it, to choose one and to move it elsewhere."""
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
 from PySide6.QtCore import QPoint, QRect, QRectF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QPainter, QPen
-from PySide6.QtWidgets import QButtonGroup, QPushButton, QWidget
+from PySide6.QtWidgets import QPushButton, QWidget
 
 from sys_stat_widgets import placement
-from sys_stat_widgets.config import Align, Edge
+from sys_stat_widgets.config import MAX_STRIPS, Edge
 from sys_stat_widgets.ui import theme as themes
 from sys_stat_widgets.ui.painting import painting
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtGui import QKeyEvent, QMouseEvent
 
     from sys_stat_widgets.config import StripConfig
     from sys_stat_widgets.placement import Display, Rect
@@ -27,6 +27,16 @@ _BETWEEN = 8  # displays
 _NEAR = 0.3  # the part of a display from its edge within which a group is docked there
 _DRAG = 5
 _FONT = 12
+_WAYS = {
+    Qt.Key.Key_Left: Edge.LEFT,
+    Qt.Key.Key_Right: Edge.RIGHT,
+    Qt.Key.Key_Up: Edge.TOP,
+    Qt.Key.Key_Down: Edge.BOTTOM,
+}
+_KEYS = (
+    "The arrow keys move the group: along its edge, round the corner at its end, or across to the opposite edge and "
+    "the next display. Ctrl with an arrow key undocks it."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,13 +51,18 @@ class GroupMap(QWidget):
     chosen = Signal(int)
     docked = Signal(int, str, object, float)  # a group, a display, an Edge, and the part of its free length before it
     floated = Signal(int, str, float, float)  # and which parts of the display's width and height lie before it
+    steered = Signal(int, object, bool)  # by an arrow key to an Edge, and whether with Ctrl
 
     def __init__(self) -> None:
         super().__init__()
         self.setFixedHeight(_HEIGHT)
         self.setAccessibleName("Groups on the displays")
-        self.blocks: list[_Block] = []
-        self._group = QButtonGroup(self)
+        # All there can be, as those that are made later would come last when Tab goes through the window.
+        self._all = [_Block(self, n) for n in range(MAX_STRIPS)]
+        for block in self._all:
+            block.hide()
+            block.toggled.connect(lambda on, n=block.number: on and self._choose(n))
+        self.blocks: list[_Block] = []  # those of the groups there are
         self._strips: tuple[StripConfig, ...] = ()
         self._places: tuple[tuple[str, Rect] | None, ...] = ()
         self._displays: tuple[Display, ...] = ()
@@ -62,16 +77,9 @@ class GroupMap(QWidget):
         places: tuple[tuple[str, Rect] | None, ...],
     ) -> None:
         """``places`` has where each is now, and ``None`` for one that is not shown."""
-        while len(self.blocks) > len(strips):
-            block = self.blocks.pop()
-            self._group.removeButton(block)
-            block.hide()
-            block.deleteLater()
-        while len(self.blocks) < len(strips):
-            block = _Block(self, len(self.blocks))
-            self._group.addButton(block)
-            block.show()
-            self.blocks.append(block)
+        self.blocks = self._all[: len(strips)]
+        for block in self._all:
+            block.setVisible(block.number < len(strips))
         known = places if len(places) == len(strips) else (None,) * len(strips)
         for n, (block, title) in enumerate(zip(self.blocks, titles, strict=True)):
             block.title = title
@@ -82,6 +90,13 @@ class GroupMap(QWidget):
             block.setToolTip(title if strips[n].visible else f"{title}, not shown now")
         self._strips, self._displays, self._places = strips, displays, known
         self._lay_out()
+
+    def _choose(self, group: int) -> None:
+        """No button group does this: with one, Tab would reach only the chosen block."""
+        for block in self.blocks:
+            if block.number != group:
+                block.setChecked(False)
+        self.chosen.emit(group)
 
     # --- places in the map --------------------------------------------------------------------
 
@@ -142,8 +157,7 @@ class GroupMap(QWidget):
                 begin, length = (rect.y - cell.work.y, rect.height) if upright else (rect.x - cell.work.x, rect.width)
             else:
                 length = whole // 5
-                part = {Align.START: 0.0, Align.MIDDLE: 0.5, Align.END: 1.0}.get(strip.align, strip.along)
-                begin = part * (whole - length)
+                begin = placement.part_of(strip) * (whole - length)
             found.append((begin / whole, length / whole, n))
         found.sort()
         most = max((room - placement.GROUP_GAP * (len(found) - 1)) // len(found), 1)
@@ -238,7 +252,7 @@ class GroupMap(QWidget):
 
 
 class _Block(QPushButton):
-    """One group. A click or the keyboard chooses it, the mouse can also drag it."""
+    """One group. A click or the keyboard chooses it, the mouse can also drag it and the arrow keys move it."""
 
     def __init__(self, parent: GroupMap, number: int) -> None:
         super().__init__(parent)
@@ -249,7 +263,21 @@ class _Block(QPushButton):
         self.setCheckable(True)
         self.setStyleSheet("min-height: 0; padding: 0; border: 0")  # it can be lower than other buttons
         self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.toggled.connect(lambda on: on and parent.chosen.emit(self.number))
+        self.setAccessibleDescription(_KEYS)
+
+    @override
+    def nextCheckState(self) -> None:
+        self.setChecked(True)
+
+    @override
+    def keyPressEvent(self, e: QKeyEvent) -> None:
+        way, held = _WAYS.get(e.key()), e.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        ctrl = held == Qt.KeyboardModifier.ControlModifier
+        if way is None or self._pressed is not None or not (ctrl or held == Qt.KeyboardModifier.NoModifier):
+            super().keyPressEvent(e)
+            return
+        self.setChecked(True)
+        self.parentWidget().steered.emit(self.number, way, ctrl)
 
     @override
     def mousePressEvent(self, e: QMouseEvent) -> None:
@@ -287,6 +315,10 @@ class _Block(QPushButton):
             p.setPen(Qt.PenStyle.NoPen if on else QPen(look.dim, 1))
             p.setBrush(look.chosen if on else look.track)
             p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 4, 4)
+            if self.hasFocus():
+                p.setPen(QPen(look.on_chosen if on else look.mark, 1))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawRoundedRect(QRectF(self.rect()).adjusted(2.5, 2.5, -2.5, -2.5), 3, 3)
             p.setPen(look.on_chosen if on else look.ink)
             p.setFont(themes.font_for(self.title, _FONT))
             place = self.rect().adjusted(4, 0, -4, 0)

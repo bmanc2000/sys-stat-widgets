@@ -6,7 +6,8 @@ Writes PNG files to build/compare: the mockup on the left, the app in the middle
 no window. Chrome draws a copy of mockups/index.html in which only the simulated readings, the time and the settings
 panel are changed, and of layout A in mockups/google-events.html. Blur is off in both, because Windows adds it on screen
 and it can't be drawn here. Wide is compared with mockups/groups.html, with the numbers of that page. Neither page has
-the letters beside the network's graph and the newer figures of memory and graphics card, so those show as differences.
+the letters beside the network's graph, the newer figures of memory and graphics card and the larger clock of Wide, so
+those show as differences.
 """
 
 import argparse

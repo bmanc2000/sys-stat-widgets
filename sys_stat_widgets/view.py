@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sys_stat_widgets.config import GadgetId, NetworkColors
+from sys_stat_widgets.events import clock
 from sys_stat_widgets.model import CoreKind, Drive, History, Reading, Topology
 
 if TYPE_CHECKING:
@@ -22,6 +23,7 @@ if TYPE_CHECKING:
     from sys_stat_widgets.history import Trace
     from sys_stat_widgets.model import Gpu
     from sys_stat_widgets.processes import Programs
+    from sys_stat_widgets.zones import ZoneTime
 
 SECONDS = 60
 MAX_DRIVES = 6
@@ -46,6 +48,7 @@ class View:
     calendars: tuple[Column, ...] = ()  # for a design that lists the next events; empty if none is connected
     claude: ClaudeView | None = None  # while a Claude gadget is shown
     colors: Colors | None = None  # None: plain
+    zones: tuple[ZoneTime, ...] = ()  # the time elsewhere, for the clock
 
     @property
     def reading(self) -> Reading:
@@ -197,6 +200,17 @@ def duration(seconds: float) -> str:
     return f"{hours} h {minutes % 60} min" if hours else f"{minutes} min"
 
 
+def week(view: View) -> str:
+    """Which week it is, and how long the PC is on."""
+    text = f"Week {view.now.isocalendar().week}"
+    return text if view.reading.up_time is None else f"{text}, PC on for {duration(view.reading.up_time)}"
+
+
+def other_day(zone: ZoneTime, now: datetime) -> str:
+    """The weekday in another time zone, if it is not the same day there as here."""
+    return "" if zone.at.date() == now.date() else calendar.day_abbr[zone.at.weekday()]
+
+
 def short_gpu_name(name: str) -> str:
     """``RTX 4070 Ti`` for ``NVIDIA GeForce RTX 4070 Ti``."""
     name = " ".join(re.sub(r"\((R|TM|C)\)", "", name, flags=re.IGNORECASE).split())
@@ -226,7 +240,7 @@ class Details:
     """What the flyout says about a gadget that has no graphs."""
 
     title: str
-    text: str = ""
+    text: str = ""  # one or more lines
     table: tuple[tuple[str, ...], ...] = ()  # the first row holds the headings
 
 
@@ -236,9 +250,9 @@ def details(gadget: GadgetId, view: View) -> Details:
     match gadget:
         case GadgetId.CLOCK:
             now = view.now
-            time = f"{now.hour % 12 or 12}:{now.minute:02} {'AM' if now.hour < 12 else 'PM'}"
             day = f"{calendar.day_name[now.weekday()]}, {calendar.month_name[now.month]} {now.day}"
-            return Details(time, day)
+            rows = tuple((z.name, f"{other_day(z, now)} {clock(z.at)}".lstrip()) for z in view.zones)
+            return Details(clock(now), f"{day}\n{week(view)}", (("Time zone", "Time"), *rows) if rows else ())
         case GadgetId.MEMORY:
             m = reading.memory
             text = f"{gigabytes(m.used)} GB used, {gigabytes(m.total - m.used)} GB free" if m else UNKNOWN

@@ -24,28 +24,22 @@ if TYPE_CHECKING:
 
     from sys_stat_widgets.placement import Display, Rect
     from sys_stat_widgets.view import View
-    from sys_stat_widgets.win32.zorder import Front
 
 DRAG_THRESHOLD = 5
 _SPILL = 2  # graph lines and round ends reach slightly outside a gadget
 _BROWSED_MS = 30_000  # how long another month stays after the pointer has left the calendar
 _CORRECTIONS = 3
-_LOOK_MS = 100  # how often to look whether the user has left a strip that a click brought to the front
-# For ``GlassWindow.set_appearance``: above all others, behind them, or like any other window.
-_ON_TOP = {Layer.TOP: True, Layer.RESERVE: True, Layer.NORMAL: None, Layer.BEHIND: False}
 
 
 class Strip(GlassWindow):
     pointed_at = Signal(object)  # a GadgetId, or None between gadgets
-    passed_over = Signal()  # the pointer is on a strip that is behind, which does not react to that
-    came_forward = Signal()  # a click put it before other windows
-    went_back = Signal()  # it is behind them again
     left = Signal()
     clicked = Signal(object)  # a GadgetId
     switch_clicked = Signal(str)  # the key of a zone that is a switch
     day_clicked = Signal(object)  # a date, in a calendar that is used in the strip itself
     event_clicked = Signal(object)  # an OpenIn
     pin_toggled = Signal(str)  # the name of a program
+    menu_requested = Signal(object)  # a QPoint on the desktop
     wheel_turned = Signal(object, int)  # a GadgetId and the steps towards the user
     month_turned = Signal(object)  # the Month now shown in the strip's own calendar, by the user
     drag_started = Signal()
@@ -81,11 +75,7 @@ class Strip(GlassWindow):
         self._attached = False  # to its edge, along which it slides while it is dragged
         self._turned = 0
         self._second_click = False
-        self._front: Front | None = None  # while a strip that is kept behind is in front
-        self._front_timer = QTimer(self)
-        self._front_timer.setInterval(_LOOK_MS)
-        self._front_timer.timeout.connect(self._look_whether_left)
-        self._only_raised = False  # by the last click, which does nothing else then
+        self._pressed_right = False
         self.browsing = Browsing()
         self.zone: Zone | None = None  # under the pointer
         self._zone_gadget: GadgetId | None = None  # the one it is in
@@ -128,10 +118,7 @@ class Strip(GlassWindow):
             self.browsing = Browsing()
         self._config, self._content = config, None
         self._landing.clear()
-        if config.effective_layer is not Layer.BEHIND:
-            self._stop_looking()
-        on_top = _ON_TOP[config.effective_layer] if self._front is None else None
-        self.set_appearance(config.theme, config.opacity, config.blur, on_top)
+        self.set_appearance(config.theme, config.opacity, config.blur, config.stays_on_top)
         self.refit()
 
     def show_view(self, view: View) -> None:
@@ -159,48 +146,16 @@ class Strip(GlassWindow):
         drawings = ((g, design.draw(g, vertical, self._view, self.browsing)) for g in config.shown)
         return {g: d for g, d in drawings if d is not None}
 
-    # --- in front and behind ------------------------------------------------------------------
-
-    @property
-    def behind(self) -> bool:
-        """Kept behind other windows, and not brought to the front now. It answers nothing but a click then."""
-        return self._config.effective_layer is Layer.BEHIND and self._front is None
+    # --- in front -----------------------------------------------------------------------------
 
     def come_forward(self) -> None:
         """As a click does with any window. A strip that is always on top does not need it."""
-        if self._config.stays_on_top:
-            return
-        if self.behind:
-            self.backing.on_top = None
-            self.follow()
-            self._front = self.backing.come_forward()
-            self._front_timer.start()
-        else:
+        if not self._config.stays_on_top:
             self.backing.come_forward()
-        self.came_forward.emit()
 
     def rise(self) -> None:
         """The user asked to see it, though not by a click on it: a normal window goes before the others."""
-        if self._config.effective_layer is Layer.NORMAL:
-            self.backing.rise()
-
-    def go_back(self) -> None:
-        """Behind all windows again, if that is where it is kept."""
-        if self._front is None:
-            return
-        self._stop_looking()
-        self._point_at(None)
-        self.backing.on_top = False
-        self.follow()
-        self.went_back.emit()
-
-    def _stop_looking(self) -> None:
-        self._front = None
-        self._front_timer.stop()
-
-    def _look_whether_left(self) -> None:
-        if self._front is not None and not self._dragging and self._front.left():
-            self.go_back()
+        self.backing.rise()
 
     # --- a calendar that is used in the strip itself ------------------------------------------
 
@@ -516,16 +471,16 @@ class Strip(GlassWindow):
     def mousePressEvent(self, e: QMouseEvent) -> None:
         if e.button() == Qt.MouseButton.LeftButton:
             self._second_click = False
-            self._only_raised = self.behind
             self.come_forward()
             self.press(e.globalPosition())
+        elif e.button() == Qt.MouseButton.RightButton and self._pressed_at is None:
+            self._pressed_right = True
+            self.come_forward()
 
     @override
     def mouseDoubleClickEvent(self, e: QMouseEvent) -> None:
-        raised = self._only_raised
         self.mousePressEvent(e)
         self._second_click = True
-        self._only_raised = self._only_raised or raised  # a double-click on a strip that was behind only raises it too
 
     @override
     def mouseMoveEvent(self, e: QMouseEvent) -> None:
@@ -534,24 +489,25 @@ class Strip(GlassWindow):
             return
         if self._pressed_at is not None:
             self.cancel_drag()
-        if self.behind:
-            self.passed_over.emit()
-            return
         self._point_at(e.position())
         self.pointed_at.emit(self.gadget_at(e.position()))
 
     @override
     def mouseReleaseEvent(self, e: QMouseEvent) -> None:
+        if e.button() == Qt.MouseButton.RightButton:
+            pressed, self._pressed_right = self._pressed_right, False
+            if pressed and self._pressed_at is None and self.rect().contains(e.position().toPoint()):
+                # Also a strip that is on top is the active window then: only so does a click elsewhere close the menu.
+                self.backing.come_forward()
+                self.menu_requested.emit(e.globalPosition().toPoint())
+            return
         if e.button() != Qt.MouseButton.LeftButton or self._pressed_at is None:
             return
         dragged = self._dragging
         self.release(e.globalPosition())
-        if dragged or self.behind:  # it can have gone back while the button was held
+        if dragged:
             return
         self._point_at(e.position())
-        if self._only_raised:
-            self.pointed_at.emit(self.gadget_at(e.position()))  # what is under the pointer shows its pop-up now
-            return
         if spot := self.browsing.under_pointer:
             if isinstance(spot.action, date | OpenIn | Pin):
                 if not self._second_click:  # a double-click opens one page; on an arrow it turns two months
@@ -575,9 +531,6 @@ class Strip(GlassWindow):
 
     @override
     def wheelEvent(self, e: QWheelEvent) -> None:
-        if self.behind:
-            e.accept()
-            return
         steps, self._turned = wheel_steps(self._turned, e)
         gadget = self.gadget_at(e.position())
         if steps and gadget is not None:
@@ -597,7 +550,6 @@ class Strip(GlassWindow):
     @override
     def hideEvent(self, e) -> None:
         self._end_drag()
-        self.go_back()
         if not self.covered:
             self.takes_place = False
             self.refit()  # the others can have its place, and its reserved space is given back

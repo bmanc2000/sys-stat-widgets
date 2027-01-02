@@ -35,7 +35,7 @@ class Backing:
         self.panes: tuple[Shape, ...] = ()
         self.scale = 1.0
         self.wanted = True  # blur is on in the settings
-        self.on_top: bool | None = True  # False: behind all others; None: like any other window
+        self.on_top = True  # False: like any other window
         self.concealed = False  # the window is there but fully transparent
         self._glass = native.Glass()
         self._refused = False  # Windows can't or may not blur now
@@ -73,9 +73,9 @@ class Backing:
             return
         chosen, shown = self._layer != (hwnd, self.on_top), self._hidden
         self._layer, self._hidden = (hwnd, self.on_top), False
-        if self.on_top is not None:
+        if self.on_top:
             if chosen or shown:
-                zorder.set_on_top(hwnd, self.on_top)
+                zorder.keep_on_top(hwnd)
         elif chosen and not self._ordinary:
             zorder.bring_forward(hwnd)
         if not self.wanted or self.concealed:
@@ -108,7 +108,7 @@ class Backing:
         if the user asked for it, not after a full-screen app has ended.
         """
         hwnd = self.handle()
-        kept = self.on_top is None and not self._ordinary and self._layer == (hwnd, None)
+        kept = not self.on_top and not self._ordinary and self._layer == (hwnd, False)
         return zorder.window_above(hwnd) if kept else 0
 
     def go_beneath(self, above: int) -> None:
@@ -117,15 +117,18 @@ class Backing:
 
     def rise(self) -> None:
         """Before other windows, without making it the active one, if it is like any other window."""
-        if self.on_top is None and not self._ordinary and self._window.isVisible():
+        if not self.on_top and not self._ordinary and self._window.isVisible():
             zorder.bring_forward(self.handle())
             self.restack()
 
-    def come_forward(self) -> zorder.Front:
+    def come_forward(self) -> None:
         """Bring it before other windows and make it the active one. Only as the answer to a click: Windows allows it
         then.
         """
-        return zorder.Front(self.handle())
+        hwnd = self.handle()
+        if not zorder.is_active(hwnd):
+            self.rise()
+            zorder.make_active(hwnd)
 
     def restack(self) -> None:
         """Go back directly beneath the window. Moving the glass sends the window no message, so this can't loop."""
@@ -211,7 +214,7 @@ class GlassWindow(QWidget):
         self._renew_timer.setInterval(_RENEW_MS)
         self._renew_timer.timeout.connect(self.backing.renew)
 
-    def set_appearance(self, theme: Theme, opacity: float, blurred: bool, on_top: bool | None = True) -> None:
+    def set_appearance(self, theme: Theme, opacity: float, blurred: bool, on_top: bool = True) -> None:
         self.theme, self.opacity = theme, opacity
         self.backing.wanted, self.backing.on_top = blurred, on_top
         self.follow()

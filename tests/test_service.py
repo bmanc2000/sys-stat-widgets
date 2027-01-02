@@ -1,12 +1,13 @@
 import dataclasses
 import math
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from PySide6.QtCore import QFileSystemWatcher
 
 from sys_stat_widgets import paths
+from sys_stat_widgets.claude.view import empty_view
 from sys_stat_widgets.config import Config, Edge, StripConfig, retry
 from sys_stat_widgets.model import GpuFigures
 from sys_stat_widgets.processes import ProcessWatch
@@ -140,6 +141,24 @@ def test_colors_that_are_only_tried(service):
     assert views[-1].colors.pair == ("#4fb3ff", "#00ff00")
     service.try_colors({})
     assert views[-1].colors.pair == ("#4fb3ff", "#ff5a4f")
+
+
+def test_colors_of_claudes_limits(service):
+    views = []
+    service.updated.connect(views.append)
+    service.start()
+    service.set_claude(empty_view(datetime.now(UTC)))
+    assert views[-1].claude.limit_colors == ("#4fb3ff", "#ff5a4f")
+    shown = views[-1].claude
+    service._tick()
+    assert views[-1].claude is shown  # so its drawings are kept
+    service.try_colors({"claude_color_high": "#00ff00"})
+    assert views[-1].claude.limit_colors == ("#4fb3ff", "#00ff00")
+    service.try_colors({})
+    assert views[-1].claude == shown
+    service.set_config(Config(claude_color_by_load=False))
+    assert views[-1].claude.limit_colors is None
+    assert views[-1].colors is None  # those of the other gadgets are not touched
 
 
 def test_colors_apply_at_once(service):

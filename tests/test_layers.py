@@ -1,4 +1,4 @@
-"""Groups behind other windows, groups that are like any other window, and turning one that floats."""
+"""Groups that are like any other window, the menu of a group, and turning one that floats."""
 
 import os
 from dataclasses import replace
@@ -6,46 +6,33 @@ from dataclasses import replace
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 
-from sys_stat_widgets.config import Config, Design, Edge, GadgetId, Layer, StripConfig
-from sys_stat_widgets.month import Month
+from sys_stat_widgets.config import Design, Edge, GadgetId, Layer, StripConfig, Theme
 from sys_stat_widgets.placement import Display, Rect
 from sys_stat_widgets.ui import glass as ui_glass
-from sys_stat_widgets.ui import toolbar
+from sys_stat_widgets.ui import group_menu, toolbar
+from sys_stat_widgets.ui.frosted import high_contrast_look, look_of
 from sys_stat_widgets.win32 import messages, zorder
 from sys_stat_widgets.win32.messages import Event
 from tests import test_app, test_glass
-from tests.test_ui import Desk, hover, picture, shown_title, spot_at, wheel
+from tests.test_ui import Desk, hover, picture
 
 app, three, layers = test_app.app, test_app.three, test_glass.layers
-LEFT = Qt.MouseButton.LeftButton
+LEFT, RIGHT = Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton
 FLOATING = {"edge": Edge.FLOAT, "x": 300, "y": 100}
-
-
-class PretendFront:
-    """Stands in for ``zorder.Front``, so that no test makes a window active."""
-
-    made = 0
-    gone = False  # the user went on to another program
-
-    def __init__(self, _hwnd):
-        PretendFront.made += 1
-
-    def left(self):
-        return PretendFront.gone
 
 
 @pytest.fixture(autouse=True)
 def front(monkeypatch):
-    monkeypatch.setattr(PretendFront, "made", 0)
-    monkeypatch.setattr(PretendFront, "gone", False)
-    monkeypatch.setattr(ui_glass.zorder, "Front", PretendFront)
-    return PretendFront
+    """What was made the active window. No test does that on this PC."""
+    made = []
+    monkeypatch.setattr(ui_glass.zorder, "is_active", lambda _hwnd: False)
+    monkeypatch.setattr(ui_glass.zorder, "make_active", made.append)
+    return made
 
 
 @pytest.fixture
 def desk(qtbot):
     d = Desk()
-    d.strip._front_timer.setInterval(10)
     yield d
     d.controller.close()
 
@@ -54,150 +41,19 @@ def extras(desk):
     return desk.controller.toolbar.isVisible(), desk.controller.flyout.isVisible()
 
 
-# --- behind other windows ---------------------------------------------------------------------
-
-
-def test_pointing_at_a_group_that_is_behind_does_nothing(desk):
-    desk.start(layer=Layer.BEHIND, design=Design.PANELS)
-    hover(desk.strip, spot_at(desk.strip, 1))
-    wheel(desk.strip, desk.middle(GadgetId.CALENDAR), -120)
-    assert extras(desk) == (False, False)
-    assert not desk.strip.browsing.hovered
-    assert desk.strip.browsing.month is None
-    assert desk.strip.cursor().shape() == Qt.CursorShape.ArrowCursor
-
-
-def test_first_click_only_raises_and_shows_what_is_under_the_pointer(desk, qtbot, front):
-    desk.start(layer=Layer.BEHIND)
-    assert desk.strip.backing.on_top is False
-    at = desk.middle(GadgetId.CALENDAR)
-    qtbot.mousePress(desk.strip, LEFT, pos=at)
-    assert front.made == 1
-    assert desk.strip.backing.on_top is None
-    assert extras(desk) == (False, False)  # it could be the beginning of a drag
-    qtbot.mouseRelease(desk.strip, LEFT, pos=at)
-    assert desk.opened == []
-    assert extras(desk) == (True, True)
-    assert desk.controller.flyout.month == Month(2026, 12)
-    qtbot.mouseClick(desk.strip, LEFT, pos=at)
-    assert len(desk.opened) == 1
-
-
-def test_double_click_on_a_group_that_is_behind_only_raises_it_too(desk, qtbot):
-    desk.start(layer=Layer.BEHIND, design=Design.PANELS)
-    at, before = spot_at(desk.strip, 1), shown_title(desk.strip)
-    qtbot.mouseClick(desk.strip, LEFT, pos=at)
-    qtbot.mouseDClick(desk.strip, LEFT, pos=at)
-    qtbot.mouseRelease(desk.strip, LEFT, pos=at)
-    assert shown_title(desk.strip) == before
-    qtbot.mouseClick(desk.strip, LEFT, pos=at)
-    assert shown_title(desk.strip) != before
-
-
-@pytest.mark.parametrize("button", [Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton])
-def test_other_buttons_do_not_raise(desk, qtbot, front, button):
-    desk.start(layer=Layer.BEHIND)
-    qtbot.mouseClick(desk.strip, button, pos=desk.middle(GadgetId.CPU))
-    assert front.made == 0
-    assert desk.strip.behind
-    assert extras(desk) == (False, False)
-
-
-def test_group_goes_back_when_the_user_goes_on_to_another_window(desk, qtbot, front):
-    desk.start(layer=Layer.BEHIND)
-    qtbot.mouseClick(desk.strip, LEFT, pos=desk.middle(GadgetId.CPU))
-    qtbot.wait(50)
-    assert extras(desk) == (True, True)
-    front.gone = True
-    qtbot.waitUntil(lambda: desk.strip.behind, timeout=1000)
-    assert extras(desk) == (False, False)
-    assert desk.strip.backing.on_top is False
-    assert not desk.strip._front_timer.isActive()  # nothing to look for
-    hover(desk.strip, desk.middle(GadgetId.CPU))
-    assert extras(desk) == (False, False)
-    front.gone = False
-    qtbot.mouseClick(desk.strip, LEFT, pos=desk.middle(GadgetId.CPU))
-    assert extras(desk) == (True, True)
-
-
-def test_dragging_a_group_that_is_behind(desk, qtbot, front):
-    desk.start(layer=Layer.BEHIND)
-    qtbot.mousePress(desk.strip, LEFT, pos=QPoint(30, 30))
-    hover(desk.strip, QPoint(-600, 40), LEFT)
-    front.gone = True  # such as by Alt+Tab
-    qtbot.wait(50)
-    assert desk.strip.dragging
-    assert not desk.strip.behind  # not in the middle of it
-    qtbot.mouseRelease(desk.strip, LEFT, pos=QPoint(30, 30))
-    assert desk.saved[-1].edge is Edge.FLOAT
-    assert desk.saved[-1].layer is Layer.BEHIND
-    assert desk.opened == []
-    qtbot.waitUntil(lambda: desk.strip.behind, timeout=1000)
-
-
-def test_layer_is_changed_from_the_toolbar_of_a_raised_group(desk, qtbot):
-    desk.start(layer=Layer.BEHIND, **FLOATING)
-    qtbot.mouseClick(desk.strip, LEFT, pos=desk.middle(GadgetId.CPU))
-    bar = desk.controller.toolbar
-    bar.clicked.emit(toolbar.DESIGN)
-    assert not desk.strip.behind  # only another layer ends it
-    bar.clicked.emit(toolbar.LAYER)
-    assert desk.saved[-1].layer is Layer.TOP
-    assert desk.strip.backing.on_top
-    assert not desk.strip._front_timer.isActive()
-    bar.clicked_back.emit(toolbar.LAYER)
-    assert desk.saved[-1].layer is Layer.BEHIND
-    assert desk.strip.behind
-    assert bar.isVisible()  # until the pointer leaves it
-    desk.strip.press(QPointF(bar.pos()))  # by the toolbar's grip
-    desk.strip.drag(QPointF(700, 300))
-    assert not desk.strip.behind
-
-
-def test_group_that_was_hidden_comes_back_behind(desk, qtbot):
-    desk.start(layer=Layer.BEHIND)
-    qtbot.mouseClick(desk.strip, LEFT, pos=desk.middle(GadgetId.CPU))
-    desk.controller.set_visible(False)
-    assert not desk.strip._front_timer.isActive()
-    desk.controller.set_visible(True)
-    assert desk.strip.behind
-    assert desk.strip.backing.on_top is False
-
-
-def test_raising_one_group_sends_another_back(three, qtbot):
-    config = three.settings.config
-    three.settings.save(replace(config, strips=tuple(replace(s, layer=Layer.BEHIND) for s in config.strips)))
-    first, second, third = (c.strip for c in three.controllers)
-    first.come_forward()
-    assert [s.behind for s in (first, second, third)] == [False, True, True]
-    third.come_forward()
-    assert [s.behind for s in (first, second, third)] == [True, True, False]
-
-
-def test_pointer_on_a_group_that_is_behind_shows_that_someone_is_there(app):
-    app.settings.change(Config(strips=(StripConfig(layer=Layer.BEHIND),)))
-    app.set_shown(True)
-    app.controller.strip.noticed(Event.LOCKED)
-    assert app.presence.away
-    app.controller.strip.passed_over.emit()
-    assert not app.presence.away
-
-
 # --- like any other window --------------------------------------------------------------------
 
 
-def test_normal_window(desk, qtbot, front):
-    desk.start(layer=Layer.NORMAL, **FLOATING)
-    assert desk.strip.backing.on_top is None
+@pytest.mark.parametrize("place", [FLOATING, {"edge": Edge.LEFT}, {"edge": Edge.TOP}])
+def test_normal_window(desk, qtbot, front, place):
+    desk.start(layer=Layer.NORMAL, **place)
+    assert not desk.strip.backing.on_top
     hover(desk.strip, desk.middle(GadgetId.CALENDAR))
     assert extras(desk) == (True, True)
-    assert front.made == 0
+    assert front == []
     qtbot.mouseClick(desk.strip, LEFT, pos=desk.middle(GadgetId.CALENDAR))
-    assert front.made == 1
+    assert len(front) == 1
     assert len(desk.opened) == 1  # a click does what it always does
-    front.gone = True
-    qtbot.wait(50)
-    assert desk.strip.backing.on_top is None  # nothing sends it to the back
     assert extras(desk) == (True, True)
 
 
@@ -205,20 +61,23 @@ def test_group_that_is_always_on_top_is_not_made_active(desk, qtbot, front):
     for layer in (Layer.TOP, Layer.RESERVE):
         desk.start(layer=layer)
         qtbot.mouseClick(desk.strip, LEFT, pos=desk.middle(GadgetId.CPU))
-    assert front.made == 0
+    assert front == []
 
 
-def test_normal_counts_as_on_top_at_an_edge_and_is_remembered(desk):
-    desk.start(layer=Layer.NORMAL)
-    assert desk.strip.backing.on_top
-    desk.drag(QPoint(30, 30), QPoint(700, 300))
-    desk.strip.release(QPointF(700, 300))
-    assert desk.strip.backing.on_top is None
+def test_normal_groups_at_one_edge_come_forward_one_by_one(three, qtbot, layers, front):
+    config = three.settings.config
+    strips = tuple(replace(s, edge=Edge.RIGHT, layer=Layer.NORMAL) for s in config.strips)
+    three.settings.save(replace(config, strips=strips))
+    for controller in three.controllers:
+        layers.clear()
+        front.clear()
+        controller.strip.come_forward()
+        assert (layers, front) == (["front"], [5])
 
 
 @pytest.mark.parametrize(
     ("edge", "expected"),
-    [(Edge.FLOAT, [Layer.NORMAL, Layer.BEHIND, Layer.TOP]), (Edge.LEFT, [Layer.BEHIND, Layer.RESERVE, Layer.TOP])],
+    [(Edge.FLOAT, [Layer.NORMAL, Layer.TOP]), (Edge.LEFT, [Layer.NORMAL, Layer.RESERVE, Layer.TOP])],
 )
 def test_layers_that_the_toolbar_offers(desk, edge, expected):
     desk.start(edge=edge)
@@ -229,8 +88,8 @@ def test_layers_that_the_toolbar_offers(desk, edge, expected):
 
 def test_tray_puts_normal_groups_on_top_too(three):
     config = three.settings.config
-    kinds = (Layer.NORMAL, Layer.BEHIND, Layer.TOP)
-    strips = tuple(replace(s, edge=Edge.FLOAT, layer=k) for s, k in zip(config.strips, kinds, strict=True))
+    kinds = (Layer.NORMAL, Layer.NORMAL, Layer.TOP)
+    strips = tuple(replace(s, layer=k) for s, k in zip(config.strips, kinds, strict=True))
     three.settings.save(replace(config, strips=strips))
     three.tray.sync()
     assert not three.tray.on_top_action.isChecked()
@@ -238,21 +97,7 @@ def test_tray_puts_normal_groups_on_top_too(three):
     assert {s.layer for s in three.settings.config.strips} == {Layer.TOP}
     three.tray.sync()
     three.tray.on_top_action.trigger()
-    assert {s.layer for s in three.settings.config.strips} == {Layer.BEHIND}
-
-
-def test_window_is_put_forward_when_it_is_no_longer_kept_behind_or_on_top(desk, layers, monkeypatch):
-    forward = []
-    monkeypatch.setattr(ui_glass.zorder, "bring_forward", forward.append)
-    desk.start(layer=Layer.BEHIND, **FLOATING)
-    assert (layers[-1], forward) == (False, [])
-    desk.strip.come_forward()
-    assert forward == [5]
-    desk.strip.go_back()
-    assert layers[-1] is False
-    desk.start(layer=Layer.NORMAL, **FLOATING)
-    desk.strip.follow()
-    assert forward == [5, 5]
+    assert {s.layer for s in three.settings.config.strips} == {Layer.NORMAL}
 
 
 @pytest.fixture
@@ -281,11 +126,10 @@ def test_normal_group_that_was_covered_comes_back_where_it_was(desk, stack):
 
 
 def test_only_a_normal_group_has_a_place_to_keep(desk, stack):
-    for layer in (Layer.TOP, Layer.BEHIND):
-        desk.start(layer=layer, **FLOATING)
-        desk.controller.show_as(wanted=True, covered=True)
-        desk.controller.show_as(wanted=True, covered=False)
-        desk.strip.rise()
+    desk.start(layer=Layer.TOP, **FLOATING)
+    desk.controller.show_as(wanted=True, covered=True)
+    desk.controller.show_as(wanted=True, covered=False)
+    desk.strip.rise()
     assert stack == []
 
 
@@ -324,30 +168,16 @@ def test_only_the_user_raises_normal_groups(three, monkeypatch):
     assert raised == [three.controllers[1].strip.backing]
 
 
-@pytest.mark.parametrize("event", [Event.LOCKED, Event.SLEEP, Event.DISPLAY_OFF])
-def test_raised_group_goes_back_when_nobody_can_see_it(three, event):
-    config = three.settings.config
-    three.settings.save(replace(config, strips=tuple(replace(s, layer=Layer.BEHIND) for s in config.strips)))
-    raised = three.controllers[1].strip
-    raised.come_forward()
-    assert raised._front_timer.isActive()
-    three.controllers[0].strip.noticed(event)
-    assert raised.behind
-    assert raised.backing.on_top is False
-    assert not raised._front_timer.isActive()
-
-
 def test_every_drag_brings_the_group_forward(desk, front):
-    for layer, made in ((Layer.NORMAL, 1), (Layer.BEHIND, 1), (Layer.TOP, 0)):
+    for layer, made in ((Layer.NORMAL, 1), (Layer.TOP, 0)):
         desk.start(layer=layer, **FLOATING)
-        front.made = 0
+        front.clear()
         desk.strip.press(QPointF(400, 50))  # by the toolbar's grip, so there was no click on the strip
-        assert front.made == 0
         desk.strip.drag(QPointF(402, 50))
-        assert front.made == 0  # not yet a drag
+        assert front == []  # not yet a drag
         for x in (450, 500):
             desk.strip.drag(QPointF(x, 90))
-        assert front.made == made
+        assert len(front) == made
         desk.strip.cancel_drag()
 
 
@@ -356,7 +186,7 @@ def test_ordinary_window_is_left_to_windows(qtbot, layers, monkeypatch):
     monkeypatch.setattr(ui_glass.zorder, "bring_forward", forward.append)
     window = ui_glass.GlassWindow("test", ordinary=True)
     qtbot.addWidget(window)
-    window.set_appearance(window.theme, 1, True, on_top=None)
+    window.set_appearance(window.theme, 1, True, on_top=False)
     window.show()
     assert forward == layers == []
 
@@ -365,7 +195,7 @@ def test_alt_f4_does_not_close_a_strip(desk, monkeypatch, qtbot):
     assert test_glass.read(0x0112, 0xF060) is Event.CLOSE
     assert test_glass.read(0x0112, 0xF020) is None  # minimize
     monkeypatch.setattr(messages, "read_event", lambda _m: Event.CLOSE)
-    desk.start(layer=Layer.BEHIND)
+    desk.start(layer=Layer.NORMAL)
     assert desk.strip.nativeEvent(b"", 0) == (True, 0)
     window = ui_glass.GlassWindow("test", ordinary=True)
     qtbot.addWidget(window)
@@ -379,8 +209,7 @@ OURS, TOOLBAR, THEIRS, DESKTOP = 1, 2, 3, 4
 
 class PretendUser32:
     def __init__(self):
-        self.active, self.under_pointer, self.keys = THEIRS, OURS, 0
-        self.allows = True
+        self.active = THEIRS
         self.calls = []
 
     def IsWindow(self, hwnd):
@@ -394,23 +223,12 @@ class PretendUser32:
         return self.active
 
     def SetForegroundWindow(self, hwnd):
-        if self.allows:
-            self.active = hwnd
-        return self.allows
+        self.active = hwnd
+        return True
 
     def GetWindowThreadProcessId(self, hwnd, process):
         process.value = os.getpid() if hwnd in (OURS, TOOLBAR) else 1
         return 1
-
-    def GetAsyncKeyState(self, _button):
-        state, self.keys = self.keys, self.keys & 0x8000
-        return state
-
-    def GetCursorPos(self, _point):
-        return True
-
-    def WindowFromPoint(self, _point):
-        return self.under_pointer
 
 
 @pytest.fixture
@@ -420,55 +238,24 @@ def user32(monkeypatch):
     return pretended
 
 
-# Taken before the tests replace it.
-Front = zorder.Front
+# Taken before the tests replace them.
+is_active, make_active = zorder.is_active, zorder.make_active
 
 
-def test_front_window_is_raised_and_active_until_another_is(user32):
-    front = Front(OURS)
+def test_window_that_is_clicked_becomes_active(user32, monkeypatch):
+    monkeypatch.setattr(zorder, "is_active", is_active)
+    assert zorder.elsewhere()
+    assert not is_active(OURS)
+    assert zorder.bring_forward(OURS)
     assert user32.calls == [(OURS, -1), (OURS, -2)]  # above all normal windows, but not kept there
-    assert user32.active == OURS
-    assert not front.left()
+    assert make_active(OURS)
+    assert is_active(OURS)
     for active, left in ((TOOLBAR, False), (None, False), (OURS, False), (THEIRS, True), (DESKTOP, True)):
         user32.active = active
-        assert front.left() is left
-    user32.active = OURS
-    user32.calls.clear()
-    Front(OURS)
-    assert user32.calls == []  # it is in front already
-
-
-@pytest.mark.parametrize("keys", [0x8000, 0x1, -0x8000])  # held now, or pressed and released since
-def test_click_on_the_window_that_stayed_active_counts_when_windows_refused(user32, keys):
-    user32.allows = False
-    user32.keys = keys  # the click on the strip itself
-    front = Front(OURS)
-    assert not front.left()
-    user32.under_pointer = THEIRS
-    user32.keys = 0
-    assert not front.left()  # pointing is not clicking
-    user32.keys = keys
-    assert front.left()
-    user32.keys = 0
-    user32.active = DESKTOP
-    assert front.left()
-
-
-def test_window_that_stayed_active_counts_after_one_of_ours_was(user32):
-    user32.allows = False
-    front = Front(OURS)
-    assert not front.left()
-    user32.active = TOOLBAR  # such as the settings window
-    assert not front.left()
-    user32.active = THEIRS
-    assert front.left()
-
-
-def test_no_window_is_never_left(user32):
-    for hwnd in (0, THEIRS):
-        front = Front(hwnd)
-        assert not front.left()
-    assert user32.calls == []
+        assert zorder.elsewhere() is left
+    user32.active = None
+    assert not is_active(0)
+    assert not make_active(0)
 
 
 def test_window_above_is_never_one_that_is_kept_on_top(user32):
@@ -482,11 +269,114 @@ def test_window_above_is_never_one_that_is_kept_on_top(user32):
 
 def test_the_real_windows_can_be_asked():
     assert zorder.window_above(0) == zorder.window_above(0xFFFFFFF0) == 0
-    front = Front(0)
-    assert not front.left()
-    assert front._clicked_elsewhere() in (True, False)
+    assert not is_active(0)
+    assert not make_active(0xFFFFFFF0)
+    assert zorder.elsewhere() in (True, False)
     assert not zorder.bring_forward(0)
     assert not zorder.bring_forward(0xFFFFFFF0)
+
+
+# --- the menu of a group ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def menu(desk, qtbot):
+    """Opens the menu by a right-click on the group."""
+
+    def opened():
+        qtbot.mouseClick(desk.strip, RIGHT, pos=desk.middle(GadgetId.CPU))
+        return desk.controller._menu
+
+    return opened
+
+
+def choose(choices, value):
+    next(a for a in choices.actions() if a.data() == value).trigger()
+
+
+@pytest.mark.parametrize("layer", Layer)
+def test_right_click_brings_the_group_forward_and_opens_its_menu(desk, menu, front, layer):
+    desk.start(layer=layer)
+    hover(desk.strip, desk.middle(GadgetId.CPU))
+    found = menu()
+    assert found.isVisible()
+    assert front  # also one that is on top: a click elsewhere closes the menu only then
+    assert desk.strip.backing.on_top == (layer is not Layer.NORMAL)
+    assert extras(desk) == (False, False)
+    assert desk.opened == []
+    assert [a.text() for a in found.actions() if a.text()] == ["Layer", "Design", "Settings", "Hide"]
+    assert [a.data() for a in found.layers.actions()] == [Layer.TOP, Layer.NORMAL, Layer.RESERVE]
+    assert [a.data() for m in (found.layers, found.designs) for a in m.actions() if a.isChecked()] == [
+        layer,
+        Design.SLIVER,
+    ]
+    for window in (found, found.layers, found.designs):
+        assert window.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
+
+
+def test_menu_changes_layer_and_design(desk, menu):
+    desk.start(**FLOATING)
+    found = menu()
+    assert Layer.RESERVE not in [a.data() for a in found.layers.actions()]
+    choose(found.layers, Layer.NORMAL)
+    found.close()
+    assert desk.saved[-1].layer is Layer.NORMAL
+    assert not found.isVisible()
+    found = menu()
+    assert [a.data() for a in found.layers.actions() if a.isChecked()] == [Layer.NORMAL]
+    choose(found.designs, Design.PANELS)
+    assert (desk.saved[-1].design, desk.saved[-1].layer) == (Design.PANELS, Layer.NORMAL)
+    assert desk.strip.config == desk.saved[-1]
+
+
+def test_menu_closes_when_the_group_hides_or_the_user_goes_on(desk, menu, qtbot, monkeypatch):
+    user = {"elsewhere": False}
+    monkeypatch.setattr(group_menu.zorder, "elsewhere", lambda: user["elsewhere"])
+    desk.start()
+    found = menu()
+    desk.controller.set_visible(False)
+    assert not found.isVisible()
+    desk.controller.set_visible(True)
+    menu()  # at once after the last one
+    qtbot.wait(200)
+    assert found.isVisible()
+    user["elsewhere"] = True
+    qtbot.waitUntil(lambda: not found.isVisible(), timeout=2000)
+
+
+def test_right_button_opens_nothing_during_a_drag_or_when_it_is_released_elsewhere(desk, qtbot):
+    desk.start()
+    qtbot.mousePress(desk.strip, RIGHT, pos=QPoint(20, 20))
+    qtbot.mouseRelease(desk.strip, RIGHT, pos=QPoint(-50, 20))
+    qtbot.mousePress(desk.strip, LEFT, pos=QPoint(20, 20))
+    qtbot.mouseClick(desk.strip, RIGHT, pos=QPoint(20, 20))
+    assert desk.controller._menu is None
+
+
+def test_menu_hides_only_its_group_and_opens_its_settings(three):
+    second = three.controllers[1]
+    second.strip.menu_requested.emit(QPoint(10, 10))
+    second._menu.hide_group.trigger()
+    assert [s.visible for s in three.settings.config.strips] == [True, False, True]
+    assert [s.isVisible() for s in (c.strip for c in three.controllers)] == [True, False, True]
+    three.tray.groups_menu.actions()[1].trigger()
+    assert second.strip.isVisible()
+    second.strip.menu_requested.emit(QPoint(10, 10))
+    second._menu.settings.trigger()
+    assert three.settings_window.groups.group == 1
+
+
+@pytest.mark.parametrize("contrast", [False, True])
+def test_menu_can_be_read_in_every_theme(desk, monkeypatch, contrast):
+    monkeypatch.setattr(group_menu.native, "high_contrast", lambda: contrast)
+    found = group_menu.GroupMenu()
+    for theme in Theme:
+        found.open(StripConfig(theme=theme), QPoint(5, 5))
+        look = high_contrast_look() if contrast else look_of(theme)
+        assert look.ink.name() != look.tint.name()
+        assert abs(look.ink.lightnessF() - look.tint.lightnessF()) > 0.5
+        assert not found.grab().isNull()
+    found.close()
 
 
 # --- upright or flat --------------------------------------------------------------------------

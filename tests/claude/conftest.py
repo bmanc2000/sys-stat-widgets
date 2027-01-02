@@ -39,24 +39,3 @@ def conn(tmp_path):
     """A fresh database, closed on teardown."""
     with closing(store.connect(tmp_path / "u.db")) as c:
         yield c
-
-
-@pytest.fixture
-def real_fonts(qapp):
-    """Segoe UI, for tests about the width of texts: Qt's offscreen platform has no fonts of its own."""
-    from PySide6.QtGui import QFontDatabase
-
-    from sys_stat_widgets.ui import theme
-
-    folder = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "Fonts"
-    fonts = [QFontDatabase.addApplicationFont(str(folder / name)) for name in ("segoeui.ttf", "seguisb.ttf")]
-    if -1 in fonts:
-        pytest.skip("Segoe UI is not installed")
-    cached = (theme.font, theme._has_all, theme.text_width)
-    for each in cached:
-        each.cache_clear()
-    yield
-    for font in fonts:
-        QFontDatabase.removeApplicationFont(font)
-    for each in cached:
-        each.cache_clear()

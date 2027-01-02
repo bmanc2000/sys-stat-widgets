@@ -42,7 +42,7 @@ class Guide(QWidget):
         if self.isVisible():
             return
         self.show()
-        # A strip that is kept behind other windows is not above this one either.
+        # A strip that is not kept on top is not above this one either.
         if strip.on_top and QGuiApplication.platformName() == "windows":
             zorder.place_below(int(self.winId()), strip.bottom())
 

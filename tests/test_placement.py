@@ -1,4 +1,6 @@
+import itertools
 import random
+from dataclasses import replace
 
 import pytest
 
@@ -471,3 +473,76 @@ def test_upright_group_dropped_onto_a_flat_one_in_a_corner(flat, begin):
 def test_flat_group_dropped_into_a_taken_corner_ends_before_it():
     _, placed = drop(MAIN, Edge.TOP, 400, 1510, group(Edge.RIGHT, 300, START, thick=136))
     assert placed[0].rect.right == 1920 - 136 - GAP
+
+
+# --- by the arrow keys ------------------------------------------------------------------------
+
+
+def keys(edge):
+    """The one to the beginning of an edge, and the one to its end."""
+    return (Edge.TOP, Edge.BOTTOM) if placement.is_vertical(edge) else (Edge.LEFT, Edge.RIGHT)
+
+
+def press(display, groups, moved, way):
+    """The groups after a key, or ``None`` at the end of the edge."""
+    changes = placement.slide(groups, dict.fromkeys(Edge, display.work), moved, way)
+    if changes is None:
+        return None
+    return [replace(g, align=changes[i][0], along=changes[i][1]) if i in changes else g for i, g in enumerate(groups)]
+
+
+def order(display, groups):
+    found = spans(display, arrange(display, *groups), groups[0].edge)
+    return "".join("ABC"[i] for i in sorted(range(len(groups)), key=lambda i: found[i]))
+
+
+@pytest.mark.parametrize("edge", EDGES)
+def test_keys_change_places_in_a_stack_that_shares_one_place(edge):
+    display = Display("one", Rect(0, 0, 2000, 2000), Rect(0, 0, 2000, 2000), True)
+    back, on = keys(edge)
+    stack = [group(edge, n) for n in (300, 200, 250)]
+    before = spans(display, arrange(display, *stack), edge)
+    once = press(display, stack, 2, back)
+    assert order(display, once) == "ACB"
+    assert spans(display, arrange(display, *once), edge)[0] == before[0]
+    twice = press(display, once, 2, back)
+    assert order(display, twice) == "CAB"
+    assert press(display, twice, 2, back) is None
+    down = press(display, stack, 0, on)
+    assert order(display, down) == "BAC"
+    assert spans(display, arrange(display, *down), edge)[2] == before[2]
+    assert order(display, press(display, down, 0, on)) == "BCA"
+    (slid,) = [spans(display, arrange(display, *press(display, stack, 2, on)), edge)[2]]
+    assert slid[0] - before[2][0] == round(0.05 * (2000 - 250))
+
+
+@pytest.mark.parametrize("edge", EDGES)
+@pytest.mark.parametrize("lengths", [(300, 200), (300, 200, 250), (1000, 992), (700, 600, 690), (870, 870, 870)])
+@pytest.mark.parametrize("align", [START, MIDDLE, END])
+def test_every_key_moves_a_group_until_the_end_of_its_edge(edge, lengths, align):
+    display = Display("one", Rect(0, 0, 2000, 2000), Rect(0, 0, 2000, 2000), True)
+    for moved, (number, way) in itertools.product(range(len(lengths)), enumerate(keys(edge))):
+        groups = [group(edge, n, align) for n in lengths]
+        for _ in range(30):
+            before = spans(display, arrange(display, *groups), edge)
+            after = press(display, groups, moved, way)
+            if after is None:
+                break
+            now = spans(display, arrange(display, *after), edge)
+            assert (now[moved][0] - before[moved][0]) * (1 if number else -1) >= 1
+            assert sum(a != b for i, (a, b) in enumerate(zip(now, before, strict=True)) if i != moved) <= 1
+            groups = after
+        else:
+            pytest.fail("it never came to the end")
+        assert order(display, groups)[-number] == "ABC"[moved]
+        # The order holds when one gets another size, as after a restart.
+        smaller = [replace(g, size=group(edge, n / 2).size) for g, n in zip(groups, lengths, strict=True)]
+        assert order(display, smaller) == order(display, groups)
+
+
+def test_flat_group_goes_round_the_corner_from_beside_an_upright_one():
+    display = Display("one", Rect(0, 0, 2000, 1000), Rect(0, 0, 2000, 1000), True)
+    upright, flat = group(Edge.LEFT, 400), group(Edge.TOP, 500)
+    assert press(display, [upright, flat], 1, Edge.LEFT) is None
+    moved = press(display, [upright, flat], 1, Edge.RIGHT)
+    assert spans(display, arrange(display, *moved), Edge.TOP)[1][0] == 64 + GAP + 75

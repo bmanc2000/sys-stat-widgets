@@ -20,7 +20,8 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
 - [ ] Dragging a docked strip slides it along its edge; it stays where it is dropped, also after a restart, another design and
       another resolution. Near the middle and the ends it goes exactly there. Pulled well away, it comes off.
 - [ ] With *Reserve space*, sliding does not make a maximized window move or flicker.
-- [ ] Settings, *Position*: the arrow keys move the strip along its edge.
+- [ ] Settings, the map: the arrow keys move the chosen group along its edge, to another edge and to another display. Ctrl with an arrow
+      undocks it, and then the arrows move it in steps. In a stack of groups every press moves it: past one neighbor, or round the corner.
 - [ ] Dropped elsewhere it floats, and is there again after a restart.
 - [ ] Floating, the toolbar's turn button makes the group flat and upright again, on the same display, and stays under the pointer.
       Docked and pulled off again, the group floats as it did last. Where it turns, the outline shows how it lands.
@@ -75,6 +76,13 @@ What the automated tests can't see, because it needs a real desktop, mouse or se
       battery use) with the GPU gadget in Wide or Panels, and its figures are dashes or missing.
 - [ ] Type and speed of the memory agree with the Task Manager's *Memory* page, also on a laptop with LPDDR.
 
+## Clock
+
+- [ ] In Wide the clock fills its tile, flat and upright, with none, one, two and three time zones, dark and light.
+- [ ] Settings, *Calendar*: typing a city lists it, with the keyboard alone too; the list looks like the window. A chosen one shows at once in Wide and in the
+      clock's pop-up of every design. Its name can be changed, and it can be removed.
+- [ ] The times agree with Windows' *Clock* app, also around midnight, where the day of the week is added. They have AM and PM, whatever Windows uses.
+
 ## Calendar
 
 - [ ] Arrows, wheel and touchpad change the month; clicking its name returns to today.
@@ -114,6 +122,8 @@ Where Claude Code is used. Compare with claude-usage if that is installed.
       on, the limits are new after some seconds, no window appears, and no session is added to Claude Code's history.
 - [ ] The same without a network: the page says "Offline or unreachable", and the limits are back some minutes after the network is.
 - [ ] The same after `/logout` in Claude Code: nothing is started, and the page says that there is no login.
+- [ ] *By load* on the Claude page colors the limits in every design, with a pair of its own; *Plain* has amber and red. The groups follow while a
+      color is tried, and Cancel brings the old one back.
 - [ ] *By model* in Wide colors the bars of every group by model, with a legend, and the pop-ups show the same colors. The colors stay
       when the days or cost and tokens change, and can be told apart on your own wallpaper, dark and light.
 - [ ] The pop-up of a limit lists the models used on this PC since its window began. Right after a reset the list is short or gone.
@@ -155,21 +165,18 @@ With Office 365, before relying on it:
 
 ## Layer and tray
 
-- [ ] *Behind windows*: other windows cover the group. Pointing at a part that can be seen shows nothing. The first click, on a day
-      or a program, only brings the whole group with its glass to the front, without flicker, and its pop-up appears; the next
-      click works.
-- [ ] It goes behind again, and toolbar and pop-up close, on a click on: the window that was active before, another one, the
-      desktop, the taskbar, another group that is behind. Also with Alt+Tab and Win+D, and with Task Manager active before.
-- [ ] It stays in front, without flicker, while its toolbar, its pop-up and the settings window are used, and while it is dragged.
-      Dragging it works from the first press. Alt+F4 does not close it.
-- [ ] Its layer can be changed from its toolbar, in settings and with *On top of windows* in the tray menu.
-- [ ] *Normal window*, floating: another window covers it and stays in front of it. A click on a part that can be seen brings it
-      forward and works as usual; a click on the window from before brings that forward again. Nothing sends it to the back.
-      Docked, the group is on top.
-- [ ] *Normal window*, half covered by another window: after a full-screen video, after unlocking and after the display was off it
+- [ ] *Normal window*, docked and floating: another window covers it and stays in front of it. A click on a part that can be seen brings the
+      whole group with its glass forward, without flicker, and works as usual; a click on the window from before brings that forward
+      again. Nothing sends it to the back. Alt+F4 does not close it.
+- [ ] *Normal window*, half covered by another window: after a full-screen video, after unlocking, after sleep and after the display was off it
       is still behind that window. Show in the tray brings it forward.
-- [ ] *Behind windows*, brought forward by a click: after unlocking, after sleep and after the display was off it is behind again.
-- [ ] Dragging a covered group by its toolbar's grip brings it forward at once.
+- [ ] Dragging a covered group, also by its toolbar's grip, brings it forward at once.
+- [ ] Right-click on a group, in each layer: it comes to the front and the menu opens in front of it, also of a group on top, and at a display's
+      corner. Layer, design, settings and hide work. The menu closes with Esc and on a click on the group, another group, the desktop,
+      the taskbar and another program's window. The gadgets go on while it is open.
+- [ ] The layer can be changed from the menu, the toolbar, in settings and with *On top of windows* in the tray menu. Unchecked there, all
+      groups are normal windows.
+- [ ] After an update from a version with *Behind windows*, a group that was behind is a normal window.
 - [ ] *Reserve space*: a maximized window stops beside the strip, on every edge and display and at 150% scaling. The space is
       free again after a layer change, hiding, undocking and Quit.
 - [ ] With space reserved, moving the taskbar or making it hide itself keeps the strip beside it.

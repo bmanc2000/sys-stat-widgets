@@ -379,7 +379,7 @@ def test_place_along_the_edge_survives_changes(desk):
     desk.start(align=Align.FREE, along=0.25)
     room = 860 - 542
     assert desk.strip.y() == round(room / 4)
-    for changes in ({"design": Design.PANELS}, {"hidden": (GadgetId.CPU,)}, {"layer": Layer.BEHIND}):
+    for changes in ({"design": Design.PANELS}, {"hidden": (GadgetId.CPU,)}, {"layer": Layer.NORMAL}):
         desk.start(align=Align.FREE, along=0.25, **changes)
         assert desk.strip.y() == round((860 - desk.strip.height()) / 4)
     desk.displays = [Display("main", Rect(0, 0, 1280, 720), Rect(0, 0, 1280, 700), primary=True)]
@@ -547,10 +547,7 @@ def test_layer_button_of_a_floating_strip_goes_round(desk):
     bar.clicked.emit(toolbar.LAYER)
     assert desk.saved[-1].layer is Layer.NORMAL
     assert "Normal window" in bar._tips[toolbar.LAYER]
-    bar.clicked.emit(toolbar.LAYER)
-    assert desk.saved[-1].layer is Layer.BEHIND
     assert not desk.strip.backing.on_top
-    assert "Behind windows" in bar._tips[toolbar.LAYER]
     assert bar.isVisible()
     bar.clicked.emit(toolbar.LAYER)
     assert desk.saved[-1].layer is Layer.TOP

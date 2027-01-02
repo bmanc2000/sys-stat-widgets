@@ -28,11 +28,12 @@ from sys_stat_widgets.calendars import GoogleStatus, Link, LinkState, LinkStatus
 from sys_stat_widgets.claude.models import DayUsage, Split, Usage
 from sys_stat_widgets.claude.setup import ClaudeStatus, Line
 from sys_stat_widgets.claude.view import ClaudeView, LimitRow, format_reset, window_label
-from sys_stat_widgets.colors import Colors
+from sys_stat_widgets.colors import Colors, of_limits
 from sys_stat_widgets.config import (
     CLAUDE_GADGETS,
     COLOR_GADGETS,
     Align,
+    ClockZone,
     Config,
     Design,
     Edge,
@@ -47,6 +48,7 @@ from sys_stat_widgets.ui.controller import StripController
 from sys_stat_widgets.ui.places import Places
 from sys_stat_widgets.ui.settings import Facts, SettingsWindow, Tab
 from sys_stat_widgets.ui.strip import Strip
+from sys_stat_widgets.zones import ZoneTime
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -76,7 +78,11 @@ def sample_view(wide: bool = False) -> View:
     view = wide_view()
     if not wide:
         view = replace(view_of(fixed_readings()), programs=view.programs)
-    return replace(view, calendars=WideCalendar.follow(None, view.now.date()), claude=sample_claude(view.now))
+    zones = tuple(
+        ZoneTime(name, view.now + timedelta(hours=ahead)) for name, ahead in (("London", 8), ("Mumbai", 13.5))
+    )
+    calendars = WideCalendar.follow(None, view.now.date())
+    return replace(view, calendars=calendars, claude=sample_claude(view.now), zones=zones)
 
 
 def sample_claude(local: datetime) -> ClaudeView:
@@ -120,6 +126,7 @@ def sample_claude(local: datetime) -> ClaudeView:
         usage_days=[DayUsage((now - timedelta(days=89 - i)).date(), u) for i, u in enumerate(days)],
         now=now,
         tokens_read_at=now,
+        limit_colors=of_limits(Config()),
     )
 
 
@@ -205,7 +212,8 @@ def settings_window(tab: Tab, theme: Theme = Theme.DARK) -> SettingsWindow:
     """The settings window with made-up choices, high enough for the whole page."""
     window = SettingsWindow(lambda _group: ("", 0, 0))
     strips = tuple(replace(s, theme=theme) for s in GROUPS)
-    window.set_config(Config(strips=strips, pinned_processes=("blender",)))
+    zones = ClockZone("Europe/London", "London"), ClockZone("Asia/Kolkata", "Mumbai")
+    window.set_config(Config(strips=strips, pinned_processes=("blender",), clock_zones=zones))
     calendars = (Calendar("1", "Personal"), Calendar("2", "Family"), Calendar("3", "Holidays", chosen=False))
     window.set_facts(
         Facts(
@@ -223,7 +231,8 @@ def settings_window(tab: Tab, theme: Theme = Theme.DARK) -> SettingsWindow:
     window.show_tab(tab)
     window.grab()  # lays it out, so that it is known what does not fit
     window.resize(window.width(), window.height() + window.pages[tab].verticalScrollBar().maximum())
-    window.grab()  # without a scroll bar now
+    QApplication.processEvents()  # Qt hides a scroll bar that is no longer needed only then
+    window.grab()
     return window
 
 

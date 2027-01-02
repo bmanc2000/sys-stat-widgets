@@ -1,4 +1,7 @@
-"""The settings page about the groups: where each is, how it looks and what is in it."""
+"""The settings page about the groups: where each is, how it looks and what is in it.
+
+The map is the only place to dock and move a group: with the mouse, or with the arrow keys.
+"""
 
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -41,17 +44,6 @@ from sys_stat_widgets.ui.toolbar import LAYER_NAMES
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-_EDGE_NAMES = {
-    Edge.LEFT: "Left",
-    Edge.RIGHT: "Right",
-    Edge.TOP: "Top",
-    Edge.BOTTOM: "Bottom",
-    Edge.FLOAT: "Float",
-}
-_ALIGN_NAMES = {
-    True: {Align.START: "Top", Align.MIDDLE: "Middle", Align.END: "Bottom"},  # upright
-    False: {Align.START: "Left", Align.MIDDLE: "Middle", Align.END: "Right"},
-}
 _NOTHING_TO_SHOW = {
     GadgetId.GPU: "GPU is hidden because Windows reports no graphics card.",
     GadgetId.DRIVES: "Drives is hidden because there is no drive to show.",
@@ -70,13 +62,16 @@ class GroupsPage(Page):
         self,
         float_place: Callable[[int], tuple[str, int, int]],
         drop: Callable[[int, str, Edge, float], StripConfig] | None = None,
+        steer: Callable[[int, Edge], dict[int, StripConfig]] | None = None,
     ) -> None:
         """``float_place`` gives the display and position for a group that is undocked here. ``drop`` gives the settings
-        of a group that is dropped at an edge in the map, at a part of its free length.
+        of a group that is dropped at an edge in the map, at a part of its free length. ``steer`` gives those of all
+        groups that change when an arrow key moves a docked one.
         """
         super().__init__()
         self._float_place = float_place
         self._drop = drop or (lambda n, *place: _dock(self._config.strips[n], *place))
+        self._steer_docked = steer or self._steer_alone
         self._config = Config()
         self._facts = Facts()
         self.group = 0  # the one that is chosen
@@ -85,6 +80,7 @@ class GroupsPage(Page):
         self.map.chosen.connect(self.choose)
         self.map.docked.connect(lambda n, *place: self._put(n, self._drop(n, *place)))
         self.map.floated.connect(self._float_at)
+        self.map.steered.connect(self._steer)
         self.new = Button("New group")
         self.new.clicked.connect(self._add)
         self.notice = Notice()
@@ -104,13 +100,19 @@ class GroupsPage(Page):
         column.addWidget(page_title("Groups"))
         column.addWidget(self.map)
         line = QHBoxLayout()
-        line.addWidget(note("Drag a group to an edge or corner, here or on the desktop."), 1)
+        line.addWidget(
+            note(
+                "Drag a group to an edge or corner, here or on the desktop. The arrow keys move it too, and Ctrl+arrow "
+                "undocks it."
+            ),
+            1,
+        )
         line.addWidget(self.new)
         column.addLayout(line)
         column.addWidget(self.notice)
         left = (
-            *(heading("Name"), self.name, heading("Design"), self._design_choices()),
-            *(heading("Dock to"), self._place_section(), heading("Layer"), self._layer_section()),
+            *(heading("Name"), self.name, heading("Design"), self._design_choices(), self._direction()),
+            *(heading("Layer"), self._layer_section()),
         )
         right = (heading("Gadgets in this group"), self._gadget_section(), heading("Glass"), self._glass_section())
         column.addWidget(columns(left, right))
@@ -145,31 +147,15 @@ class GroupsPage(Page):
         self.design.chosen.connect(lambda design: self._change(design=design))
         return self.design
 
-    def _place_section(self) -> QWidget:
-        self.display = ComboBox()
-        self.display.setAccessibleName("Display")
-        self.display.setSizeAdjustPolicy(ComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.display.setMinimumContentsLength(20)  # long names must not make the page wide
-        self.display.activated.connect(lambda _: self._change(display=self.display.currentData()))
-        self.edge = Choices(_EDGE_NAMES)
-        self.edge.chosen.connect(self._choose_edge)
-        self.align = Choices(_ALIGN_NAMES[True])
-        self.align.setAccessibleName("Where along the edge")
-        self.align.chosen.connect(lambda align: self._change(align=align, along=0.5))
-        self.along = Slider()
-        self.along.setAccessibleName("Position along the edge")
-        self.along.setRange(0, 100)
-        self.along.setPageStep(10)
-        self.along.valueChanged.connect(self._slide_along)
+    def _direction(self) -> QWidget:
         self.flat = Choices({False: "Upright", True: "Flat"})
         self.flat.setAccessibleName("Direction while floating")
         self.flat.chosen.connect(lambda flat: self._change(flat=flat))
-        self.floating = row("Floating", self.flat)
-        return stacked(self.edge, self.align, row("Position", self.along), self.floating, self.display)
+        self.floating = row("Floating", self.flat)  # at an edge, the edge decides
+        return self.floating
 
     def _layer_section(self) -> QWidget:
-        names = {Layer.NORMAL: "Normal", Layer.BEHIND: "Behind", Layer.RESERVE: "Reserve space"}
-        self.layer = Choices({Layer.TOP: "On top", **names})
+        self.layer = Choices({Layer.TOP: "On top", Layer.NORMAL: "Normal", Layer.RESERVE: "Reserve space"})
         for layer, button in self.layer.buttons.items():
             button.setToolTip(LAYER_NAMES[layer])
         self.layer.chosen.connect(lambda layer: self._change(layer=layer))
@@ -266,13 +252,6 @@ class GroupsPage(Page):
         self.notice.tell(text, "Arrange", self.arrange_requested.emit, no="Cancel")
         self.notice.yes.setFocus()
 
-    def _choose_edge(self, edge: Edge) -> None:
-        if edge is Edge.FLOAT and self._strip.edge is not Edge.FLOAT:
-            display, x, y = self._float_place(self.group)
-            self._change(edge=edge, display=display, x=x, y=y)
-        else:
-            self._change(edge=edge)
-
     def _float_at(self, group: int, display: str, across: float, down: float) -> None:
         found = placement.match_display(self._facts.displays, display)
         if found is not None:
@@ -282,9 +261,53 @@ class GroupsPage(Page):
             strip = replace(self._config.strips[group], edge=Edge.FLOAT, display=display, x=x, y=y)
             self._put(group, strip)
 
-    def _slide_along(self, percent: int) -> None:
-        align = {0: Align.START, 50: Align.MIDDLE, 100: Align.END}.get(percent, Align.FREE)
-        self._change(align=align, along=percent / 100 if align is Align.FREE else 0.5)
+    def _steer(self, group: int, way: Edge, undock: bool) -> None:
+        """An arrow key in the map."""
+        strip, displays = self._config.strips[group], self._facts.displays
+        if not displays:
+            return
+        here = placement.find_display(displays, strip.display)
+        if strip.edge is Edge.FLOAT:
+            rect = self._floating_rect(group, here)
+            to = placement.push(here, rect, way)
+            if isinstance(to, placement.Rect):
+                strip = replace(strip, display=here.identity, x=to.x - here.area.x, y=to.y - here.area.y)
+            else:
+                display = strip.display if to.display is here else to.display.identity
+                strip = self._drop(group, display, to.edge, placement.part_of(to))
+            self._put(group, strip)
+        elif undock:
+            display, x, y = self._float_place(group)
+            self._put(group, replace(strip, edge=Edge.FLOAT, display=display, x=x, y=y))
+        else:
+            strips = self._config.strips
+            for n, changed in self._steer_docked(group, way).items():
+                strips = groups.change_to(strips, n, changed)
+            self._change_strips(strips)
+
+    def _steer_alone(self, group: int, way: Edge) -> dict[int, StripConfig]:
+        """By the settings alone, where there are no strips."""
+        strip = self._config.strips[group]
+        here = placement.find_display(self._facts.displays, strip.display)
+        to = placement.step(self._facts.displays, here, strip.edge, placement.part_of(strip), way)
+        if to.display is here and to.edge is strip.edge:
+            return {group: replace(strip, align=to.align, along=to.along)}
+        display = strip.display if to.display is here else to.display.identity
+        return {group: self._drop(group, display, to.edge, placement.part_of(to))}
+
+    def _floating_rect(self, group: int, display: placement.Display) -> placement.Rect:
+        """Its place by the settings, as the facts can be from before the last key. Only its size is from there."""
+        strip, places = self._config.strips[group], self._facts.places
+        place = places[group] if group < len(places) else None
+        size = place[1] if place else placement.Rect(0, 0, 1, 1)
+        if place and place[0] == display.identity and not self._known(strip, display):
+            return size
+        return placement.float_at(display, strip.x, strip.y, size.width, size.height)
+
+    @staticmethod
+    def _known(strip: StripConfig, display: placement.Display) -> bool:
+        """Whether its position counts on this display, and not on one that is gone."""
+        return not strip.display or placement.match_display((display,), strip.display) is not None
 
     def _listed_gadgets(self) -> list[tuple[GadgetId, bool]]:
         items = (self.gadgets.item(n) for n in range(self.gadgets.count()))
@@ -322,7 +345,7 @@ class GroupsPage(Page):
     def _fill(self) -> None:
         """Show the settings as they are, without taking that for a change by the user."""
         strips, strip, facts = self._config.strips, self._strip, self._facts
-        inputs = (self.along, self.transparency, self.blur, self.shown, self.gadgets, self.display, self.others)
+        inputs = (self.transparency, self.blur, self.shown, self.gadgets, self.others)
         blockers = [QSignalBlocker(widget) for widget in inputs]
         titles = [groups.title(strips, n) for n in range(len(strips))]
         self.map.show_groups(strips, titles, self.group, facts.displays, facts.places)
@@ -334,23 +357,14 @@ class GroupsPage(Page):
             self.name.setText(strip.name)
         self.name.setPlaceholderText(titles[self.group])
         self.design.set_value(strip.design)
-        self._fill_displays()
-        self.edge.set_value(strip.edge)
         self.layer.set_value(strip.effective_layer)
-        docked = strip.edge is not Edge.FLOAT
-        self.align.setEnabled(docked)
-        self.align.rename(_ALIGN_NAMES[placement.is_vertical(strip.edge)])
-        self.align.set_value(strip.align)
-        self.along.setEnabled(docked)
-        named = {Align.START: 0, Align.MIDDLE: 50, Align.END: 100}
-        self.along.setValue(named.get(strip.align, round(100 * strip.along)))
-        self.floating.setEnabled(not docked)
+        self.floating.setVisible(strip.edge is Edge.FLOAT)
         self.flat.set_value(strip.flat)
         for layer, button in self.layer.buttons.items():
             button.setEnabled(layer in strip.layers)
         self.layer_note.setText(
-            "Reserve space: maximized windows stop beside the group. Normal needs a group that floats."
-            if docked
+            "Normal: like any other window. Reserve space: maximized windows stop beside the group."
+            if strip.edge is not Edge.FLOAT
             else "Normal: like any other window. Reserve space needs a group that is docked to an edge."
         )
         self.transparency.setValue(round(100 - 100 * strip.opacity))
@@ -358,16 +372,6 @@ class GroupsPage(Page):
         self.blur_note.setVisible(facts.blur_missing)
         self._fill_gadgets()
         del blockers
-
-    def _fill_displays(self) -> None:
-        displays = [
-            (f"{n}: {d.name or d.identity}, {round(d.area.width * d.pixels)} x {round(d.area.height * d.pixels)}", d)
-            for n, d in enumerate(self._facts.displays, 1)
-        ]
-        items = [("Main display", ""), *((text, d.identity) for text, d in displays)]
-        found = placement.match_display(self._facts.displays, self._strip.display)
-        chosen = found.identity if found else self._strip.display
-        fill_box(self.display, items, chosen, "Another display, not connected now")
 
     def _fill_gadgets(self) -> None:
         strips, strip, facts = self._config.strips, self._strip, self._facts

@@ -55,8 +55,7 @@ class Align(StrEnum):
 
 class Layer(StrEnum):
     TOP = "top"
-    NORMAL = "normal"  # like any other window; only while floating
-    BEHIND = "behind"
+    NORMAL = "normal"  # like any other window
     RESERVE = "reserve"  # only at an edge
 
 
@@ -134,12 +133,23 @@ MAX_PINNED = 5
 CLAUDE_DAYS = (7, 30, 90)
 _CHOICES = {"graph_minutes": GRAPH_MINUTES, "top_processes": TOP_PROCESSES, "claude_days": CLAUDE_DAYS}
 MAX_STRIPS = 8
+MAX_ZONES, MAX_ZONE_NAME = 3, 30
+_ZONE_KEYS = ("zone", "name", "city")
 _TRIES = 5  # another program, such as a virus scanner, may hold the file for a moment
 _RETRY_S = 0.1
 
 
 class _EditedMeanwhileError(OSError):
     """The file was edited between reading and replacing it."""
+
+
+@dataclass(frozen=True, slots=True)
+class ClockZone:
+    """Another time zone that the clock shows."""
+
+    zone: str  # by its name in the IANA database, such as Europe/London
+    name: str  # what it is called in the clock
+    city: str = ""  # the one that was chosen, such as Mumbai for Asia/Kolkata; empty: the zone is named after it
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,9 +187,8 @@ class StripConfig:
 
     @property
     def layers(self) -> tuple[Layer, ...]:
-        """Those it can have: reserving space needs an edge, and being like any other window is for one that floats."""
-        without = Layer.RESERVE if self.edge is Edge.FLOAT else Layer.NORMAL
-        return tuple(layer for layer in Layer if layer is not without)
+        """Those it can have: reserving space needs an edge."""
+        return tuple(layer for layer in Layer if layer is not Layer.RESERVE or self.edge is not Edge.FLOAT)
 
     @property
     def effective_layer(self) -> Layer:
@@ -205,9 +214,13 @@ class Config:
     color_high: str = "#ff5a4f"
     color_gadgets: tuple[GadgetId, ...] = COLOR_GADGETS
     network_colors: NetworkColors = NetworkColors.DIRECTION
+    clock_zones: tuple[ClockZone, ...] = ()
     claude_measure: ClaudeMeasure = ClaudeMeasure.COST
     claude_split: ClaudeSplit = ClaudeSplit.TYPE
     claude_days: int = 30
+    claude_color_by_load: bool = True
+    claude_color_low: str = "#4fb3ff"
+    claude_color_high: str = "#ff5a4f"
     claude_warn: float = 60.0  # percent
     claude_critical: float = 85.0
     claude_backup_source: bool = True
@@ -230,11 +243,15 @@ _HELP = {
     "color_high": "The color of high values",
     "color_gadgets": "Which gadgets have these colors, of cpu, memory, gpu, drives and network",
     "network_colors": "direction (downloads have the low color, uploads the high one) or speed",
+    "clock_zones": 'Up to three other time zones in the clock: { zone = "Europe/London", name = "London" }',
     "claude_measure": "What the chart of Claude's days shows: cost or tokens",
     "claude_split": "What the colors in its bars stand for: type (of token) or model",
     "claude_days": "Days in that chart: 7, 30 or 90",
-    "claude_warn": "Claude's limits turn amber at this percentage (0 to 100, at most claude_critical)",
-    "claude_critical": "Claude's limits turn red at this percentage (0 to 100)",
+    "claude_color_by_load": "Color Claude's limits by how much of them is used",
+    "claude_color_low": "The color of a limit that is hardly used",
+    "claude_color_high": "The color of one that is used up",
+    "claude_warn": "Without that, they turn amber at this percentage (0 to 100, at most claude_critical)",
+    "claude_critical": "and red at this percentage (0 to 100)",
     "claude_backup_source": "Ask Anthropic for the limits when Claude Code's status line has not told them lately",
     "claude_renew_sign_in": "Run Claude Code in the background with a tiny message when its sign-in has expired",
     "design": "sliver, dials, panels or wide",
@@ -244,7 +261,7 @@ _HELP = {
     "along": 'Used with align = "free": from 0 (top or left) to 1 (bottom or right)',
     "x": "Position when floating, from the display's top left corner",
     "flat": "When floating: lie flat instead of upright",
-    "layer": "top, normal (like any other window; only floating), behind or reserve (maximized windows stop beside it)",
+    "layer": "top, normal (like any other window) or reserve (maximized windows stop beside it; not while floating)",
     "theme": "dark or light",
     "opacity": f"Glass tint, from {OPACITY_RANGE[0]} (clearest) to {OPACITY_RANGE[1]}",
     "blur": "Blur what is behind the glass",
@@ -437,7 +454,8 @@ def parse_config(data: bytes) -> tuple[Config, list[str]]:
 def _is_from_0_1(raw: dict[str, object], strips: tuple[StripConfig, ...], tables: list[dict[str, object]]) -> bool:
     """Whether this is a file of version 0.1.0: nothing in it came later. The app itself always writes every setting."""
     later = {"name", "visible"} & tables[0].keys() or any(
-        name.startswith(("claude_", "color_", "network_")) or name in ("top_processes", "pinned_processes")
+        name.startswith(("claude_", "color_", "network_"))
+        or name in ("top_processes", "pinned_processes", "clock_zones")
         for name in raw
     )
     strip = strips[0]
@@ -522,6 +540,11 @@ def _toml(value: object) -> str:
     if isinstance(value, str):
         # JSON's escapes are valid TOML. DEL is the one character JSON allows and TOML does not.
         return json.dumps(str(value).replace(chr(127), ""), ensure_ascii=False)
+    if isinstance(value, ClockZone):
+        city = f", city = {_toml(value.city)}" if value.city else ""
+        return f"{{ zone = {_toml(value.zone)}, name = {_toml(value.name)}{city} }}"
+    if isinstance(value, tuple) and value and isinstance(value[0], ClockZone):
+        return "[\n" + "".join(f"    {_toml(v)},\n" for v in value) + "]"
     if isinstance(value, tuple):
         return "[" + ", ".join(_toml(v) for v in value) + "]"
     return repr(value)
@@ -538,7 +561,10 @@ def _values(
             problems.append(f"{where}{name} is not a setting")
         elif name != "strips":
             try:
-                values[name] = _convert(name, fields[name], value)
+                if name == "clock_zones":
+                    values[name] = _clock_zones(value, problems)
+                else:
+                    values[name] = _convert(name, fields[name], value)
             except ValueError, TypeError, OverflowError:
                 problems.append(f"{where}{name} = {reprlib.repr(value)} is not an accepted value")
             else:
@@ -562,12 +588,14 @@ def _convert(name: str, default: object, value: object) -> object:
         if not {*gadgets} <= {*COLOR_GADGETS}:
             raise ValueError(value)
         return gadgets
-    if name in ("color_low", "color_high"):
+    if name.endswith(("color_low", "color_high")):
         if not isinstance(value, str) or not _COLOR.fullmatch(value.lower()):
             raise ValueError(value)
         return value.lower()
     if name == "pinned_processes":
         return _programs(_strings(value))[:MAX_PINNED]
+    if name == "layer" and value == "behind":  # up to 1.0.6 a layer beneath all windows
+        return Layer.NORMAL
     if isinstance(default, StrEnum):
         return type(default)(value)
     if isinstance(default, float):
@@ -582,6 +610,39 @@ def _convert(name: str, default: object, value: object) -> object:
     if isinstance(value, int) and not isinstance(value, bool) and not -(2**31) <= value < 2**31:
         raise ValueError(value)  # Windows coordinates are 32-bit
     return value
+
+
+def _clock_zones(value: object, problems: list[str]) -> tuple[ClockZone, ...]:
+    """Those that can be used. What is wrong with others is added to ``problems``."""
+    if not isinstance(value, list):
+        raise TypeError(value)
+    if not value:
+        return ()
+    from sys_stat_widgets import zones  # most users have none
+
+    found = []
+    for entry in value:
+        zone, name = (entry.get("zone"), entry.get("name", "")) if isinstance(entry, dict) else (None, None)
+        if not isinstance(zone, str) or not isinstance(name, str) or not zones.exists(zone):
+            problems.append(f"{reprlib.repr(entry)} in clock_zones is not a time zone; it is left out")
+            continue
+        problems += [f"{key} is not a setting of an entry in clock_zones" for key in entry if key not in _ZONE_KEYS]
+        city = entry.get("city", "")
+        if not isinstance(city, str) or (city and not zones.is_in(city, zone)):
+            problems.append(f"{reprlib.repr(city)} in clock_zones is not a city of {zone}")
+            city = ""
+        kept = clean_zone_name(name)
+        if kept != " ".join(name.split()):
+            problems.append(f"{reprlib.repr(name)} in clock_zones is too long; {kept!r} is used")
+        found.append(zones.chosen(zone, kept, city))
+    if len(found) > MAX_ZONES:
+        problems.append(f"only the first {MAX_ZONES} clock_zones are used")
+    return tuple(found[:MAX_ZONES])
+
+
+def clean_zone_name(name: str) -> str:
+    """On one line, and no longer than it may be."""
+    return " ".join(name.split())[:MAX_ZONE_NAME].rstrip()
 
 
 def _programs(names: list[str]) -> tuple[str, ...]:
