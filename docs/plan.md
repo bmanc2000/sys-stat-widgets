@@ -267,6 +267,7 @@ Asked for by the user on 2027-01-01. Work happens on `feature/layers-claude-colo
   5. A name that was cut, or an unknown key, in `clock_zones` was lost without a kept copy of the file
 - [x] Second review, of the fixes (1 minor finding; fixed, with a test)
   1. A `city` in `clock_zones` that was written by hand as an empty list or table broke the settings window
+- [x] Release 1.0.7
 
 ## Decisions
 

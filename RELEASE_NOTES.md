@@ -1,4 +1,4 @@
-# 1.0.7-dev0
+# 1.0.7
 
 ## Added
 - Wide: the clock shows up to three other time zones. Choose them in settings, *Calendar*. In the other designs they are in the
