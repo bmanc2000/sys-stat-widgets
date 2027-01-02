@@ -4,7 +4,7 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
 
 ## Stack
 
-- Python 3.14, uv, Taskfile, hatchling, ruff, pytest and pytest-qt, laid out like `claude-usage`.
+- Python 3.14, uv, Taskfile, hatchling, ruff, pytest, pytest-qt and pytest-xdist, laid out like `claude-usage`.
 - PySide6-Essentials (Qt Widgets), with all gadgets drawn by `QPainter`. No web engine.
 - Windows APIs through `ctypes`. The only other runtime dependency is `tzdata`, the time zones for Python's `zoneinfo`, which finds none in
   Windows.

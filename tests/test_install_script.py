@@ -153,6 +153,11 @@ def copy_of_the_script(tmp_path, version=None):
         assert text.count(line) == 1
         text = text.replace(line, f"${name} = '{tmp_path / name}'")
     assert "GetFolderPath" not in text
+    # Programs that hide their path are looked for on the whole PC, where a test that runs beside this one may have its
+    # stand-in just ending. What is done about them has a test of its own.
+    hidden = "Get-Process sys-stat-widgets, winfo "
+    assert text.count(hidden) == 1
+    text = text.replace(hidden, "Get-Process no-such-program ")
     copy = tmp_path / "install.ps1"
     copy.write_text(text, encoding="ascii")
     return copy
