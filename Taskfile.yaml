@@ -56,10 +56,10 @@ tasks:
       - "{{.UV}} run ruff check ."
 
   test:
-    desc: "Run tests"
+    desc: "Run tests, several at once"
     deps: [dependencies]
     cmds:
-      - "{{.UV}} run pytest"
+      - "{{.UV}} run pytest -n auto --maxprocesses 8 --dist worksteal"
 
   run:
     desc: "Start sys-stat-widgets from this folder"

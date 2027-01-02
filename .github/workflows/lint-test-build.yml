@@ -38,7 +38,7 @@ jobs:
           uv run --only-group dev ruff format --check .
 
       - name: Test
-        run: uv run pytest
+        run: uv run pytest -n auto --maxprocesses 8 --dist worksteal
 
       - name: Build
         run: uv build --wheel

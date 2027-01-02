@@ -197,7 +197,7 @@ Needs [Task](https://taskfile.dev) and uv **0.9 or newer**. With an older uv the
 | Command | What it does |
 |---|---|
 | `task run` | Start sys-stat-widgets from this folder |
-| `task test` | Run the tests |
+| `task test` | Run the tests, several at once |
 | `task tidy` | Format and fix lint |
 | `task perf` | Measure processor time and memory for a minute |
 | `task build` | Lint, test and build the wheel, with the install script beside it, into `dist` |
