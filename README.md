@@ -83,11 +83,13 @@ With a uv older than 0.9, write `uv tool run uv@latest` in place of `uv` in the 
   *Time* and, where Claude Code is used, *Claude*. Change them in settings, or click *Arrange in groups* there to get these.
 - **Toolbar:** appears beside a strip while the pointer is on it: move, next design (right-click: the one before), upright or
   flat (while it floats), layer, read Claude's numbers now, settings.
-- **Behind windows:** a strip in this layer does nothing until you click it. That brings it to the front, where it works as usual
-  until you go on to another window. *Normal window*, for a floating strip, is like any other window: others can cover it, and a
-  click brings it forward.
+- **Right-click** on a strip brings it to the front and opens a menu: layer, design, settings, hide.
+- **Layers:** *On top of windows*; *Normal window*, which others can cover and a click brings forward; *Reserve screen space*, for a docked
+  strip, where maximized windows stop beside it.
 - **Colors:** choose *By load* on the Performance page of the settings, then one of six pairs of colors or two of your own, and
-  which gadgets use them.
+  which gadgets use them. Claude's limits have a pair of their own on the Claude page.
+- **Other time zones:** choose up to three on the Calendar page of the settings. Wide shows them beside the clock, and every design in
+  the clock's pop-up.
 - **Details:** point at a gadget. CPU, GPU and network show graphs of the last 1 or 5 minutes.
 - **Processes:** Wide, and the CPU pop-up of the other designs, list the busiest programs. Click one to pin it, so that it is
   always listed.
@@ -134,17 +136,18 @@ sys-stat-widgets runs. The log `sys-stat-widgets.log` is in the same folder.
 | Name | `name` | What the toolbar and the tray menu call it |
 | Show this group | `visible` | Also in the tray menu |
 | Design | `design` | `sliver`, `dials`, `panels` or `wide` |
-| Dock to | `display`, `edge` | Which display, and `left`, `right`, `top`, `bottom` or `float`. If the display is not connected, the strip is on the main one until it is |
-| Top, Middle, Bottom (or Left, Middle, Right) | `align` | Where along the edge: `start`, `middle` or `end`; `free` for any other place |
-| Position | `along` | The place along the edge with `free`, from 0 (top or left) to 1 (bottom or right) |
-| (by dragging) | `x`, `y` | Position of a floating strip, from its display's top left corner |
-| Floating: Upright, Flat | `flat` | `true`: a floating strip lies flat. At an edge the edge decides |
-| Layer | `layer` | `top`: above windows. `normal`: like any other window (floating only). `behind`: beneath them, until you click it. `reserve`: maximized windows stop beside it (docked only) |
+| (the map, or by dragging) | `display`, `edge` | Which display, and `left`, `right`, `top`, `bottom` or `float`. If the display is not connected, the strip is on the main one until it is |
+| (the map, or by dragging) | `align` | Where along the edge: `start`, `middle` or `end`; `free` for any other place |
+| (the map, or by dragging) | `along` | The place along the edge with `free`, from 0 (top or left) to 1 (bottom or right) |
+| (the map, or by dragging) | `x`, `y` | Position of a floating strip, from its display's top left corner |
+| Upright, Flat (while it floats) | `flat` | `true`: a floating strip lies flat. At an edge the edge decides |
+| Layer | `layer` | `top`: above windows. `normal`: like any other window. `reserve`: maximized windows stop beside it (docked only) |
 | Dark, Light | `theme` | Colors of glass and text |
 | Transparency | `opacity` | How much tint the glass has, 0.05 to 0.9. Text is always solid |
 | Blur | `blur` | Blur what is behind. Needs Windows 11 with transparency effects turned on |
 | Gadgets in this group | `order`, `hidden` | Which belong to it, in what order, and which of them are off. A gadget in no group is off |
 | Second hand | `second_hand` | Off by default. In the window for all groups alike, as are the colors |
+| Time zones in the clock | `clock_zones` | At most three, each with its `zone` and the `name` to show, such as `[{ zone = "Europe/London", name = "London" }]`. The app adds the `city` you chose if the zone is not named after it, such as Mumbai |
 | Graphs show (or 1 min, 5 min in a pop-up) | `graph_minutes` | How far back its graphs go: 1 or 5 |
 | Open dates in | `calendar` | `automatic` (follows the PC's mail app), `google`, `outlook` or `outlook_web` |
 | Show events from Outlook | `outlook_events` | On by default. Applies when dates open in Outlook and classic Outlook is installed |
@@ -160,7 +163,9 @@ sys-stat-widgets runs. The log `sys-stat-widgets.log` is in the same folder.
 | Network colors | `network_colors` | `direction`: downloads have the low color, uploads the high one. `speed`: by how fast |
 | Drives | `drives` | Which drives, at most six; empty: the first six |
 | Chart (or the switches in Wide) | `claude_measure`, `claude_split`, `claude_days` | `cost` or `tokens`; the colors of the bars by `type` of token or by `model`; and `7`, `30` or `90` days |
-| Amber, Red | `claude_warn`, `claude_critical` | From how many percent on a limit has this color |
+| Color of the limits: By load, Plain | `claude_color_by_load` | On by default: a limit has a color between two |
+| Color pair, Your own (Claude page) | `claude_color_low`, `claude_color_high` | These two colors |
+| Amber, Red | `claude_warn`, `claude_critical` | With *Plain*: from how many percent on a limit has this color |
 | Ask Anthropic when that is old | `claude_backup_source` | On by default, see [Claude](#claude) |
 | Renew Claude Code's sign-in when it expires | `claude_renew_sign_in` | Off by default. Runs Claude Code in the background with a tiny message, see [Claude](#claude). Needs the setting above |
 | Start sys-stat-widgets at login | (a shortcut in the Startup folder) | Off by default. If it is turned off in Task Manager's Startup apps, turn it on there |

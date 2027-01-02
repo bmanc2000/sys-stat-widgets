@@ -242,6 +242,32 @@ and the steps were rewritten for it. What is still to be confirmed is in [TODO.m
   own (`ui/claude_page.py`, `ui/performance_page.py`, `ui/link_card.py`) with `set_config` and signals, as `ui/google_card.py` does.
 - Limits in the spec still hold: below 0.5% of the PC on average and 150 MB, now with three groups in Wide.
 
+## Milestone 9: layers like windows, Claude's colors, a larger clock
+
+Asked for by the user on 2027-01-01. Work happens on `feature/layers-claude-colors-clock`, one step after the other, as they share files.
+
+- [x] 61. **Layers:** *On top*, *Normal*, *Reserve space*. Normal works docked and floating: a click brings the whole group to the front,
+  besides what it does otherwise, and it stays there until another window covers it. *Behind* is gone; `behind` in a file is read as
+  `normal`, without a complaint. The tray's *On top of windows*, unchecked, makes all groups Normal
+- [x] 62. **Right-click on a group:** brings it to the front and opens a small menu: layer, design, settings, hide. In every layer
+- [x] 63. **Groups page:** edge, place along it, position and display are gone, as the map does all that. The arrow keys move the chosen
+  group in the map, so that it works without a mouse. *Upright* and *Flat* stay, shown only while the group floats
+- [x] 64. **Colors of Claude's limits:** on the Claude page, *By load* (the default) or *Plain*. By load has the same six pairs or two
+  colors of the user's own, as a pair separate from that of the other gadgets. Plain is amber and red from the percentages that are set
+- [x] 65. **Clock in Wide:** the face fills the height of a flat strip, and is larger in an upright one. Up to three other time zones of
+  the user's choice, each with a name that can be changed, and the day where it differs. Without any: weekday, date, week and time
+  since the start. Needs `tzdata` at run time, as Windows has no data for Python's `zoneinfo`
+- [x] 66. Spec, architecture, README, pictures, manual tests and release notes up to date
+- [x] Independent review (5 findings; all fixed, each fix of the code with a test)
+  1. In a stack of groups at one edge the arrow keys went by the settings and not by where a group is: it jumped past its neighbors or
+     did not move for many presses. Redesigned: it starts from its real place and changes places with a neighbor in the way
+  2. The spec and the manual tests promised times with 24 hours, which the app does not have
+  3. Mumbai with another name showed as Kolkata later. The chosen city is kept in `clock_zones` now
+  4. Tab reached time zones that were added later only after everything else on the page
+  5. A name that was cut, or an unknown key, in `clock_zones` was lost without a kept copy of the file
+- [x] Second review, of the fixes (1 minor finding; fixed, with a test)
+  1. A `city` in `clock_zones` that was written by hand as an empty list or table broke the settings window
+
 ## Decisions
 
 - Up to 0.1.0 there was one strip per PC. From 1.0.0 each group is a strip.

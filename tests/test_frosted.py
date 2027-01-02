@@ -54,7 +54,7 @@ def test_it_is_an_ordinary_window(window):
     assert window.windowType() == Qt.WindowType.Window  # so in the taskbar and Alt+Tab
     assert not window.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
     assert not window.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-    assert window.backing.on_top is None
+    assert window.backing.on_top is False
     assert window.backing.wanted
     window.show()
     window.title.close_button.click()

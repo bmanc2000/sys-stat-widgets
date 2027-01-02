@@ -6,7 +6,8 @@ Status: approved 2026-12-24. See [spec.md](spec.md) for what and why.
 
 - Python 3.14, uv, Taskfile, hatchling, ruff, pytest and pytest-qt, laid out like `claude-usage`.
 - PySide6-Essentials (Qt Widgets), with all gadgets drawn by `QPainter`. No web engine.
-- Windows APIs through `ctypes`. No other runtime dependency.
+- Windows APIs through `ctypes`. The only other runtime dependency is `tzdata`, the time zones for Python's `zoneinfo`, which finds none in
+  Windows.
 - **No database** for readings: the last five minutes live in memory. Settings are a TOML file. Only what is read about Claude is
   in SQLite.
 - Installed with `uv tool install` by `scripts/install.ps1`, so each PC needs only uv. An old uv is left alone and only used
@@ -63,6 +64,7 @@ sys_stat_widgets/
   history.py        five minutes of every graph, in compact arrays
   processes.py      processes added up by program, the top list in a steady order, pinned ones
   month.py          calendar arithmetic
+  zones.py          other time zones: what time it is there, and the cities that can be chosen
   calendars.py      where a clicked day opens, and which Outlook this PC has
   events.py         events by day, and the interface of whatever they come from
   outlook.py        classic Outlook: read events, show a day
@@ -79,7 +81,7 @@ sys_stat_widgets/
     messages.py     lock, sleep, display, taskbar and settings messages; whether anybody can see the desktop
     localtime.py    the PC's local time
     appbar.py       reserve and release screen space
-    zorder.py       on top, behind, brought to the front by a click; full-screen detection
+    zorder.py       on top, brought to the front, the active window; full-screen detection
     monitors.py     which output a display is connected to
     job.py          a program that can be ended together with everything it started
     dispatch.py     automation of other programs (COM), used by the Outlook helper
@@ -90,12 +92,13 @@ sys_stat_widgets/
     painting.py     a painter that always ends and logs what went wrong
     strip.py        the window: layout, drag
     places.py       puts all strips in their places together, and reserves space for them
-    controller.py   strip, toolbar and flyout of one group: hover, design, layer, links
+    controller.py   strip, toolbar, flyout and menu of one group: hover, design, layer, links
+    group_menu.py   what a right-click on a group opens
     displays.py     Qt's screens as placement displays
     guide.py        where a dragged strip will land
     graphs.py  tables.py  months.py  what the flyout shows: graphs, words, three months with events
-    settings.py     the settings window; groups_page.py, group_map.py, performance_page.py, color_settings.py, claude_page.py and form.py are parts
-                    of it, frosted.py is its glass and controls
+    settings.py     the settings window; groups_page.py, group_map.py, performance_page.py, color_settings.py, pair_chooser.py,
+                    zone_settings.py, claude_page.py and form.py are parts of it, frosted.py is its glass and controls
     program_lists.py  the list of processes at the foot of the CPU and memory pop-ups
     claude_tables.py  the pop-ups about Claude
     toolbar.py  flyout.py  google_card.py  link_card.py  update_part.py  tray.py  theme.py
@@ -373,6 +376,7 @@ in Panels and Dials, which are one gadget however many there are.
 
 **Colors by load.** `View.colors` is `None` while they are off, and then designs draw exactly what they did before there were any;
 a test compares that with codes kept from then (`tests/plain_drawings.py`). `View.pair` gives the pair for a gadget that has color.
+The pair of Claude's limits is `ClaudeView.limit_colors`, `None` in Plain; `claude_parts.limit_color` applies it in every design.
 `Pair.at` mixes in OKLab, rounded to a hundredth and cached, so a drawing changes no more often than its figures. Graphs of totals
 have a `Ramp`: the pair and the heights of its two ends. The painter makes a gradient of five colors from it, also cached. Two graphs
 of the network share one scale, so equal speeds have equal colors in both. In the light theme `ui/theme.py` passes such colors
@@ -384,7 +388,7 @@ Adding a design or gadget means adding one drawing function per design, with no 
 ## Window and glass
 
 The strip is one frameless Qt tool window. The toolbar and flyout are separate windows, so they never change its size. None
-takes the focus, except a strip in the layers *Normal window* and *Behind windows* when it is clicked.
+takes the focus, except a strip in the layer *Normal window* when it is clicked, and any strip on a right-click.
 
 **Choice (plan step 2): a second window with composition blur beneath each of them.** `win32/glass.py` makes a window that
 never gets the focus or a click, directly beneath the content window. In it Windows.UI.Composition draws one host backdrop
@@ -418,28 +422,31 @@ region and fills the whole rectangle. `uv run python scripts/glass_check.py` tak
 
 ## Layers
 
-`Backing.on_top` is `True` (On top, Reserve space), `False` (behind) or `None` (like any other window: Normal window, and a group
-behind that was clicked). The toolbar and the flyout are always on top.
+`Backing.on_top` is `True` (On top, Reserve space) or `False` (like any other window: Normal window). The toolbar, the flyout and the
+menu are always on top.
 
 - **Raising.** `Strip.come_forward` puts the window among the topmost ones and takes it out again, which leaves it above all
-  normal windows; the glass follows, as after every new stacking order. Then `zorder.Front` makes it the active window with
+  normal windows; the glass follows, as after every new stacking order. Then `zorder.make_active` makes it the active window with
   `SetForegroundWindow`. Windows allows that to the program that got the last input, which is the click. It is done on pressing the
-  button, so a drag can follow. The release after it only shows the pop-up.
-- **Why active.** If the strip did not become active, the window from before would stay so, and a click on it would change
-  nothing that Windows reports.
+  button, so a drag can follow. Nothing sends the group back: other windows cover it when they are used.
 - **Shown again.** A hidden window keeps its place in the stack, but showing it raises a normal one. So `GlassWindow.setVisible`
   looks which window is above it (`zorder.window_above`) and puts a *Normal window* group beneath that one again after showing it.
   `Backing.follow` raises only for a new choice of layer, and `App` only for Show from the tray.
-- **Going back.** While a group kept behind is in front, and only then, `Front.left` looks ten times a second which window is
-  active. Another program's, also the desktop or the taskbar, sends it back; one of this app's own does not, so toolbar,
-  pop-up, menus and settings can be used. Looking at how things are needs no callback from Windows and can't miss an event
-  or trip over a window that is active in passing. It waits while the strip is dragged. Lock, sleep and display off send the group back at once and end the looking.
-- **If Windows refuses** to make the strip active, the window that stayed so does not count by itself. A mouse button pressed outside
-  this app's windows (`GetAsyncKeyState`, `WindowFromPoint`) counts instead. Known limit: Windows does not report clicks
-  on a program that runs as administrator that way, so then the group goes back only with the next change of the active window.
-- **Another group** that comes forward is this app's own window, so `App` sends the others back itself.
+- **The menu** (`ui/group_menu.py`) opens when the right button is released, without waiting for an answer, so the gadgets go on. Every controller keeps
+  one and fills it anew, as Qt closes an open menu when another is deleted. Qt may not hear of a click in another program. So a right-click
+  makes also a group on top the active window, and while the menu is open `zorder.elsewhere` looks every 150 ms whether the active window is
+  another program's.
 - **Alt+F4** reaches an active strip. `GlassWindow` swallows it (`WM_SYSCOMMAND`), as the group would be gone until a restart.
+- **Up to 1.0.6** there was a layer *Behind windows*. `behind` in a file is read as `normal`, which is no mistake in the file.
 - Not tested live yet: see [manual-tests.md](manual-tests.md), *Layer and tray*.
+
+## Other time zones
+
+`Config.clock_zones` has up to three `ClockZone`, an IANA name, a name to show and the city that was chosen, if the zone
+is not named after it: Mumbai and Kolkata are both `Asia/Kolkata`. `service.py` puts their times on `View.zones`, worked out from
+the time in UTC. A zone that is not known is left out and logged when the file is read, and again in `zones.times`, so the clock never fails for one.
+`zones.py`, `zoneinfo` and `tzdata` load only when zones are chosen or the settings look for a city. The list to choose from
+is made from the tables in `tzdata`, with countries; large cities without a zone of their own, such as Mumbai, are added in `zones.py`.
 
 ## Groups
 
@@ -451,6 +458,10 @@ A group is a `StripConfig`. `App` has one `StripController` for each; they share
   sizes alone: nothing is remembered, so a neighbor that gave way goes back by itself. Along an edge `spread` finds the places
   that differ least from the wanted ones (least squares, order kept). `land` tries the plain place and both sides of every
   neighbor, and takes the one that moves the others least. The outline and the map in settings use the same functions.
+- **Arrow keys in the map.** Groups that share one place in the settings lie elsewhere, as `arrange` stacks them. So `Places.steer` and
+  `placement.slide` start from where `arrange` puts a group, not from its setting. They give the settings of every group that changes: usually the one
+  that moves and the neighbor it changes places with, or of all at that edge if the others would not stay otherwise. Parts of the free
+  length made from real places always have the order of these places, so it holds after a restart.
 - **First start.** Claude's gadgets have their size only once there is something to show, so the groups are spread after Claude's first
   view, or after 10 seconds without one. Within these 10 seconds they also wait for the first
   figures of the shown graphics card, which decide how high its gadget is. A card that sleeps may give none until then.

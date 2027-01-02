@@ -18,6 +18,7 @@ from sys_stat_widgets.ui.groups_page import GADGET_NAMES, GroupsPage
 from sys_stat_widgets.ui.link_card import LinkCard
 from sys_stat_widgets.ui.performance_page import PerformancePage
 from sys_stat_widgets.ui.update_part import UpdatePart
+from sys_stat_widgets.ui.zone_settings import ZoneSettings
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -56,12 +57,13 @@ class SettingsWindow(FrostedWindow):
         self,
         float_place: Callable[[int], tuple[str, int, int]],
         drop: Callable[[int, str, Edge, float], StripConfig] | None = None,
+        steer: Callable[[int, Edge], dict[int, StripConfig]] | None = None,
     ) -> None:
-        """What the two are for: see ``GroupsPage``."""
+        """What the three are for: see ``GroupsPage``."""
         super().__init__("sys-stat-widgets settings", *_SIZE)
         self._config = Config()
         self._facts = Facts()
-        self.groups = GroupsPage(float_place, drop)
+        self.groups = GroupsPage(float_place, drop, steer)
         self.groups.changed.connect(self._apply)
         self.groups.arrange_requested.connect(self.arrange_requested)
 
@@ -70,6 +72,7 @@ class SettingsWindow(FrostedWindow):
         self.performance.colors_tried.connect(self.colors_tried)
         self.claude = ClaudePage()
         self.claude.changed.connect(lambda values: self._change(**values))
+        self.claude.colors_tried.connect(self.colors_tried)
         self.pages: dict[Tab, Page] = {
             Tab.GROUPS: self.groups,
             Tab.PERFORMANCE: _page(Tab.PERFORMANCE, self.performance),
@@ -152,7 +155,9 @@ class SettingsWindow(FrostedWindow):
         self.google, self.link = GoogleCard(), LinkCard()
         left = (heading("Open dates in"), self.calendar, self.events, self.calendar_note)
         right = (heading("Clock"), self.second_hand)
-        return _page(Tab.CALENDAR, columns(left, right), self.link, self.google)
+        self.zones = ZoneSettings()
+        self.zones.changed.connect(lambda chosen: self._change(clock_zones=chosen))
+        return _page(Tab.CALENDAR, columns(left, right), self.zones, self.link, self.google)
 
     def _general_page(self) -> Page:
         self.start_at_login = CheckBox("Start sys-stat-widgets at login")
@@ -199,6 +204,7 @@ class SettingsWindow(FrostedWindow):
         blockers = [QSignalBlocker(w) for w in (self.calendar, self.events, self.second_hand)]
         self.tone.set_value(first.theme)
         self.second_hand.setChecked(any(s.second_hand for s in self._config.strips))
+        self.zones.set_zones(self._config.clock_zones)
         self._fill_calendar()
         del blockers
 

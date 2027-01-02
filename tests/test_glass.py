@@ -63,8 +63,8 @@ def test_interface_ids():
 
 def test_invalid_windows_are_refused():
     assert glass.window_rect(0) is None
-    assert not zorder.set_on_top(0, True)
-    assert not zorder.set_on_top(0xFFFFFFF0, True)
+    assert not zorder.keep_on_top(0)
+    assert not zorder.keep_on_top(0xFFFFFFF0)
     assert not zorder.place_below(0, 0xFFFFFFF0)
     assert not zorder.place_below(0xFFFFFFF0, 0)
 
@@ -169,7 +169,8 @@ def layers(monkeypatch):
     monkeypatch.setattr(ui_glass.native, "window_rect", lambda _hwnd: (10, 20, 60, 90))
     monkeypatch.setattr(ui_glass.native, "available", lambda: FakeGlass.allowed)
     monkeypatch.setattr(FakeGlass, "allowed", True)
-    monkeypatch.setattr(ui_glass.zorder, "set_on_top", lambda _hwnd, on_top: asked.append(on_top))
+    monkeypatch.setattr(ui_glass.zorder, "keep_on_top", lambda _hwnd: asked.append("top"))
+    monkeypatch.setattr(ui_glass.zorder, "bring_forward", lambda _hwnd: asked.append("front"))
     monkeypatch.setattr(ui_glass.Backing, "handle", lambda _self: 5)
     monkeypatch.setattr(ui_glass.messages, "watch_session", lambda *_a, **_k: None)
     return asked
@@ -234,10 +235,13 @@ def test_glass_hides_with_its_window_and_with_a_concealed_one(window):
 
 def test_layer_is_set_again_each_time_the_window_shows(window, layers):
     window.show()
+    window.hide()
+    window.show()
+    assert layers == ["top", "top"]
     window.set_appearance(Theme.DARK, 0.5, True, on_top=False)
     window.hide()
     window.show()
-    assert layers == [True, False, False]
+    assert layers == ["top", "top", "front"]  # then it has its own place among the others
 
 
 def test_blur_can_be_turned_off(window):

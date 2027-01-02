@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QBoxLayout, QHBoxLayout, QVBoxLayout, QWidget
 from sys_stat_widgets.claude.setup import ClaudeStatus, Line
 from sys_stat_widgets.config import CLAUDE_DAYS, ClaudeMeasure, ClaudeSplit, Config
 from sys_stat_widgets.ui.frosted import Button, CheckBox, Choices, Slider, heading, label, note
+from sys_stat_widgets.ui.pair_chooser import PairChooser
 
 if TYPE_CHECKING:
     from PySide6.QtGui import QResizeEvent
@@ -30,6 +31,7 @@ _NOT_RUNNING = "Anthropic is asked only while a Claude gadget can be seen. Show 
 
 class ClaudePage(QWidget):
     changed = Signal(object)  # the settings the user changed, by their names in Config
+    colors_tried = Signal(object)  # see ``PairChooser.tried``
     line_wanted = Signal()
     line_unwanted = Signal()
     check_wanted = Signal()
@@ -46,6 +48,12 @@ class ClaudePage(QWidget):
         self.split.chosen.connect(lambda split: self._change(claude_split=split))
         self.days = Choices({days: f"{days} days" for days in CLAUDE_DAYS})
         self.days.chosen.connect(lambda days: self._change(claude_days=days))
+        self.mode = Choices({True: "By load", False: "Plain"})
+        self.mode.setAccessibleName("Color of limits")
+        self.mode.chosen.connect(lambda on: self._change(claude_color_by_load=on))
+        self.pair = PairChooser("claude_color_low", "claude_color_high")
+        self.pair.changed.connect(lambda values: self._change(**values))
+        self.pair.tried.connect(self.colors_tried)
         self.limits_title = heading("")
         self.warn, self.critical = Slider(), Slider()
         for slider, name in ((self.warn, "Amber"), (self.critical, "Red")):
@@ -81,11 +89,18 @@ class ClaudePage(QWidget):
         self._columns = QBoxLayout(QBoxLayout.Direction.TopToBottom, self)
         self._columns.setContentsMargins(0, 0, 0, 0)
         self._columns.setSpacing(12)
-        left = _column(heading("Chart"), self.measure, self.split, self.days, self.limits_title)
+        left = _column(heading("Chart"), self.measure, self.split, self.days, heading("Color of limits"))
+        self.plain = QWidget()
+        sliders = QVBoxLayout(self.plain)
+        sliders.setContentsMargins(0, 0, 0, 0)
+        sliders.setSpacing(6)
+        sliders.addWidget(self.limits_title)
         names = label("Amber"), label("Red")
         for name, slider in zip(names, (self.warn, self.critical), strict=True):
             name.setMinimumWidth(max(n.sizeHint().width() for n in names))
-            left.addLayout(_row(name, slider))
+            sliders.addLayout(_row(name, slider))
+        for widget in (self.mode, self.pair, self.plain):
+            left.addWidget(widget)
         left.addStretch()
         right = _column(heading("Where limits come from"), self.line, self.problem)
         for button in (self.connect_button, self.disconnect_button):
@@ -121,6 +136,10 @@ class ClaudePage(QWidget):
         self.measure.set_value(config.claude_measure)
         self.split.set_value(config.claude_split)
         self.days.set_value(config.claude_days)
+        self.mode.set_value(config.claude_color_by_load)
+        self.pair.set_pair(config.claude_color_low, config.claude_color_high)
+        self.pair.setVisible(config.claude_color_by_load)
+        self.plain.setVisible(not config.claude_color_by_load)
         self.warn.setValue(round(config.claude_warn))
         self.critical.setValue(round(config.claude_critical))
         self.limits_title.setText(

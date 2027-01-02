@@ -27,7 +27,6 @@ GRIP, DESIGN, TURN, LAYER, REFRESH, SETTINGS = "grip", "design", "turn", "layer"
 LAYER_NAMES = {
     Layer.TOP: "On top of windows",
     Layer.NORMAL: "Normal window",
-    Layer.BEHIND: "Behind windows",
     Layer.RESERVE: "Reserve screen space",
 }
 

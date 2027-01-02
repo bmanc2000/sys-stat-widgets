@@ -1,5 +1,21 @@
 # 1.0.7-dev0
 
+## Added
+- Wide: the clock shows up to three other time zones. Choose them in settings, *Calendar*. In the other designs they are in the
+  clock's pop-up
+- Right-click on a group brings it to the front and opens a menu: layer, design, settings, hide
+- Settings, *Claude*: the limits have colors by load, with a pair of colors of their own. *Plain* brings amber and red back
+- Settings, *Groups*: the arrow keys move the chosen group in the map, and Ctrl with an arrow undocks it
+
+## Changed
+- Wide: the clock is larger and fills its tile
+- *Normal window* works for docked groups too
+- The week, and how long the PC is on, are in the clock's pop-up in every design
+
+## Removed
+- The layer *Behind windows*. Groups that had it are normal windows now
+- Settings, *Groups*: the buttons and the slider for the position. The map does the same
+
 # 1.0.6
 
 ## Changed

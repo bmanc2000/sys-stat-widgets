@@ -3,9 +3,11 @@
 from dataclasses import replace
 
 import pytest
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QVBoxLayout
 
 from sys_stat_widgets.claude.setup import ClaudeStatus, Line
+from sys_stat_widgets.colors import PRESETS
 from sys_stat_widgets.config import CLAUDE_GADGETS, ClaudeMeasure, ClaudeSplit, Config, Design, GadgetId, StripConfig
 from sys_stat_widgets.ui.claude_page import ClaudePage
 from sys_stat_widgets.ui.frosted import FrostedWindow
@@ -58,6 +60,19 @@ def test_changes(page):
         {"claude_renew_sign_in": True},
         {"claude_backup_source": False},
     ]
+
+
+def test_colors_of_limits(page):
+    assert page.mode.buttons[True].isChecked()
+    assert (page.pair.isHidden(), page.plain.isHidden()) == (False, True)
+    assert [n for n, b in page.pair.presets.items() if b.isChecked()] == ["Blue to red"]
+    page.pair.presets["Mint to blue"].click()
+    low, high = PRESETS["Mint to blue"]
+    page.mode.buttons[False].click()
+    assert page.changes == [{"claude_color_low": low, "claude_color_high": high}, {"claude_color_by_load": False}]
+    page.set_config(Config(claude_color_by_load=False, claude_color_low=low))
+    assert (page.pair.isHidden(), page.plain.isHidden()) == (True, False)
+    assert page.pair.low.color == low
 
 
 def test_red_never_comes_before_amber(page):
@@ -181,6 +196,24 @@ def test_the_tab_is_there_where_claude_code_is(window):
     window.set_facts(Facts())
     assert tab.isHidden()
     assert window.stack.currentWidget() is window.groups
+
+
+def test_a_color_is_tried_and_canceled(window, qtbot):
+    tried = []
+    window.colors_tried.connect(tried.append)
+    window.set_facts(Facts(claude=ClaudeStatus(Line.OURS)))
+    window.show()
+    window.show_tab(Tab.CLAUDE)
+    window.claude.pair.high.click()
+    dialog = window.claude.pair.dialog
+    dialog.setCurrentColor(QColor("#00ff00"))
+    assert tried == [{"claude_color_high": "#00ff00"}]
+    dialog.reject()
+    assert (tried[-1], window.saved, window.claude.pair.high.color) == ({}, [], "#ff5a4f")
+    window.claude.pair.high.click()
+    window.claude.pair.dialog.setCurrentColor(QColor("#00ff00"))
+    window.claude.pair.dialog.accept()
+    assert window.saved == [Config(claude_color_high="#00ff00")]
 
 
 def test_changes_go_into_the_whole_config(window):

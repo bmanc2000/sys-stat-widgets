@@ -282,6 +282,7 @@ class App(QObject):
             lambda strip: self.settings.change_strip(strip, self.controllers.index(controller))
         )
         controller.settings_requested.connect(lambda: self.open_settings(self.controllers.index(controller)))
+        controller.hide_requested.connect(lambda: self._show_group(self.controllers.index(controller), False))
         controller.pin_toggled.connect(self._toggle_pin)
         controller.switched.connect(lambda values: self.settings.change(replace(self.settings.config, **values)))
         controller.refresh_requested.connect(self.claude.refresh)
@@ -289,8 +290,6 @@ class App(QObject):
         controller.gpu_wanted.connect(lambda on: self.service.watch_gpu(controller, on))
         controller.strip.desktop_event.connect(self._desktop_event)
         controller.strip.pointed_at.connect(lambda _gadget: self._pointed_at(controller))
-        controller.strip.passed_over.connect(self._user_seen)
-        controller.strip.came_forward.connect(lambda: self._came_forward(controller))
         controller.watch_displays()
         if self._view is not None:
             controller.show_view(self._view)
@@ -343,7 +342,7 @@ class App(QObject):
         return [(groups.title(strips, i), self._seen(c)) for i, c in enumerate(self.controllers)]
 
     def _show_group(self, number: int, show: bool) -> None:
-        """Show or hide one group, as the user asks in the tray menu."""
+        """Show or hide one group, as the user asks in the tray menu or that of the group."""
         strips = self.settings.config.strips
         if show and not self.shown:  # all are hidden: only this one comes back
             strips = tuple(replace(s, visible=i == number) for i, s in enumerate(strips))
@@ -371,10 +370,10 @@ class App(QObject):
         return all(s.stays_on_top for s in self.settings.config.strips)
 
     def _set_on_top(self, on_top: bool) -> None:
-        """On: every group that is behind or a normal window. Off: all go behind, as all were on top."""
+        """On: every group that is a normal window. Off: all become normal windows, as all were on top."""
         config = self.settings.config
         strips = tuple(
-            replace(s, layer=Layer.TOP if on_top else Layer.BEHIND) if on_top != s.stays_on_top else s
+            replace(s, layer=Layer.TOP if on_top else Layer.NORMAL) if on_top != s.stays_on_top else s
             for s in config.strips
         )
         self.settings.save(replace(config, strips=strips))
@@ -501,7 +500,6 @@ class App(QObject):
                 self.service.stop()
                 self.claude.stop()
                 for controller in self.controllers:
-                    controller.strip.go_back()
                     controller.hide_extras()
             # Not at once: Windows waits for an answer to its message.
             QTimer.singleShot(0, self, self._update)
@@ -511,12 +509,6 @@ class App(QObject):
             if other is not controller and (other.toolbar.isVisible() or other.flyout.isVisible()):
                 other.hide_extras()
         self._user_seen()
-
-    def _came_forward(self, controller: StripController) -> None:
-        """To a group that was in front, another one is another window."""
-        for other in self.controllers:
-            if other is not controller:
-                other.strip.go_back()
 
     def _user_seen(self) -> None:
         if self.presence.away:
@@ -529,7 +521,7 @@ class App(QObject):
             from sys_stat_widgets.ui.settings import SettingsWindow
             from sys_stat_widgets.ui.tray import make_icon
 
-            window = self.settings_window = SettingsWindow(self._float_place, self._drop_in_map)
+            window = self.settings_window = SettingsWindow(self._float_place, self._drop_in_map, self._steer_in_map)
             window.setWindowIcon(make_icon())
             window.changed.connect(self.settings.change)
             window.colors_tried.connect(self.service.try_colors)  # not saved, so quitting now changes nothing
@@ -566,6 +558,9 @@ class App(QObject):
 
     def _drop_in_map(self, group: int, display: str, edge: Edge, part: float) -> StripConfig:
         return self.places.drop(self.controllers[group].strip, display, edge, part)
+
+    def _steer_in_map(self, group: int, way: Edge) -> dict[int, StripConfig]:
+        return self.places.steer(self.controllers[group].strip, way)
 
     def _inform_settings_window(self) -> None:
         """Tell it what there is to choose from now."""

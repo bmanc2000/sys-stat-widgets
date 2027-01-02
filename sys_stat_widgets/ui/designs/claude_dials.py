@@ -52,7 +52,7 @@ def _limit(row: LimitRow, view: ClaudeView) -> list[Shape]:
     else:
         end = 360 * min(row.used_pct / 100, 1)
         if end >= 0.5:
-            shapes.append(_arc(0, end, parts.LIMIT_COLORS[row.color]))
+            shapes.append(_arc(0, end, parts.limit_color(row, view)))
         shapes.append(_centered(44, parts.limit_percent(row), "dim" if row.state == "stale" else "ink", 18, 600))
     shapes.append(_centered(y, parts.shortened(name, 68), "dim"))
     if reset:

@@ -8,14 +8,15 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QCoreApplication, QEvent
+from PySide6.QtCore import QCoreApplication, QEvent, Qt
 from PySide6.QtGui import QColor
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QSystemTrayIcon
 
 from sys_stat_widgets import autostart, groups, startup_error, updates
 from sys_stat_widgets.cli_tools import app as app_module
 from sys_stat_widgets.cli_tools import launcher
-from sys_stat_widgets.config import Config, ConfigFile, Design, Edge, GadgetId, Layer, StripConfig
+from sys_stat_widgets.config import Align, Config, ConfigFile, Design, Edge, GadgetId, Layer, StripConfig
 from sys_stat_widgets.groups import next_design
 from sys_stat_widgets.model import GpuFigures
 from sys_stat_widgets.placement import Display, Rect
@@ -73,10 +74,10 @@ def test_settings_window_and_strip_follow_each_other(app):
     assert app.controller.strip.opacity == 0.3
     assert app.settings._save_timer.isActive()  # not for every step of the slider
     app.tray.on_top_action.trigger()
-    assert window.groups.layer.buttons[Layer.BEHIND].isChecked()
+    assert window.groups.layer.buttons[Layer.NORMAL].isChecked()
     saved = Settings().config.strips[0]
-    assert (saved.design, saved.opacity, saved.layer) == (Design.PANELS, 0.3, Layer.BEHIND)
-    window.groups.edge.buttons[Edge.FLOAT].click()
+    assert (saved.design, saved.opacity, saved.layer) == (Design.PANELS, 0.3, Layer.NORMAL)
+    QTest.keyClick(window.groups.map.blocks[0], Qt.Key.Key_Left, Qt.KeyboardModifier.ControlModifier)
     strip = app.controller.strip
     assert strip.x() + strip.width() == strip.screen().availableGeometry().right() + 1 - 24
 
@@ -112,10 +113,10 @@ def test_a_color_that_is_only_tried_is_never_saved(app, qtbot):
     app.settings.save(replace(app.settings.config, color_by_load=True))
     app.set_shown(True)
     app.open_settings()
-    colors = app.settings_window.performance.colors
+    pair = app.settings_window.performance.colors.pair
     app.settings_window.show_tab(Tab.PERFORMANCE)
-    colors.high.click()
-    colors._dialog.setCurrentColor(QColor("#00ff00"))
+    pair.high.click()
+    pair.dialog.setCurrentColor(QColor("#00ff00"))
     assert app.controller.view.colors.pair.high == "#00ff00"
     app.settings.change_strip(replace(app.settings.config.strips[0], opacity=0.3))  # saves everything meanwhile
     app.settings.flush()
@@ -171,7 +172,7 @@ def test_layer_from_the_tray_is_saved(app):
     app.tray.sync()
     assert app.tray.on_top_action.isChecked()
     app.tray.on_top_action.trigger()
-    assert app.settings.config.strips[0].layer is Layer.BEHIND
+    assert app.settings.config.strips[0].layer is Layer.NORMAL
     assert not app.controller.strip.backing.on_top
     app.tray.on_top_action.trigger()
     assert app.settings.config.strips[0].layer is Layer.TOP
@@ -473,6 +474,20 @@ def test_group_dropped_in_the_map_lands_beside_the_others(three):
     assert not [1 for i, a in enumerate(rects) for b in rects[i + 1 :] if a.intersects(b)]
 
 
+def test_keys_in_the_map_change_places_with_a_neighbor(three):
+    stacked = tuple(
+        replace(s, edge=Edge.RIGHT, display="", align=Align.START, along=0.5) for s in three.settings.config.strips
+    )
+    three.settings.change(replace(three.settings.config, strips=stacked))
+    three.open_settings()
+    a, b, c = strips_of(three)
+    assert a.y() < b.y() < c.y()
+    QTest.keyClick(three.settings_window.groups.map.blocks[2], Qt.Key.Key_Up)
+    assert a.y() < c.y() < b.y()
+    three.settings.flush()
+    assert Settings().config.strips == three.settings.config.strips
+
+
 @pytest.fixture
 def glasses(monkeypatch):
     """The panes of glass that there are. None of them reaches Windows."""
@@ -496,7 +511,7 @@ def glasses(monkeypatch):
     monkeypatch.setattr(ui_glass.native, "window_rect", lambda _hwnd: (10, 20, 60, 90))
     monkeypatch.setattr(ui_glass.native, "available", lambda: True)
     monkeypatch.setattr(ui_glass.Backing, "handle", lambda _self: 5)
-    monkeypatch.setattr(ui_glass.zorder, "set_on_top", lambda *_: None)
+    monkeypatch.setattr(ui_glass.zorder, "keep_on_top", lambda *_: None)
     monkeypatch.setattr(ui_glass.messages, "watch_session", lambda *_a, **_k: None)
     monkeypatch.setattr(ui_glass.messages, "watch_display", lambda _hwnd: 0)
     return glasses

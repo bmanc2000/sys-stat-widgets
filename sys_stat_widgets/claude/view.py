@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from sys_stat_widgets.claude.models import LimitSnapshot
+    from sys_stat_widgets.colors import Pair
     from sys_stat_widgets.config import Config
 
 type Color = Literal["ok", "warn", "bad"]
@@ -87,6 +88,7 @@ class ClaudeView:
     split: ClaudeSplit = ClaudeSplit.TYPE
     chart_days: int = 30
     assigned_colors: dict[str, str] = field(default_factory=dict)  # the colors the models had before
+    limit_colors: Pair | None = None  # by how much is used; without them ``LimitRow.color`` counts
 
     @property
     def model_colors(self) -> dict[str, str]:

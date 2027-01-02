@@ -14,6 +14,8 @@ from sys_stat_widgets.config import Align, Edge
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
+    from sys_stat_widgets.config import StripConfig
+
 SNAP = 44  # how near the pointer must be to an edge to dock there
 PULL = 48  # how far the pointer must pull a docked strip away from its edge to undock it
 _ATTRACTS = 16  # how near the start, middle or end of an edge the strip must be to go exactly there
@@ -25,6 +27,8 @@ _TOOLBAR_INSET = 4
 _FLYOUT_GAP = 12
 _FLYOUT_GAP_PAST_TOOLBAR = 42
 _FLYOUT_MARGIN = 4
+STEP = 0.05  # what an arrow key moves a group in the map, of its edge's free length or of the display
+_LEAST_STEP = 8  # where there is hardly any free length
 _AT = " @ "  # between a display's name and the output it is connected to
 
 
@@ -176,6 +180,141 @@ def is_vertical(edge: Edge) -> bool:
     return edge not in (Edge.TOP, Edge.BOTTOM)
 
 
+# --- by the arrow keys ------------------------------------------------------------------------
+
+_OPPOSITE = {Edge.LEFT: Edge.RIGHT, Edge.RIGHT: Edge.LEFT, Edge.TOP: Edge.BOTTOM, Edge.BOTTOM: Edge.TOP}
+
+
+def part_of(place: Group | StripConfig) -> float:
+    """Which part of its edge's free length lies before a group."""
+    return {Align.START: 0.0, Align.MIDDLE: 0.5, Align.END: 1.0}.get(place.align, place.along)
+
+
+def along(part: float) -> tuple[Align, float]:
+    """The same as it is in the settings."""
+    align = {0.0: Align.START, 0.5: Align.MIDDLE, 1.0: Align.END}.get(part, Align.FREE)
+    return align, part if align is Align.FREE else 0.5
+
+
+def part_at(rect: Rect, edge: Edge, area: Rect) -> float:
+    """The part of its edge's free length that lies before a group that is at ``rect`` now."""
+    begin, length = _span(rect, edge)
+    first, whole = _span(area, edge)
+    return round(min(max((begin - first) / max(whole - length, 1), 0), 1), 5)
+
+
+def _span(rect: Rect, edge: Edge) -> tuple[int, int]:
+    """Beginning and length along an edge."""
+    return (rect.y, rect.height) if is_vertical(edge) else (rect.x, rect.width)
+
+
+def slide(
+    groups: Sequence[Group], areas: Mapping[Edge, Rect], moved: int, way: Edge
+) -> dict[int, tuple[Align, float]] | None:
+    """What changes when a docked group goes one step along its edge with an arrow key, by the number of each group.
+
+    It starts from where the groups really are, which can be far from where they are wanted. A neighbor that is less
+    than a step away changes places with it, and all others stay. ``None`` at the end of the edge.
+    """
+    own, placed = groups[moved], arrange(groups, areas)
+    edge, area = own.edge, areas[own.edge]
+    whole = _span(area, edge)[1]
+    there = [i for i, g in enumerate(groups) if g.edge is edge and placed[i].count]
+    spans = {i: _span(placed[i].rect, edge) for i in there}
+    there.sort(key=lambda i: spans[i])
+    begin, length = spans[moved]
+    back = way in (Edge.LEFT, Edge.TOP)
+    exact = STEP * (whole - length)
+    distance = max(round(exact), _LEAST_STEP)
+    after = {i: span[0] for i, span in spans.items()}
+    at = there.index(moved) + (-1 if back else 1)
+    part = None
+    if 0 <= at < len(there):
+        low, high = sorted((moved, there[at]), key=lambda i: spans[i])
+        gap = spans[high][0] - sum(spans[low])
+        if gap - GROUP_GAP < distance:
+            after[high], after[low] = spans[low][0], sum(spans[high]) - spans[low][1]
+    if after[moved] == begin:
+        start, end = _ends(groups, placed, edge, area)
+        after[moved] = min(max(begin + (-distance if back else distance), start), end - length)
+        if (after[moved] >= begin) if back else (after[moved] <= begin):
+            return None
+        if distance == round(exact) and abs(after[moved] - begin) == distance and _wanted(own, length, area) == begin:
+            part = round(min(max(part_of(own) + (-STEP if back else STEP), 0), 1), 5)  # no rounding to pixels
+
+    def places(changed: Iterable[int]) -> dict[int, tuple[Align, float]]:
+        rects = {i: replace(placed[i].rect, **{"y" if is_vertical(edge) else "x": after[i]}) for i in changed}
+        parts = {i: part_at(rect, edge, area) for i, rect in rects.items()}
+        return {i: along(part if i == moved and part is not None else parts[i]) for i in changed}
+
+    def begins(changes: Mapping[int, tuple[Align, float]]) -> dict[int, int]:
+        new = [
+            replace(g, align=changes[i][0], along=changes[i][1]) if i in changes else g for i, g in enumerate(groups)
+        ]
+        result = arrange(new, areas)
+        return {i: _span(result[i].rect, edge)[0] for i in there}
+
+    # Usually the others can keep their settings. If that would move them, or change the order, all get their place now.
+    changes = places([i for i in there if after[i] != spans[i][0]])
+    if any(abs(at - after[i]) > 1 for i, at in begins(changes).items()):
+        changes = places(there)
+    return changes if begins(changes)[moved] != begin else None
+
+
+def _wanted(group: Group, length: int, area: Rect) -> int:
+    first, whole = _span(area, group.edge)
+    return first + _begin(whole - length, group.align, group.along)
+
+
+def _ends(groups: Sequence[Group], placed: Sequence[Placed], edge: Edge, area: Rect) -> tuple[int, int]:
+    """Between which places the groups at an edge can be: a flat one ends before an upright one in the corner."""
+    if is_vertical(edge):
+        return area.y, area.bottom
+    thickness = max(g.size(g.count)[1] for g in groups if g.edge is edge and g.count)
+    upright = (p for g, p in zip(groups, placed, strict=True) if is_vertical(g.edge))
+    return _between(upright, area, edge, math.ceil(thickness))
+
+
+def step(displays: Sequence[Display], display: Display, edge: Edge, part: float, way: Edge) -> Target:
+    """Where a docked group goes from a place along its edge with an arrow key that points to ``way``.
+
+    Along its edge it slides, and at the end goes round the corner. Across, it goes to the opposite edge, and from
+    there to the next display, in the order of the map: from left to right.
+    """
+    if is_vertical(edge) == is_vertical(way):
+        if way is not edge:
+            return Target(display, way, *along(part))
+        ordered = sorted(displays, key=lambda d: (d.area.x, d.area.y))
+        at = [d.identity for d in ordered].index(display.identity) + {Edge.LEFT: -1, Edge.RIGHT: 1}.get(way, 0)
+        if 0 <= at < len(ordered) and ordered[at].identity != display.identity:
+            return Target(ordered[at], _OPPOSITE[way], *along(part))
+        return Target(display, edge, *along(part))
+    back = way in (Edge.LEFT, Edge.TOP)
+    if part == (0 if back else 1):
+        return Target(display, way, *along(0.0 if edge in (Edge.LEFT, Edge.TOP) else 1.0))
+    return Target(display, edge, *along(round(min(max(part + (-STEP if back else STEP), 0), 1), 5)))
+
+
+def push(display: Display, rect: Rect, way: Edge) -> Rect | Target:
+    """Where a floating group goes with such a key. At the edge it is docked."""
+    work = display.work
+    across, down = round(STEP * work.width), round(STEP * work.height)
+    dx, dy = {Edge.LEFT: (-across, 0), Edge.RIGHT: (across, 0), Edge.TOP: (0, -down), Edge.BOTTOM: (0, down)}[way]
+    moved = replace(rect, x=rect.x + dx, y=rect.y + dy)
+    beyond = {
+        Edge.LEFT: work.x - moved.x,
+        Edge.RIGHT: moved.right - work.right,
+        Edge.TOP: work.y - moved.y,
+        Edge.BOTTOM: moved.bottom - work.bottom,
+    }
+    if beyond[way] < 0:
+        return keep_inside(moved, work)
+    begin, room = (
+        (rect.y - work.y, work.height - rect.height) if is_vertical(way) else (rect.x - work.x, work.width - rect.width)
+    )
+    return Target(display, way, *along(round(min(max(begin / max(room, 1), 0), 1), 5)))
+
+
 def fit(length: Callable[[int], float], count: int, room: float) -> tuple[int, float]:
     """How many of ``count`` gadgets fit in ``room``, and at what scale. ``length`` gives the length of the first n.
 
@@ -269,7 +408,9 @@ def arrange(groups: Sequence[Group], areas: Mapping[Edge, Rect]) -> list[Placed]
     result = [Placed(dock(areas[g.edge], g.edge, 1, 1, g.align, g.along), 0, MIN_SCALE) for g in groups]
     for edge in (Edge.LEFT, Edge.RIGHT, Edge.TOP, Edge.BOTTOM):
         # In the order they have along the edge. This part of the free length does not change its order when one grows.
-        there = sorted((i for i, g in enumerate(groups) if g.edge is edge and g.count), key=lambda i: _part(groups[i]))
+        there = sorted(
+            (i for i, g in enumerate(groups) if g.edge is edge and g.count), key=lambda i: part_of(groups[i])
+        )
         if not there:
             continue
         area, axis = areas[edge], int(is_vertical(edge))  # which of width and height lies along the edge
@@ -295,10 +436,6 @@ def arrange(groups: Sequence[Group], areas: Mapping[Edge, Rect]) -> list[Placed]
             rect = replace(rect, y=at) if axis else replace(rect, x=at)
             result[i] = Placed(keep_inside(rect, area), counts[ranked.index(i)], scale)
     return result
-
-
-def _part(group: Group) -> float:
-    return {Align.START: 0.0, Align.MIDDLE: 0.5, Align.END: 1.0}.get(group.align, group.along)
 
 
 def _between(placed: Iterable[Placed], area: Rect, edge: Edge, thickness: int) -> tuple[int, int]:

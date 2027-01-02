@@ -36,18 +36,18 @@ def days(view: ClaudeView, vertical: bool) -> Drawing:
 # --- limits -----------------------------------------------------------------------------------
 
 
-def _limit_head(row: LimitRow, width: float) -> list[Shape]:
+def _limit_head(row: LimitRow, view: ClaudeView, width: float) -> list[Shape]:
     color = "dim" if row.state == "stale" else "ink"
     return [
         *parts.head_line(width, (parts.limit_name(row),), parts.limit_percent(row), value_color=color),
-        *parts.limit_bar(row, 16, width),
+        *parts.limit_bar(row, view, 16, width),
     ]
 
 
 def _limit(row: LimitRow, view: ClaudeView) -> Drawing:
     dated = parts.is_dated(row, view)
     reset = parts.fitting(parts.short_resets(row, view.now), _INNER - (_DOT_ROOM if dated else 0), 10)
-    shapes = [*_limit_head(row, _INNER), Text(0, 35, reset, "dim", 10)]
+    shapes = [*_limit_head(row, view, _INNER), Text(0, 35, reset, "dim", 10)]
     if dated:
         shapes.append(parts.stale_dot(_INNER - 3, 31.5))
     return Drawing(_INNER, 37, tuple(shapes))
@@ -56,7 +56,7 @@ def _limit(row: LimitRow, view: ClaudeView) -> Drawing:
 def _limit_flat(row: LimitRow, view: ClaudeView) -> Drawing:
     dated = parts.is_dated(row, view)
     reset = parts.fitting(parts.short_resets(row, view.now), _LIMIT_WIDTH - (_DOT_ROOM if dated else 0), 10)
-    shapes = _limit_head(row, _LIMIT_WIDTH)
+    shapes = _limit_head(row, view, _LIMIT_WIDTH)
     if row.state in ("fresh", "stale") and reset:
         when = "resets in" if reset[0].isdigit() else "resets"
         shapes += [Text(0, 37, when, "dim", 10), Text(0, 50, reset, "dim", 10)]

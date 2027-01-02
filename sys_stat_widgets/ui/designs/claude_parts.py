@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from sys_stat_widgets.claude.view import ClaudeView, LimitRow
 
 NEW, WRITE, READ, UNTYPED = "load", "out", "in", "dim"  # colors of the token types
-LIMIT_COLORS = {"ok": "load", "warn": "warn", "bad": "hot"}  # by ``LimitRow.color``
+_LIMIT_COLORS = {"ok": "load", "warn": "warn", "bad": "hot"}  # by ``LimitRow.color``
 _SHORT_NAMES = {"five_hour": "5h", "seven_day": "Week"}
 _GAP = 2.5  # least room between two texts on a line
 _MOST_COST = 9_999.5  # from here on ``format_cost`` is compact by itself
@@ -108,13 +108,20 @@ def head_line(width: float, labels: Sequence[str], value: str, y: float = 10, va
 # --- pictures ---------------------------------------------------------------------------------
 
 
-def limit_bar(row: LimitRow, y: float, width: float) -> list[Shape]:
+def limit_color(row: LimitRow, view: ClaudeView) -> str:
+    """Of its bar or ring."""
+    if view.limit_colors is None or row.used_pct is None:
+        return _LIMIT_COLORS[row.color]
+    return view.limit_colors.at(row.used_pct / 100)
+
+
+def limit_bar(row: LimitRow, view: ClaudeView, y: float, width: float) -> list[Shape]:
     """A track filled as far as the limit is used; only the track if that is not known."""
     track = Box(0, y, width, 5, "track", 1, 2.5)
     if row.used_pct is None:
         return [track]
     filled = round(min(max(5, width * row.used_pct / 100), width), 1)
-    return [track, Box(0, y, filled, 5, LIMIT_COLORS[row.color], 1, 2.5)]
+    return [track, Box(0, y, filled, 5, limit_color(row, view), 1, 2.5)]
 
 
 def stale_dot(x: float, y: float) -> Circle:

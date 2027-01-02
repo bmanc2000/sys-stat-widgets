@@ -263,13 +263,14 @@ def test_hidden_gadgets_keep_their_place_in_the_order():
 def test_floating_strip_cannot_reserve_space():
     assert _strip('edge = "float"\nlayer = "reserve"').effective_layer is Layer.TOP
     assert _strip('edge = "left"\nlayer = "reserve"').effective_layer is Layer.RESERVE
-    assert _strip('edge = "float"\nlayer = "behind"').effective_layer is Layer.BEHIND
 
 
-def test_only_a_floating_strip_is_like_any_other_window():
-    assert _strip('edge = "float"\nlayer = "normal"').effective_layer is Layer.NORMAL
-    docked = _strip('edge = "left"\nlayer = "normal"')
-    assert (docked.layer, docked.effective_layer) == (Layer.NORMAL, Layer.TOP)
+@pytest.mark.parametrize("edge", Edge)
+@pytest.mark.parametrize("written", ["normal", "behind"])  # the second one was a layer up to 1.0.6
+def test_strip_is_like_any_other_window_docked_or_not(edge, written):
+    config, problems = parse_config(f'[[strips]]\nname = "a"\nedge = "{edge}"\nlayer = "{written}"'.encode())
+    assert config.strips[0].effective_layer is Layer.NORMAL
+    assert problems == []  # so no copy of the file is kept
 
 
 def test_only_a_floating_strip_can_be_turned():
@@ -620,6 +621,9 @@ def test_color_settings():
         color_high="#ffffff",
         color_gadgets=(GadgetId.MEMORY, GadgetId.NETWORK),
         network_colors=NetworkColors.SPEED,
+        claude_color_by_load=False,
+        claude_color_low="#010203",
+        claude_color_high="#040506",
     )
     save_config(chosen)
     assert load_config() == chosen
@@ -638,6 +642,8 @@ def test_color_settings():
         'color_low = "#12345g"',
         "color_high = 255",
         'color_high = "#ff5a4f\\n"',
+        'claude_color_low = "blue"',
+        'claude_color_by_load = "yes"',
         'color_gadgets = ["clock"]',
         'color_gadgets = "cpu"',
         'network_colors = "both"',

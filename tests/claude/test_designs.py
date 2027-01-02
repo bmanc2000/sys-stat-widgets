@@ -9,6 +9,7 @@ import pytest
 
 from sys_stat_widgets.claude.models import Split, Usage
 from sys_stat_widgets.claude.view import empty_view
+from sys_stat_widgets.colors import Pair
 from sys_stat_widgets.config import CLAUDE_DAYS, CLAUDE_GADGETS, ClaudeMeasure, ClaudeSplit, Design
 from sys_stat_widgets.ui.designs import claude, get_design
 from sys_stat_widgets.ui.designs.base import Arc, Box, Circle, Text
@@ -206,6 +207,24 @@ def test_every_text_about_limits_fits(real_fonts, design, vertical):
 
 
 # --- Sliver -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("design", Design)
+@BOTH_WAYS
+def test_limits_by_load(design, vertical):
+    pair = Pair("#4fb3ff", "#ff5a4f")
+    used = (0.0, 50.0, 100.0)
+    rows = [limit(k, p, "bad") for k, p in zip(("five_hour", "seven_day", "seven_day_opus"), used, strict=True)]
+    drawn = draw(design, LIMITS, view(rows), vertical, limit_colors=pair)
+    colors = [s.color for s in drawn.shapes if isinstance(s, Box | Arc) and s.color.startswith("#")]
+    assert colors == [pair.at(p / 100) for p in used if p or design is not DIALS]  # an empty ring has no arc
+    assert not [s for s in drawn.shapes if s.color == "hot"]
+    assert not [s for s in drawn.shapes if isinstance(s, Text) and s.color.startswith("#")]
+    old = draw(design, LIMITS, view([OLD]), vertical, limit_colors=pair)
+    percent = next(s for s in old.shapes if isinstance(s, Text) and s.text == "23%")
+    assert percent.color == "dim"
+    assert [s.color for s in old.shapes if isinstance(s, Circle)] == ["warn"]  # which is about its age
+    assert draw(design, LIMITS, view([WAITING]), vertical, limit_colors=pair)
 
 
 def test_sliver_limits(real_fonts):

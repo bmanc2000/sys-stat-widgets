@@ -22,9 +22,9 @@ def draw_details(details: Details, least_width: float = 0) -> Drawing:
     shapes: list[Shape] = [Text(LEFT, baseline(TOP, LINE, SIZE), details.title, size=SIZE, weight=600)]
     inner = width(details.title, 600)
     y = TOP + LINE + 6
-    if details.text:
-        shapes.append(Text(LEFT, baseline(y, LINE, SIZE), details.text, size=SIZE))
-        inner = max(inner, width(details.text))
+    for line in details.text.splitlines():
+        shapes.append(Text(LEFT, baseline(y, LINE, SIZE), line, size=SIZE))
+        inner = max(inner, width(line))
         y += LINE
     if details.table:
         table, wide, high = draw_table(details.table, LEFT, y)

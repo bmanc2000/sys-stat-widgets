@@ -321,3 +321,56 @@ def test_every_strip_reports_that_explorer_started_but_space_is_reserved_once(ro
         room.places.explorer_started()
     qtbot.waitUntil(lambda: len(windows.bars) == 1)
     assert reserved(windows) == 136
+
+
+# --- by the arrow keys in the map of the settings ---------------------------------------------
+
+
+def steer(room, number, way):
+    """Press a key, and take over what it changes."""
+    changes = room.places.steer(room.controllers[number].strip, way)
+    with room.places.held():
+        for n, config in changes.items():
+            room.controllers[n].set_config(config)
+    return changes
+
+
+def test_keys_go_through_a_stack_and_then_round_the_corner(room):
+    a, b, c = room.start(SPEED, NET, replace(TIME, align=Align.START))
+    top = rect(a)
+    assert set(steer(room, 2, Edge.TOP)) <= {0, 1, 2}
+    assert rect(a) == top
+    assert a.y() < c.y() < b.y()
+    steer(room, 2, Edge.TOP)
+    assert c.y() == 0 < a.y() < b.y()
+    assert c.config.edge is Edge.RIGHT
+    steer(room, 2, Edge.TOP)
+    assert c.config.edge is Edge.TOP
+    assert_apart([a, b, c])
+
+
+def test_key_across_takes_a_group_from_where_it_is(room):
+    _, net = room.start(SPEED, NET)
+    before = net.y()
+    steer(room, 1, Edge.LEFT)
+    assert net.config.edge is Edge.LEFT
+    assert abs(net.y() - before) <= 16
+    assert steer(room, 0, Edge.RIGHT)[0].display  # to the next display
+
+
+def test_keys_move_a_hidden_group_by_its_settings(room):
+    _, net = room.start(SPEED, NET)
+    room.controllers[1].show_as(wanted=False, covered=False)
+    assert set(steer(room, 1, Edge.BOTTOM)) == {1}
+    assert (net.config.align, net.config.along) == (Align.FREE, 0.05)
+    steer(room, 1, Edge.TOP)
+    steer(room, 1, Edge.TOP)
+    assert net.config.edge is Edge.TOP
+
+
+def test_hidden_group_is_not_in_the_way_of_the_keys(room):
+    speed, _, time = room.start(SPEED, NET, replace(TIME, align=Align.START))
+    room.controllers[1].show_as(wanted=False, covered=False)
+    changes = steer(room, 2, Edge.TOP)
+    assert time.y() == 0 < speed.y()
+    assert 1 not in changes

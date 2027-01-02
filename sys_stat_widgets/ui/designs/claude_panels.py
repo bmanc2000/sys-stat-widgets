@@ -41,7 +41,7 @@ def _limit(row: LimitRow, view: ClaudeView) -> Drawing:
     labels = (row.short_label, parts.limit_name(row))
     shapes = [
         *parts.head_line(_WIDTH, labels, parts.limit_percent(row), value_color=_percent_color(row)),
-        *parts.limit_bar(row, 17, _WIDTH),
+        *parts.limit_bar(row, view, 17, _WIDTH),
         *_note(row, view, 36),
     ]
     return Drawing(_WIDTH, 38, tuple(shapes))
@@ -52,7 +52,7 @@ def _limit_flat(row: LimitRow, view: ClaudeView) -> Drawing:
     shapes = [
         *parts.head_line(_WIDTH, (row.short_label, parts.limit_name(row)), ""),
         Text(0, 49, parts.limit_percent(row) or UNKNOWN, _percent_color(row), 28, 600),
-        *parts.limit_bar(row, 64, _WIDTH),
+        *parts.limit_bar(row, view, 64, _WIDTH),
         *_note(row, view, 90),
     ]
     return Drawing(_WIDTH, _FLAT, tuple(shapes))

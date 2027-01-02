@@ -39,7 +39,7 @@ Each is in one group, or off. The order within a group can be changed in setting
 
 | Gadget | Shows | On hover |
 |---|---|---|
-| Clock | Round analog face; second hand optional, off by default | Time and full date |
+| Clock | Round analog face; second hand optional, off by default. In Wide also the time, the date and other time zones | Time, full date and week, how long the PC is on, and the other time zones |
 | Calendar | Current month, today highlighted | Three months, and the events of a day |
 | CPU | Total, and load for every thread | Graph of the total and of every core, performance and efficiency cores labeled |
 | Memory | Used, and a graph where the design has room | Used and free |
@@ -49,6 +49,11 @@ Each is in one group, or off. The order within a group can be changed in setting
 | Claude limits | Each plan limit of Claude Code: how much is used, and when it resets | Source and age of the number, and what is wrong if it can't be renewed; tokens and cost by model since its window began |
 | Claude usage | Tokens and estimated cost of today; in Wide also of 7 and 30 days | Tokens and cost by type and by model |
 | Claude days | A bar for each day, by cost or tokens: 7, 30 or 90 days; always 14 in Sliver | The same for the day under the pointer |
+
+**Other time zones:** up to three, chosen on the Calendar page of the settings by typing a city, each with a name that can be
+changed. They apply to all groups. Wide has them beside the face, with the day of the week where it is another day there; a name
+that is too long is shortened. Without any, Wide has the weekday, the date, the week and how long the PC is on. The other designs list them in the
+clock's pop-up, as Wide does too. Times have 12 hours with AM and PM, as everywhere in the app.
 
 **Calendar:** the pop-up shows the month before, the current and the next one. Arrows move by month or year, the scroll wheel by
 month; clicking a month's name returns to today. The next time it opens at today again. In Dials and Panels the month in the
@@ -140,7 +145,8 @@ claude-usage, whose history they share if it is on this PC.
 - *Check now* on the Claude page asks Anthropic at once and says when it was checked last, and what went wrong if it failed. It and *read now* in the toolbar may also renew the
   sign-in before the hour is over, if that is turned on. While no Claude gadget can be seen, or without Claude Code's folder, *Check
   now* is disabled and says why.
-- A limit turns amber at 60% and red at 85%, or as set. A number older than 15 minutes is dim, with an amber dot. After the time
+- *Colors of the limits:* by load, the usual setting, or plain. By load a limit has a color between two, as under "Colors" below, from
+  a pair of its own: the same six presets or two colors of the user's own. Plain is the color of text, amber from 60% and red from 85%, or as set. A number older than 15 minutes is dim, with an amber dot. After the time
   of its reset a limit has no number until there is a new one.
 - *Tokens* come from Claude Code's logs, read every minute. *Cost* is an estimate at the list prices of Anthropic's API, not what
   the plan charges. A new model of a known family counts as the newest known one of it, and the pop-up says so; a model of an
@@ -168,7 +174,7 @@ usual setting. *By load* shows values with a pair of colors instead, one for low
 - Meters of cores, engines, drives and memory, and the small graph of each core, have the color of their value now. Graphs of totals
   go from the low color at the bottom to the high one at full scale.
 - The high color takes the place of the red. Cached memory is gray, and the letters R and W are dim, and Sliver's graphs of
-  reading and writing have the color of text. Figures keep the color of text. Claude's gadgets and the graphs of processes do not change.
+  reading and writing have the color of text. Figures keep the color of text. The graphs of processes do not change, and Claude's limits have colors of their own.
 - *Network*: one color per direction, low for downloads and high for uploads, or by speed. In graphs uploads hang beneath
   downloads, on the same scale, also in Plain.
 - In the light theme a color that is too bright to be seen on the glass is shown darker, in the same hue: at least about 3:1
@@ -200,31 +206,27 @@ Gadgets are in groups, at most eight. Each is a strip with its own name, gadgets
 - **No permanent controls.** On hover, a small toolbar appears beside the strip (its group's name, move, design, while floating
   upright or flat, layer, with a Claude gadget *read now*, settings), outside its footprint. Nothing in the strip shifts.
 - **Moving:** drag the strip. Near an edge of any display, an outline shows exactly where it will land and dropping docks it
-  there; anywhere else it floats. Settings offers the same choices by display, edge and place along the edge.
+  there; anywhere else it floats. The map in settings does the same, with the mouse or the keyboard: an arrow key moves the chosen group
+  along its edge, from where it is, by a twentieth of the free length. A neighbor in the way changes places with it, and the others stay. At the end of
+  the edge it goes round the corner, and across to another edge or display. Ctrl with an arrow key undocks it. A floating group moves in steps.
 - **Sliding:** a docked strip that is dragged stays at its edge and slides along it, until it is pulled 48 px away. It stays
   exactly where it is dropped. Within 16 px of the start, middle or end of the edge it goes exactly there. The place is kept as
   a part of the edge's free length, so it still fits after a restart and when the strip or the display gets another size.
-  Settings has buttons for start, middle and end, and a slider for any place, which also works with the arrow keys.
 - **Corners:** the edge reached first is kept as long as the pointer stays near it: sliding along the right edge into a corner
   keeps the strip upright, along the top edge flat.
 - **Upright or flat:** at an edge the edge decides. A floating group is upright, or flat if the user turns it with the toolbar's
-  button or in settings; both are there only while it floats. Each group remembers its choice. Turned, it stays on its
+  button or in settings; both are shown only while it floats. Each group remembers its choice. Turned, it stays on its
   display. If a group turns when it is pulled off an edge, the outline shows where and how it will float.
-- **Layer:** *On top*; *Normal window*; *Behind windows*; *Reserve space*, where maximized windows stop beside the strip.
-  Reserve space needs a docked strip, Normal window a floating one. Where the chosen one does not apply the strip is on top, and
-  the choice is remembered.
-- **Normal window:** other windows can cover the group, and a click brings it forward, besides what it does otherwise.
+- **Layer:** *On top*; *Normal window*; *Reserve space*, where maximized windows stop beside the strip and which needs a docked one. A
+  floating group that reserves space is on top, and the choice is remembered.
+- **Normal window:** docked or floating, the group is like any other window. Others can cover it, and a click brings the whole group
+  forward, besides what it does otherwise. It stays there until another window covers it.
   Choosing this layer and Show in the tray bring it forward too. After a full-screen app, a lock or the display being off it
   comes back at its old place among the windows. Nothing sends it to the back. Pointing at a part that can be seen works as usual.
-- **Behind windows:** pointing at the group or turning the wheel on it does nothing. A click with the left button brings
-  the whole group before other windows and does nothing else, nor does a double-click; then what is under the pointer shows
-  its pop-up, and pointing and clicking work as usual. When another program's window, the taskbar or the desktop becomes active, or
-  another group is brought forward, the group goes behind again, and its toolbar and pop-up close. The settings window and the
-  app's other windows don't send it back; locking, sleep and the display going off do. Dragging works at once and raises it too,
-  also by the toolbar. The right button does
-  nothing in a strip, whatever its layer; on a toolbar button it goes back one step.
-- **Active window:** a click on a group that is a normal window, or kept behind, makes it the active window, as with any other, so typing no longer goes to
-  the app before. Pointing never does, nor does anything in a group that is on top or reserves space.
+- **Right-click on a group:** in every layer it brings the group to the front and opens a small menu: layer, design, settings, hide.
+  On a toolbar button the right button goes back one step instead.
+- **Active window:** a click on a group that is a normal window makes it the active window, as with any other, so typing no longer goes to
+  the app before. In a group that is on top or reserves space only a right-click does. Pointing never does.
 - **Full screen:** the strips on a display hide while an app is full screen there. Show in the tray brings it back anyway.
 - **Glass:** transparency, blur on or off, dark or light. Text stays solid. Blur has no strength setting because
   Windows does not offer one through the method used.
@@ -237,8 +239,8 @@ Gadgets are in groups, at most eight. Each is a strip with its own name, gadgets
   button, Alt+F4 or Esc, and usable with the keyboard alone. Pages scroll when the window is low. Without blur it is nearly solid (97%); in high contrast it
   is solid and in the colors of the contrast theme. Text has a contrast of at least 4.5 over anything.
 - **Tray icon:** show or hide all, or one group by its name, on top of windows, settings, start at login, quit. *On top of
-  windows* is checked when every group is on top or reserves space. Checking it puts those that are behind or normal windows on
-  top; unchecking it puts all behind.
+  windows* is checked when every group is on top or reserves space. Checking it puts those that are normal windows on
+  top; unchecking it makes all normal windows.
 
 ## Installing and updating
 

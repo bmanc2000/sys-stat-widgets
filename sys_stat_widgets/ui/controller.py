@@ -27,12 +27,14 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from datetime import date
 
+    from PySide6.QtCore import QPoint
     from PySide6.QtWidgets import QWidget
 
     from sys_stat_widgets.claude.details import Details as ClaudeDetails
     from sys_stat_widgets.events import Column, Kind
     from sys_stat_widgets.placement import Display
     from sys_stat_widgets.ui.designs.base import Drawing, OpenIn, Spot
+    from sys_stat_widgets.ui.group_menu import GroupMenu
     from sys_stat_widgets.view import View
     from sys_stat_widgets.win32.appbar import AppBars
 
@@ -58,6 +60,7 @@ class StripController(QObject):
     processes_wanted = Signal(bool)  # whether a list of processes can be seen here
     gpu_wanted = Signal(bool)  # the same for what a graphics card says about itself, such as its temperature
     settings_requested = Signal()
+    hide_requested = Signal()  # this group only
     switched = Signal(object)  # settings of the whole app that a switch in the strip changes, by name
     refresh_requested = Signal()
 
@@ -83,13 +86,13 @@ class StripController(QObject):
         self._toolbar_stays = False  # under the pointer, though the strip has changed its size
         self.toolbar = Toolbar()
         self.flyout = Flyout()
+        self._menu: GroupMenu | None = None  # from the first right-click on
         self._flyout_timer = self._timer(FLYOUT_LINGER_MS, self.hide_flyout)
         self._toolbar_timer = self._timer(TOOLBAR_LINGER_MS, self._hide_toolbar)
         self._displays_timer = self._timer(0, self._place_again)
 
         self.strip.pointed_at.connect(self._pointed_at)
         self.strip.left.connect(self._left)
-        self.strip.went_back.connect(self.hide_extras)
         self.strip.clicked.connect(self._gadget_clicked)
         self.strip.switch_clicked.connect(lambda key: self.switched.emit(claude.switched(key)))
         self.strip.day_clicked.connect(self._open_day)
@@ -97,6 +100,7 @@ class StripController(QObject):
         self.strip.pin_toggled.connect(self.pin_toggled)
         self.strip.month_turned.connect(self._month_turned_in_strip)
         self.strip.wheel_turned.connect(self._wheel_turned)
+        self.strip.menu_requested.connect(self._open_menu)
         self.strip.drag_started.connect(self._drag_started)
         self.strip.dropped.connect(self._change)
         self.strip.drag_cancelled.connect(self.hide_extras)
@@ -283,6 +287,8 @@ class StripController(QObject):
         self.close()
         for window in (self.toolbar, self.flyout, self.strip):
             window.discard()
+        if self._menu is not None:
+            self._menu.deleteLater()
         self.deleteLater()
 
     # --- toolbar and flyout -------------------------------------------------------------------
@@ -443,6 +449,8 @@ class StripController(QObject):
         self._toolbar_timer.stop()
         self._hide_toolbar()
         self.hide_flyout()
+        if self._menu is not None:
+            self._menu.close()
 
     def _left(self) -> None:
         self._flyout_timer.start()
@@ -488,6 +496,18 @@ class StripController(QObject):
             self.refresh_requested.emit()
         elif button == toolbar.SETTINGS:
             self.settings_requested.emit()
+
+    def _open_menu(self, at: QPoint) -> None:
+        from sys_stat_widgets.ui.group_menu import GroupMenu  # most users of a strip never need it
+
+        self.hide_extras()
+        if self._menu is None:
+            menu = self._menu = GroupMenu()
+            menu.layer_chosen.connect(lambda layer: self._change(replace(self._config, layer=layer)))
+            menu.design_chosen.connect(lambda design: self._change(replace(self._config, design=design)))
+            menu.settings_requested.connect(self.settings_requested)
+            menu.hide_requested.connect(self.hide_requested)
+        self._menu.open(self._config, at)
 
     def _open_day(self, day: date) -> None:
         self._calendar.open(day)

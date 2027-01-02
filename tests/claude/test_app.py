@@ -54,7 +54,7 @@ def test_numbers_from_the_logs_reach_the_strip(app, qtbot):
     show_claude(app)
     app.set_shown(True)
     qtbot.waitUntil(lambda: app.claude.view is not None and app.claude.view.today.total_tokens == 3000, timeout=5000)
-    assert app.controller.view.claude is app.claude.view
+    assert app.controller.view.claude.today is app.claude.view.today
     assert {p.gadget for p in app.controller.strip.layout_.places} == set(CLAUDE_GADGETS)
     assert paths.db_path().is_file()
 

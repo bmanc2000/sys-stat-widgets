@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QCompleter,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -37,7 +38,7 @@ from sys_stat_widgets.win32 import zorder
 from sys_stat_widgets.win32.glass import Shape
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from PySide6.QtCore import QAbstractItemModel, QModelIndex
     from PySide6.QtGui import QMouseEvent, QWheelEvent
@@ -101,7 +102,7 @@ def _css(color: QColor) -> str:
 
 def _style_sheet(look: Look) -> str:
     ink, dim, track, edge = _css(look.ink), _css(look.dim), _css(look.track), _css(look.edge)
-    tint, mark, chosen, on_chosen = _css(look.tint), _css(look.mark), _css(look.chosen), _css(look.on_chosen)
+    mark, chosen, on_chosen = _css(look.mark), _css(look.chosen), _css(look.on_chosen)
     faint = _css(_with_opacity(look.ink, _DISABLED))
     return f"""
         QLabel {{ color: {ink}; background: transparent; }}
@@ -133,10 +134,16 @@ def _style_sheet(look: Look) -> str:
         QScrollBar::handle:vertical:hover {{ background: {dim}; }}
         QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
         QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
-        QComboBox QAbstractItemView {{ color: {ink}; background: {tint}; border: 1px solid {edge};
-            border-radius: 6px; padding: 3px; outline: 0; }}
-        QComboBox QAbstractItemView::item {{ min-height: 28px; padding: 0 8px; border-radius: 4px; }}
-        QComboBox QAbstractItemView::item:selected {{ color: {on_chosen}; background: {chosen}; }}
+    """ + _list_style(look, "QComboBox QAbstractItemView", 6)
+
+
+def _list_style(look: Look, name: str, radius: int) -> str:
+    """Of a list that opens below a control."""
+    return f"""
+        {name} {{ color: {_css(look.ink)}; background: {_css(look.tint)}; border: 1px solid {_css(look.edge)};
+            border-radius: {radius}px; padding: 3px; outline: 0; }}
+        {name}::item {{ min-height: 28px; padding: 0 8px; border-radius: 4px; }}
+        {name}::item:selected {{ color: {_css(look.on_chosen)}; background: {_css(look.chosen)}; }}
     """
 
 
@@ -191,7 +198,7 @@ class FrostedWindow(GlassWindow):
             return
         self._contrast, self.look = contrast, look
         self.setStyleSheet(_style_sheet(self.look))
-        self.set_appearance(theme, 1 if contrast else OPACITY, blurred=not contrast, on_top=None)
+        self.set_appearance(theme, 1 if contrast else OPACITY, blurred=not contrast, on_top=False)
 
     def _tint(self) -> float:
         return UNBLURRED_OPACITY if self.backing.missing else self.opacity
@@ -575,6 +582,30 @@ class Field(QLineEdit):
         self.setFont(themes.font(FONT_SIZE))
 
 
+class SearchField(Field):
+    """A line to type a part of a name in, which lists those that have it."""
+
+    picked = Signal(str)
+
+    def __init__(self, name: str, example: str, names: Sequence[str]) -> None:
+        super().__init__(name, example)
+        completer = QCompleter(names, self)
+        completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.activated[str].connect(self.picked)
+        self.list = completer.popup()
+        self.list.setFont(self.font())
+        self.list.setItemDelegate(QStyledItemDelegate(self.list))  # as for ``ComboBox``
+        self.setCompleter(completer)
+        self.textEdited.connect(self._dress_list)
+
+    def _dress_list(self) -> None:
+        """It is a window of its own, which does not get the style sheet of this one."""
+        style = _list_style(self.window().look, "QAbstractItemView", 0)
+        if style != self.list.styleSheet():
+            self.list.setStyleSheet(style)
+
+
 class Choices(QWidget):
     """Buttons beside each other, of which one is pressed."""
 
@@ -594,10 +625,6 @@ class Choices(QWidget):
             self._group.addButton(button)
             line.addWidget(button, 1)
             self.buttons[value] = button
-
-    def rename(self, names: dict) -> None:
-        for value, name in names.items():
-            self.buttons[value].setText(name)
 
     def set_value(self, value: object) -> None:
         """A value without a button leaves none of them pressed."""

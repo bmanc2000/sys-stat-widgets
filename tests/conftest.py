@@ -2,6 +2,7 @@
 
 import logging
 import os
+from pathlib import Path
 
 import pytest
 
@@ -59,6 +60,27 @@ def no_real_claude(monkeypatch):
     from sys_stat_widgets.claude import renew
 
     monkeypatch.setattr(renew, "find_program", _no_claude)
+
+
+@pytest.fixture
+def real_fonts(qapp):
+    """Segoe UI, for tests about the width of texts: Qt's offscreen platform has no fonts of its own."""
+    from PySide6.QtGui import QFontDatabase
+
+    from sys_stat_widgets.ui import theme
+
+    folder = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "Fonts"
+    fonts = [QFontDatabase.addApplicationFont(str(folder / name)) for name in ("segoeui.ttf", "seguisb.ttf")]
+    if -1 in fonts:
+        pytest.skip("Segoe UI is not installed")
+    cached = (theme.font, theme._has_all, theme.text_width)
+    for each in cached:
+        each.cache_clear()
+    yield
+    for font in fonts:
+        QFontDatabase.removeApplicationFont(font)
+    for each in cached:
+        each.cache_clear()
 
 
 def _no_claude():

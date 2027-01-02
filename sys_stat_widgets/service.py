@@ -7,13 +7,14 @@ import os
 import threading
 import time
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
 from sys_stat_widgets import calendars, groups, outlook, paths, updates
 from sys_stat_widgets.calendars import GoogleStatus, Link, LinkState, LinkStatus, Opens, Outlooks
-from sys_stat_widgets.colors import Colors
+from sys_stat_widgets.colors import Colors, of_limits
 from sys_stat_widgets.config import CalendarApp, Config, ConfigFile, retry
 from sys_stat_widgets.events import Column, Events, Kind, State, ago
 from sys_stat_widgets.history import Trace
@@ -27,7 +28,7 @@ from sys_stat_widgets.win32.localtime import local_now
 if TYPE_CHECKING:
     import subprocess
     from collections.abc import Callable
-    from datetime import date, datetime
+    from datetime import date
     from pathlib import Path
 
     from sys_stat_widgets.calendar_link import LinkEvents
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from sys_stat_widgets.google import Account, GoogleEvents, Servers, SignIn
     from sys_stat_widgets.sensors.sampler import Sampler
     from sys_stat_widgets.sensors.topology import NetworkAdapter
+    from sys_stat_widgets.zones import ZoneTime
 
 log = logging.getLogger(__name__)
 
@@ -58,10 +60,11 @@ class SamplerService(QObject):
         now: Callable[[], datetime] = local_now,
         parent: QObject | None = None,
         processes: ProcessWatch | None = None,
+        utc_now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         super().__init__(parent)
         self._sampler = sampler
-        self._now = now
+        self._now, self._utc_now = now, utc_now
         self._config = Config()
         self._history = History()
         self._trace = Trace()
@@ -72,25 +75,31 @@ class SamplerService(QObject):
         self._tried: dict[str, str] = {}  # colors the user is only trying
         self._failed = False
         self._view: View | None = None  # the last that was sent
-        self._claude: ClaudeView | None = None
+        self._claude: ClaudeView | None = None  # with the colors of its limits
+        self._limit_colors = of_limits(self._config)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._tick)
 
     def set_claude(self, claude: ClaudeView | None) -> None:
         """Part of every view from now on; at once if there is one, as it may follow a click."""
-        self._claude = claude
+        self._claude = claude and replace(claude, limit_colors=self._limit_colors)
         if self.running and self._view is not None:
-            self._view = replace(self._view, claude=claude)
+            self._view = replace(self._view, claude=self._claude)
             self.updated.emit(self._view)
 
     def set_config(self, config: Config) -> None:
-        self._config = config
+        zones, self._config = self._config.clock_zones, config
         self._sampler.pinned_gpu = config.gpu
         self._sampler.pinned_network = config.network
-        colors, self._colors = self._colors, Colors.chosen(replace(config, **self._tried))
+        shown = replace(config, **self._tried)
+        before = self._colors, self._limit_colors
+        self._colors, self._limit_colors = Colors.chosen(shown), of_limits(shown)
+        if self._claude is not None and self._claude.limit_colors != self._limit_colors:
+            self._claude = replace(self._claude, limit_colors=self._limit_colors)
         other_programs = self._processes.choose(config.top_processes, config.pinned_processes)
-        if (other_programs or colors != self._colors) and self.running:
+        other_zones = zones != config.clock_zones
+        if (other_programs or other_zones or before != (self._colors, self._limit_colors)) and self.running:
             self._send()  # at once, as an answer to a click
 
     def try_colors(self, values: dict[str, str]) -> None:
@@ -164,8 +173,17 @@ class SamplerService(QObject):
             programs=self._processes.programs(),
             claude=self._claude,
             colors=self._colors,
+            zones=self._zone_times(),
         )
         self.updated.emit(self._view)
+
+    def _zone_times(self) -> tuple[ZoneTime, ...]:
+        """From UTC, as this PC's own time is the same twice when daylight saving ends."""
+        if not self._config.clock_zones:
+            return ()
+        from sys_stat_widgets import zones  # most users have none
+
+        return zones.times(self._config.clock_zones, self._utc_now())
 
     def _sample(self) -> Reading:
         try:

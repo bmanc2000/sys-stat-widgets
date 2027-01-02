@@ -277,6 +277,42 @@ class Places(QObject):
         target = self.land(strip, target, content, begin)
         return replace(config, align=target.align, along=target.along)
 
+    def steer(self, strip: Strip, way: Edge) -> dict[int, StripConfig]:
+        """The settings that change when an arrow key moves a docked strip in that map, by the number of each strip.
+
+        It goes from where it is now. One that is hidden has no such place, and goes from the one in its settings.
+        """
+        displays, config = self.displays(), strip.config
+        if not displays:
+            return {}
+        here = placement.find_display(displays, config.display)
+        part = placement.part_of(config)
+        lengthwise = placement.is_vertical(config.edge) != placement.is_vertical(way)  # along its edge
+        beside = [
+            s
+            for s in self._ranked()
+            if s.config.edge is not Edge.FLOAT
+            and placement.find_display(displays, s.config.display).identity == here.identity
+        ]
+        if strip in beside:
+            groups, areas, own = [s.content().group(s.config) for s in beside], self._areas(here), beside.index(strip)
+            now = placement.arrange(groups, areas)[own]
+            if now.count:
+                changes = placement.slide(groups, areas, own, way) if lengthwise else None
+                if changes is not None:
+                    return {
+                        beside[i].number: replace(beside[i].config, align=align, along=along)
+                        for i, (align, along) in changes.items()
+                    }
+                part = placement.part_at(now.rect, config.edge, areas[config.edge])
+                if lengthwise:  # it is at the end, though perhaps beside an upright one in the corner
+                    part = 0.0 if way in (Edge.LEFT, Edge.TOP) else 1.0
+        to = placement.step(displays, here, config.edge, part, way)
+        if to.display is not here or to.edge is not config.edge:
+            display = config.display if to.display is here else to.display.identity
+            return {strip.number: self.drop(strip, display, to.edge, placement.part_of(to))}
+        return {strip.number: replace(config, align=to.align, along=to.along)} if lengthwise else {}
+
     def place_of(self, strip: Strip) -> tuple[str, Rect] | None:
         """The display a strip is on, and its place there; ``None`` while it is not shown."""
         display = strip.display()
